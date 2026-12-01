@@ -1,13 +1,13 @@
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') if custom_repo_pattern else 'my-org' %}
 ---
 name: deploy
-description: "Merge an approved addons PR and deploy it to the Odoo PRODUCTION server under the box's deploy lock{% if status_mcp == 'teams' %}, announcing it in the maintenance Teams chat{% endif %}{% if use_queue_job %}, then requeue stuck queue jobs{% endif %}: mergeable? -> blast-radius tag -> plan -> deploy lock (waits up to 30 min on another developer's deploy) -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy over SSH{% if use_queue_job %} -> requeue enqueued/started queue.jobs{% endif %} -> invariant check (T+0, and T+60 for high blast radius){% if status_mcp == 'teams' %} -> notify result{% endif %} -> release the lock{% if use_release_notes %} -> stamp the PR's release notes with the deployer{% endif %}{% if tickets_mcp == 'odoo' %} -> note the exact deploy commands on the task{% if task_ai_driven %} and stamp the pull request records (merged, deploy date){% endif %}{% endif %}. Use when the user says 'merge PR N and deploy', or 'deploy PR N' for an already-merged PR. That command is the approval: the skill prints the plan and the exact prod commands and stops only on an anomaly."
+description: "Merge an approved addons PR and deploy it to the Odoo PRODUCTION server under the box's deploy lock{% if status_mcp == 'teams' %}, announcing it in the maintenance Teams chat{% endif %}{% if use_queue_job %}, then requeue stuck queue jobs{% endif %}: mergeable? -> blast-radius tag -> UI edits the update would overwrite -> plan -> deploy lock (waits up to 30 min on another developer's deploy) -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy over SSH{% if use_queue_job %} -> requeue enqueued/started queue.jobs{% endif %} -> invariant check (T+0, and T+60 for high blast radius){% if status_mcp == 'teams' %} -> notify result{% endif %} -> release the lock{% if use_release_notes %} -> stamp the PR's release notes with the deployer{% endif %}{% if tickets_mcp == 'odoo' %} -> note the exact deploy commands on the task{% if task_ai_driven %} and stamp the pull request records (merged, deploy date){% endif %}{% endif %}. Use when the user says 'merge PR N and deploy', or 'deploy PR N' for an already-merged PR. That command is the approval: the skill prints the plan and the exact prod commands and stops only on an anomaly."
 argument-hint: "[PR number or URL] [prod{% if test_ssh_hosts %}|<test alias>{% endif %} — default prod]"
 ---
 
 # Merge + deploy — production Odoo
 
-Beats: **mergeable? -> blast-radius tag -> plan -> deploy lock -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy on prod{% if use_queue_job %} -> requeue stuck
+Beats: **mergeable? -> blast-radius tag -> UI edits the update would overwrite -> plan -> deploy lock -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy on prod{% if use_queue_job %} -> requeue stuck
 queue jobs{% endif %} -> invariant check (T+0; T+60 again for high blast radius){% if status_mcp == 'teams' %} ->
 notify result{% endif %} -> release the lock{% if use_release_notes %} -> stamp the release notes{% endif %}{% if tickets_mcp == 'odoo' %} -> note the exact commands on the task{% if task_ai_driven %} and stamp the pull request records{% endif %}{% endif %}**. Runs commands on the
 **production** server. The user's command — "merge PR N and deploy", or
@@ -167,6 +167,29 @@ PRs are riders, and a rider is one of Step 3's anomalies — the command named o
 PR. Step 3.5 repeats this listing after the merge: it must then read exactly the
 planned set.
 
+**UI edits the update would overwrite.** An update reloads the records its
+modules load from data files and silently drops what a person changed on them in
+the UI (`deploy-checks` skill, UI edits). List them now, read-only, on the box's
+database, for the planned `-u` list (`all` for `-u all`); the script adds the
+installed modules that depend on it, which Odoo updates too. A plan with no `-u`
+list (only `-i` of new modules) skips the check: a new module's files are not on
+the box yet, so what it loads over existing records cannot be checked here.
+
+```bash
+ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; UI_EDITS_MODULES="<modules>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http' \
+  < "${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/ui-edits-check.py"
+```
+
+- `UI_EDIT <model> <xml id> on <when> by <who>` lines → a Step-3 stop: the update
+  rewrites each of those records from its file, so whatever the person changed
+  there that the file sets is lost unless it moves into code first.
+- `UI_EDITS_DONE … listed=0` → nothing to lose.
+- `UI_UNREADABLE` lines name files or views the check could not read on the box:
+  say so in the plan. The module's own records are listed anyway; what such a
+  file loads over another module's records is not checked.
+- No `UI_EDITS_DONE` line → the check did not finish: the same Step-3 stop,
+  never a pass.
+
 ## Step 2 — Run the deploy script (order B: update then restart)
 
 **One named script, never the inline form** — see `scripts/README.md` for why,
@@ -308,6 +331,10 @@ when the plan holds something the command did not imply:
 - **riders** — merged PRs the pull carries along that the command did not name;
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);
+- **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines.
+  The deployer either moves the wanted edits into code first (the deploy stops
+  here; the edits go into the PR or a PR of their own) or says to go on and lose
+  them. A check without its `UI_EDITS_DONE` line is the same stop;
 - a **module never deployed from here** — the permission rule the user must
   paste first (`scripts/README.md`, Permissions);
 - anything in Step 0 or Step 1 that did not add up (a check you could not read,
@@ -365,7 +392,10 @@ gh pr merge <PR> -R {{ repo_org }}/{{ custom_repo_name }} --merge --match-head-c
 including this PR. It must read exactly the planned module set; a new module
 means a rider merged while you held the lock (someone merging by hand), and
 that is the Step-3 anomaly again: stop and ask, lock held — the question is
-short and the answer changes the `-u` list.
+short and the answer changes the `-u` list. Run the Step-1 UI-edits check for
+the rider's `-u` modules first, so the question carries its lines too. After an
+acquire that waited on another deploy, run the check again in full: records may
+have changed while you waited.
 
 {% if tickets_mcp == 'odoo' and task_ai_driven %}
 Keep the PR number of every merge commit in that listing (`Merge pull request #<n>`:
@@ -626,7 +656,8 @@ later. After Step 7, post an internal note to the task(s) the PR closes.
   Connection & context flags).
 - **Post** per `odoo-tickets` (Internal notes — the connector's `message_post`,
   signed by you), Category **`Deploy`**. Body = host, modules, result (exit
-  code{% if use_queue_job %} + requeued count{% endif %}), PR link, and the **commands verbatim** in a
+  code{% if use_queue_job %} + requeued count{% endif %}), PR link, the `UI_EDIT` lines the deployer chose to lose
+  (Step 3), if any, and the **commands verbatim** in a
   `<pre>`, in the order they ran: the Step-3.5 lock and merge commands, the Step-2
   deploy command as Step 5 ran it (on a Step-2b deploy, the assembled Step-2b
   sequence){% if use_queue_job %}, the Step-6 requeue command{% endif %} and the Step-7 lock release (or

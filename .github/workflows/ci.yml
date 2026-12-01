@@ -103,6 +103,20 @@ jobs:
           pg_bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
           PATH="${pg_bin:+$pg_bin:}$PATH" uv run --no-project --with jinja2 python tests/test_setup_postgres.py
 
+  # Runs the deploy's UI-edits check against a throwaway cluster from the runner's PostgreSQL, so once per push.
+  ui-edits-check:
+    name: UI-edits check corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_ui_edits_check.py (a live cluster from the runner's PostgreSQL, the registry stubbed)
+        run: |
+          pg_bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
+          PATH="${pg_bin:+$pg_bin:}$PATH" uv run --no-project --with psycopg2-binary --with lxml python tests/test_ui_edits_check.py
+
   # Runs dev-fixup.sql against a throwaway cluster from the runner's PostgreSQL, so once per push.
   dev-fixup:
     name: dev-fixup.sql corpus

@@ -1,14 +1,15 @@
 ---
 name: deploy-checks
-description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
-argument-hint: "[blast-radius <git-range> | invariants [since-timestamp]]"
+description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + pre-update list of the records a module update would overwrite that someone changed in the UI + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk and list the UI edits it would overwrite, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
+argument-hint: "[blast-radius <git-range> | ui-edits <modules|all> | invariants [since-timestamp]]"
 ---
 
 # Deploy checks
 
-Two standalone scripts under `${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/`.
+Three standalone scripts under `${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/`.
 Wire them into your deploy procedure: blast radius decides how much post-deploy
-checking a change earns; the invariant check is that checking.
+checking a change earns; the UI-edits check lists what the update would
+overwrite before it runs; the invariant check is the post-deploy checking.
 
 ## Blast radius — tag a change set before deploying
 
@@ -32,6 +33,55 @@ the output). Project-specific high-risk models: `BLAST_HIGH_MODELS=my.model,…`
 Recommended policy: **high** → run the invariant check at T+0 and again ~T+60
 after the deploy; **medium** → T+0; **low** → deploy as usual. Pass the tier
 into the check as `INV_TIER=<tier>` — it gates the `deep_check()` set below.
+
+## UI edits — what an update would overwrite, before it runs
+
+`-u` reloads every record its modules load from data files without `noupdate`
+and drops what a person changed on it in the UI (a view's arch, an action's
+context, a stage's sequence, a language's date format), silently. Read-only,
+inside `{{ odoo_cmd }} shell`, on the database the update will run on, before the pull:
+
+```bash
+UI_EDITS_MODULES=<the -u list, or all> \
+  {{ odoo_cmd }} shell -c {% if dev_in_worktrees %}${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf{% else %}${{ project_dir_var }}/odoo.conf{% endif %} --no-http \
+  < .../scripts/ui-edits-check.py
+```
+{% if prod_ssh_host %}
+
+Against production: the `deploy` skill's Step 1 command (`UI_EDITS_MODULES` set
+on the remote side, the script on stdin).
+{% endif %}
+
+- **Modules**: every installed one for `all` or a list naming `base`; else the
+  named ones and their installed dependents, transitively, as Odoo's upgrade
+  computes them.
+- **Listed**: the `ir_model_data` records without `noupdate` those modules own,
+  or that their data files load under another module's xml id, last written by
+  a user other than the superuser (a deleted user's included), one line each:
+  `UI_EDIT <model> <xml id> on <write_date> by <name> (uid <n>)`. The update
+  rewrites them all as the superuser, so the next run lists only edits made after it.
+- **Left out**: views whose stored arch equals the arch in their file (saved
+  without a change; a changed priority or group on such a view is not caught);
+  records the set's data files load only under `noupdate="1"` (in a `<record>`,
+  `<template>` or `<asset>`: the loader skips those, while a `<menuitem>` is
+  reloaded whatever its file says) although their row says otherwise, and their
+  `_inherits` parents (a cron's server action); attachments whose url is a
+  module's static file, which the update regenerates; the models the registry
+  keeps itself (`ir.model*`, modules); models without `write_uid`.
+- **Not seen**: what the incoming code adds, since data files, manifests and
+  dependencies are read as deployed, before the pull (a new override, a record
+  taken out of `noupdate`, a new module's `-i`); an edit a later superuser write
+  covered (another module's load, a script, a cron), since only the last writer
+  is kept; what `<function>` calls and `.sql` files write; the `_inherits` parent
+  of a record another module's file loads over.
+- Ends with `UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>`;
+  without it the check did not finish. The transaction is read-only: a write fails.
+- A `UI_UNREADABLE <module/file | ir.ui.view <id>>` line names each data file or
+  view the check could not read. The view and the module's own records stay
+  listed; what the file loads over another module's xml id is not checked.
+- A `res.groups` line is often members added on the group's form. Group data
+  files link users and unlink none, so those members stay; a renamed group or
+  changed implied groups may not.
 
 ## Invariant check — verify the database after deploying
 
