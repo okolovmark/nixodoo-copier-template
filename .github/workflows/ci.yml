@@ -18,6 +18,18 @@ jobs:
       - name: tests/test_wt_start_conf.py (psql/odoo stubbed; the live PostgreSQL case skips)
         run: uv run --no-project --with jinja2 python tests/test_wt_start_conf.py
 
+  # Renders the project files it checks (pyproject.toml, addons.yaml, ...) itself, so once per push.
+  queue-job-render:
+    name: rendered project files corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_queue_job_render.py (rendered and parsed, nothing run)
+        run: uv run --no-project --python 3.12 --with jinja2 --with pyyaml python tests/test_queue_job_render.py
+
   # Renders the kb SessionStart hook itself and runs it against a stub kb, so once per push.
   kb-hook:
     name: kb SessionStart hook corpus
