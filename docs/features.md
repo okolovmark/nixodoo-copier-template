@@ -44,14 +44,16 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   (status posting, Teams), **teams-message** (readable Teams messages: HTML Teams
   actually renders, recipient verified by email, draft before send),
   **odoo-tickets** (ticket tracking in a prod Odoo),
-  **deploy-checks** (blast-radius classification of a change set + read-only
-  post-deploy invariant check: unbalanced postings, failed queue jobs, stuck
-  crons, negative stock), **prod-ops** (working with the prod box outside a
+  **deploy-checks** (blast-radius classification of a change set + a read-only
+  pre-update list of the records an update would overwrite that someone changed
+  in the UI + read-only post-deploy invariant check: unbalanced postings, failed
+  queue jobs, stuck crons, negative stock), **prod-ops** (working with the prod box outside a
   deploy: read-channel choice — RPC vs local prod-dump DB vs live odoo shell —
   prod forensics, a named-script runner with a dry → commit → read-back
   ladder, and the ticket-script conventions: `scripts/<TICKET>/` layout,
   docstring header, landing via PR and a `RUNS.html` run record), **deploy** (the prod runbook itself: check the PR is mergeable,
-  derive the `-u` list from what the pull actually lands, show the plan, take
+  derive the `-u` list from what the pull actually lands, stop on UI edits the
+  update would overwrite, show the plan, take
   the box's deploy lock — waiting on another developer's deploy instead of
   colliding with it — merge, one named write script per prod step, T+0/T+60
   invariant checks, release the lock — with the announcement and ticket-note
