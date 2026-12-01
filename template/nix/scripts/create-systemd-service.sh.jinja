@@ -13,7 +13,9 @@ mkdir -p "$SYSTEMD_DIR"
 # {{ project_dir_var }} in ~/.bashrc
 set-project-dir
 
-# Create Odoo service
+# Create Odoo service. EnvironmentFile: .odoo.env holds the KEY=value lines only Odoo reads, such
+# as an API key a module takes from its environment (0600, never in git); the leading '-' starts
+# the service without it.
 ODOO_SERVICE_FILE="$SYSTEMD_DIR/odoo{{ service_suffix }}.service"
 echo "Creating Odoo service..."
 cat > "$ODOO_SERVICE_FILE" << EOF
@@ -25,6 +27,7 @@ After=network.target
 Type=simple
 Environment="PATH=%h/{{ nix_profile_rel }}/bin:\$PATH"
 Environment={{ project_dir_var }}=$PROJECT_DIR
+EnvironmentFile=-$PROJECT_DIR/.odoo.env
 ExecStart=%h/{{ nix_profile_rel }}/bin/odoo -c $PROJECT_DIR/odoo.conf
 Restart=always
 RestartSec=10

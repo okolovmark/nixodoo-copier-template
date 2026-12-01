@@ -217,6 +217,10 @@ The `.env` file contains these default values:
 | `ODOO_PASSWORD_PROD` | | Your own API key (Preferences → Account Security) |
 {% endif %}
 
+### Secrets of the Odoo service
+
+`.odoo.env` in the project root (not in git, `chmod 600`) holds the `KEY=value` lines only Odoo reads, such as an API key a module takes from its environment. `odoo{{ service_suffix }}.service`{% if dev_in_worktrees %} and every session's `odoo{{ service_suffix }}-wt@` unit{% endif %} read it at start: restart after a change. Without the file they start as before. The psql wrappers and the setup scripts read `.env`, never this file.
+
 ### Configuration Files
 
 #### addons.yaml

@@ -5,6 +5,7 @@
 .postgres*
 .aws
 .env
+.odoo.env
 .venv
 .local
 .nginx

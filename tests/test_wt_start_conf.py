@@ -2634,6 +2634,19 @@ def without_pre_commit_on_path_or_a_config_the_repo_is_left_alone():
             assert not (repo / ".git/hooks/pre-commit").exists() and not events.exists(), kwargs
 
 
+@case
+def the_session_unit_reads_the_projects_odoo_env_if_there():
+    # a secret a module reads from its environment (an API key) reaches a session as it reaches
+    # odoo.service; the leading '-' starts the unit without the file
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env, _repo, _events = bootstrap_project(root)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        unit = (root / ".config/systemd/user/odoo-wt@.service").read_text().splitlines()
+        assert f"EnvironmentFile=-{root}/.odoo.env" in unit, unit
+
+
 BROWSER_SRC = SRC.with_name("wt-browser.sh.jinja")
 DEMO_HELPERS = SRC.with_name("demo-helpers.js")
 DEMO_SCENARIO = SRC.with_name("demo-scenario.js")
