@@ -231,7 +231,9 @@ ENV:
 # Simple format — tracks the branch from ENV.ODOO_VERSION:
 queue:
   - "queue_job"
+{% if odoo_major | int <= 18 %}
   - "queue_job_cron"
+{% endif %}
 
 # Object format — pins to a specific commit (full 40-char SHA required):
 connector:

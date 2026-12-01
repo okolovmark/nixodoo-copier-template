@@ -18,7 +18,10 @@ ENV:
 
 queue:
   - "queue_job"
+{# queue_job_cron is not ported to 19.0 and 20.0: there it is 18.0, installable False #}
+{% if odoo_major | int <= 18 %}
   - "queue_job_cron"
+{% endif %}
 {% endif %}
 # web:
 #   - "web_responsive"
