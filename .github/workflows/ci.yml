@@ -91,6 +91,17 @@ jobs:
           pg_bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
           PATH="${pg_bin:+$pg_bin:}$PATH" uv run --no-project --with jinja2 python tests/test_setup_postgres.py
 
+  # Runs dev-fixup.sql against a throwaway cluster from the runner's PostgreSQL, so once per push.
+  dev-fixup:
+    name: dev-fixup.sql corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tests/test_dev_fixup.py (a live cluster from the runner's PostgreSQL)
+        run: |
+          pg_bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)
+          PATH="${pg_bin:+$pg_bin:}$PATH" python3 tests/test_dev_fixup.py
+
   # Renders download-backup itself and runs it in scratch projects, so once per push.
   download-backup:
     name: download-backup corpus

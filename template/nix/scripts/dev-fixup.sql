@@ -8,7 +8,15 @@
 -- Run WITHOUT ON_ERROR_STOP: a statement whose table is missing from the
 -- dump errors and is skipped, the rest still apply.
 UPDATE res_users SET login='admin', password='$pbkdf2-sha512$25000$zRkjhPD.P0fo3VsrRag1hg$Ybluv8VT4rorEdlO3H88tQ/Yz9s.kZYEhWnIFybVNRTq4VlD6ZrTcn2TXI7R7bdT26SLC4QtIu5njrS9PL96BA', active=true WHERE id=2;
-UPDATE queue_job SET state='pending' WHERE state IN ('started','enqueued');
+-- queue_job is there only with OCA queue_job installed: guarded, so a project without
+-- it restores without an ERROR line.
+DO $requeue$
+BEGIN
+    IF to_regclass('public.queue_job') IS NOT NULL THEN
+        UPDATE queue_job SET state = 'pending' WHERE state IN ('started', 'enqueued');
+    END IF;
+END
+$requeue$;
 
 -- Bump the document sequences past the names already in the restored data.
 --
