@@ -46,6 +46,26 @@ class CoreChecks(unittest.TestCase):
                          ("WARN", "1 active crons overdue > 5h: Mail queue (due 2026-01-01 00:00:00)"))
         self.assertEqual(shell.cr.queries[-1][1], (5,))
 
+    def test_an_overdue_cron_named_in_translations_warns_with_its_english_name(self):
+        # Up to Odoo 19 cron_name is a jsonb of translations; cron_name::text gives it as JSON.
+        rows = [('{"fr_FR": "File des mails", "en_US": "Mail queue"}', "2026-01-01 00:00:00"),
+                ('{"nl_NL": "Wachtrij"}', "2026-01-02 00:00:00")]
+        shell = core([("FROM ir_cron", rows)], INV_CRON_GRACE_HOURS="5")
+        shell.call("stuck_crons")
+        self.assertEqual(shell.invariant("stuck_crons"),
+                         ("WARN", "2 active crons overdue > 5h: Mail queue (due 2026-01-01 00:00:00); "
+                                  "Wachtrij (due 2026-01-02 00:00:00)"))
+
+    def test_the_cron_query_reads_the_name_as_text_on_every_odoo(self):
+        # From Odoo 20 cron_name is a varchar, and `->>` on it raises "operator does not
+        # exist: character varying ->> unknown": the canned answers here never run the SQL.
+        shell = core([("FROM ir_cron", [])])
+        shell.call("stuck_crons")
+        query = shell.cr.queries[-1][0]
+        self.assertIn("cron_name::text", query)
+        self.assertNotIn("->>", query)
+        self.assertEqual(shell.invariant("stuck_crons"), ("PASS", "no cron overdue > 2h"))
+
     def test_freshly_negative_stock_warns(self):
         shell = core([(TABLES, [(1,)]), ("stock_quant", [(11, 8, -2.0)])])
         shell.call("negative_internal_stock")

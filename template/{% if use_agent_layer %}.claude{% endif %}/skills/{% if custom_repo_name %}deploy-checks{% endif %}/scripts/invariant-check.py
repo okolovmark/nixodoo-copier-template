@@ -18,6 +18,7 @@
 #   cat invariant-check.py invariant_local.py | python odoo-bin shell ...
 # The local file reuses sql()/report()/table_exists()/check()/deep_check()
 # and SINCE.
+import json
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -119,10 +120,23 @@ def failed_queue_jobs():
         report("failed_queue_jobs", "PASS", "no failed jobs since %s" % SINCE)
 
 
+def cron_label(raw_name):
+    """A cron's name as `cron_name::text` gives it: up to Odoo 19 a jsonb of
+    translations (en_US, else the first one), from Odoo 20 on a plain varchar,
+    on which `->>` raises."""
+    try:
+        names = json.loads(raw_name)
+    except (TypeError, ValueError):
+        return raw_name
+    if isinstance(names, dict) and names:
+        return names.get("en_US") or next(iter(names.values()))
+    return raw_name
+
+
 def stuck_crons():
     rows = sql(
         """
-        SELECT COALESCE(cron_name->>'en_US', cron_name::text), nextcall
+        SELECT cron_name::text, nextcall
         FROM ir_cron
         WHERE active AND nextcall < (now() AT TIME ZONE 'UTC') - make_interval(hours => %s)
         ORDER BY nextcall
@@ -131,7 +145,7 @@ def stuck_crons():
         (CRON_GRACE,),
     )
     if rows:
-        names = "; ".join("%s (due %s)" % (r[0], r[1]) for r in rows)
+        names = "; ".join("%s (due %s)" % (cron_label(r[0]), r[1]) for r in rows)
         report("stuck_crons", "WARN",
                "%d active crons overdue > %dh: %s" % (len(rows), CRON_GRACE, names))
     else:
