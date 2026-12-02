@@ -172,7 +172,7 @@ with `WT_DUMP`:
 
 {% if backup_s3_bucket %}
 ```bash
-aws s3 cp s3://{{ backup_s3_bucket }}/<db>_<YYYY-MM-DD-HH-MM-SS>.dump <a folder outside backup/>
+aws s3 cp{% if backup_s3_region %} --region {{ backup_s3_region }}{% endif %} s3://{{ backup_s3_bucket }}/<db>_<YYYY-MM-DD-HH-MM-SS>.dump <a folder outside backup/>
 WT_DUMP=<that file> bash .claude/skills/worktree-env/scripts/wt-start.sh <slug>
 ```
 {% else %}

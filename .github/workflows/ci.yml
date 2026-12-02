@@ -140,6 +140,18 @@ jobs:
       - name: tests/test_download_backup.py (psql, pg_restore and odoo stubbed)
         run: uv run --no-project --with jinja2 python tests/test_download_backup.py
 
+  # Renders prod-backup itself and runs it in scratch projects, so once per push.
+  prod-backup:
+    name: prod-backup corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_prod_backup.py (pg_dump, pg_restore and aws stubbed)
+        run: uv run --no-project --with jinja2 python tests/test_prod_backup.py
+
   # Renders the side-effect dry-run runner itself and runs it against a stub odoo, so once per push.
   dry-run-side-effects:
     name: side-effect dry run corpus
@@ -181,7 +193,8 @@ jobs:
               -d use_release_notes=true -d task_ai_driven=true -d project_member_access=true
               -d use_team_dashboard=true -d use_support_request=true -d use_timesheet_systray=true
               -d task_keys=true -d task_key_route=true -d use_kb=true
-              -d backup_s3_bucket=acme-backups -d editor=vscode
+              -d backup_s3_bucket=acme-backups -d backup_s3_region=ap-southeast-2 -d editor=vscode
+              -d prod_backup_timer=true
               -d prod_ssh_host=203.0.113.1 -d prod_web_url=https://odoo.example.com
               -d prod_local_ssh_host=10.0.0.5
               -d 'test_ssh_hosts={test: 203.0.113.2, test2: 203.0.113.3}'

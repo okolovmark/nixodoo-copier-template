@@ -1,0 +1,50 @@
+# shellcheck shell=bash
+# Write the prod box's nightly backup units, run from the project checkout:
+# odoo{{ service_suffix }}-backup.service runs prod-backup from the installed prod-server
+# profile in this checkout, odoo{{ service_suffix }}-backup.timer starts it at
+# {{ prod_backup_oncalendar }}. User units like the Odoo service, so they need linger too.
+# Enables nothing: the commands are printed at the end.
+set -e
+SYSTEMD_DIR="$HOME/.config/systemd/user"
+PROJECT_DIR="$PWD"
+
+if [ ! -f "$PROJECT_DIR/odoo.conf" ]; then
+    echo "ERROR: no odoo.conf in $PROJECT_DIR - run create-backup-timer from the project checkout" >&2
+    exit 1
+fi
+mkdir -p "$SYSTEMD_DIR"
+
+cat > "$SYSTEMD_DIR/odoo{{ service_suffix }}-backup.service" << EOF
+[Unit]
+Description=Nightly database and filestore backup to S3
+
+[Service]
+Type=oneshot
+WorkingDirectory=$PROJECT_DIR
+ExecStart=%h/{{ nix_profile_rel }}/bin/prod-backup
+Nice=10
+IOSchedulingClass=idle
+EOF
+echo "  Created $SYSTEMD_DIR/odoo{{ service_suffix }}-backup.service"
+
+cat > "$SYSTEMD_DIR/odoo{{ service_suffix }}-backup.timer" << EOF
+[Unit]
+Description=Nightly database and filestore backup to S3
+
+[Timer]
+OnCalendar={{ prod_backup_oncalendar }}
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+echo "  Created $SYSTEMD_DIR/odoo{{ service_suffix }}-backup.timer"
+
+systemctl --user daemon-reload
+echo
+echo "Before enabling: the write-only key in .aws/credentials (nix run .#create-aws-config) and"
+echo "prod-backup in the profile (nix profile upgrade {{ nix_profile_flag }}prod-server). Then:"
+echo "  systemctl --user start odoo{{ service_suffix }}-backup.service   # one run now"
+echo "  journalctl --user -u odoo{{ service_suffix }}-backup.service -n 5"
+echo "  systemctl --user enable --now odoo{{ service_suffix }}-backup.timer"

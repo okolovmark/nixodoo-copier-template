@@ -572,6 +572,44 @@ own proxy in front of Odoo on `{{ odoo_http_port }}` (and
 `{{ odoo_gevent_port }}` for websockets), and note that Odoo's own database
 manager (backup, duplicate, restore) shells out to `pg_dump`/`pg_restore`, so
 it needs a Postgres client on `PATH` from somewhere else if you use it.
+{% if backup_s3_bucket and prod_backup_timer %}
+
+### Nightly Backup
+
+The box dumps the database its `odoo.conf` names (`pg_dump -Fc`, read back with
+`pg_restore -l`) and that database's filestore to `s3://{{ backup_s3_bucket }}`
+at `{{ prod_backup_oncalendar }}`: `<db>_<YYYY-MM-DD-HH-MM-SS>.dump` at the bucket
+root, which `download-backup` fetches, and the filestore under `filestore/`.
+`prod-backup`'s `pg_dump` is PostgreSQL {{ postgres_version }}: keep
+`postgres_version` at the prod server's major.
+
+In AWS, before the first run:
+
+- the bucket{% if backup_s3_region %} in `{{ backup_s3_region }}`{% endif %} with public access blocked, versioning on and a
+  lifecycle rule that expires objects (e.g. after 30 days) and their noncurrent
+  versions;
+- an IAM user for the box with `s3:PutObject` and `s3:AbortMultipartUpload` on
+  `arn:aws:s3:::{{ backup_s3_bucket }}/*` and nothing else: a key stolen from the
+  box can then neither read nor delete the backups;
+- a separate read-only user for development (`s3:ListBucket` on the bucket,
+  `s3:GetObject` on its objects) for `download-backup`.
+
+On the box, from the checkout:
+
+```bash
+# the box user's write-only key
+nix run .#create-aws-config
+
+# prod-backup comes with the prod-server profile
+nix profile upgrade {{ nix_profile_flag }}prod-server
+
+# odoo{{ service_suffix }}-backup.service + .timer
+nix run .#create-backup-timer
+systemctl --user start odoo{{ service_suffix }}-backup.service    # one run now
+journalctl --user -u odoo{{ service_suffix }}-backup.service -n 5   # "backup ok: <db>_<date>"
+systemctl --user enable --now odoo{{ service_suffix }}-backup.timer
+```
+{% endif %}
 
 ### Tools Included For Production
 
