@@ -306,6 +306,12 @@ backup_s3_bucket:
   help: S3 bucket with production pg_dump backups (empty = no download-backup/aws tooling)
   default: ""
 
+backup_s3_region:
+  type: str
+  help: "AWS region of the backup bucket, passed to every aws call of the backup scripts (empty = the AWS CLI's own default; set it when the account allows only some regions)"
+  default: ""
+  when: "{{ backup_s3_bucket != '' }}"
+
 prod_ssh_host:
   type: str
   help: "Production server SSH host/IP, the `prod` alias of .ssh/config (empty = no SSH helper tooling; after changing a host answer, rerun `nix run .#setup-ssh-access`)"
@@ -357,6 +363,18 @@ prod_link_addons_cmd:
   help: Command run from the box's project dir to re-link addon symlinks (deploy --link-addons)
   default: "nix run .#update-repos"
   when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+
+prod_backup_timer:
+  type: bool
+  help: "Does the prod box back itself up: a nightly pg_dump of the database its odoo.conf names, plus that database's filestore, to backup_s3_bucket from a systemd user timer (prod-backup, create-backup-timer)? Leave it off when the database lives on another host with its own backup job"
+  default: false
+  when: "{{ backup_s3_bucket != '' and prod_ssh_host != '' }}"
+
+prod_backup_oncalendar:
+  type: str
+  help: "When the nightly backup runs (a systemd OnCalendar value; the timer adds up to 10 minutes of random delay)"
+  default: "*-*-* 18:30:00 UTC"
+  when: "{{ prod_backup_timer }}"
 
 deploy_status_file:
   type: str

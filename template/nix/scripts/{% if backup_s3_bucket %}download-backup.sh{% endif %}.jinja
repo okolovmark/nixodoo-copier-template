@@ -103,6 +103,9 @@ if [ "$SKIP_DOWNLOAD" = false ]; then
         rm backup/*
     fi
     export AWS_SHARED_CREDENTIALS_FILE=.aws/credentials
+{% if backup_s3_region %}
+    export AWS_DEFAULT_REGION="{{ backup_s3_region }}"
+{% endif %}
     # Dumps are named <db>_<YYYY-MM-DD-HH-MM-SS>.dump, so lexical order is
     # chronological and the last name is the newest.
     LATEST=$(aws s3 ls "s3://$S3_BUCKET/" | awk '{print $NF}' | grep -v '/$' | sort | tail -1)

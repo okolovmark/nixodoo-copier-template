@@ -238,6 +238,14 @@
                     setup-test = mkScript "setup-test" {
                         deps = [ setup-prod create-nginx-config create-nginx-service create-aws-config ];
                     };
+{% if prod_backup_timer %}
+                    # production: the box backs itself up nightly (prod-backup, linked into the
+                    # prod-server profile below, which the timer's unit runs)
+                    prod-backup = mkScript "prod-backup" {
+                        deps = [ postgresql pkgs.awscli2 pkgs.gnutar pkgs.gzip ];
+                    };
+                    create-backup-timer = mkScript "create-backup-timer" { };
+{% endif %}
 {% else %}
                     setup-test = mkScript "setup-test" {
                         deps = [ setup-prod create-nginx-config create-nginx-service ];
@@ -544,6 +552,13 @@
                         suffix = "prod-server";
                         tools = productionTools;
                         odoo = odooWrapper;
+{% if backup_s3_bucket and prod_backup_timer %}
+                        # the backup timer's unit runs prod-backup from this profile
+                        extraInstall = ''
+
+                            ln -s ${scripts.prod-backup}/bin/prod-backup $out/bin/prod-backup
+                        '';
+{% endif %}
                     };
 
                     # nix profile add {{ nix_profile_flag }}.#test-server / nix profile remove {{ nix_profile_flag }}test-server

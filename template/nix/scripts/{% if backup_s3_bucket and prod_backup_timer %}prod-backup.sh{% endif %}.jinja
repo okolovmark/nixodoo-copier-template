@@ -1,0 +1,74 @@
+# shellcheck shell=bash
+# Nightly backup, run on the prod box from its project checkout (the backup timer's
+# WorkingDirectory): a pg_dump of the database odoo.conf names, read back with pg_restore -l,
+# and a tarball of that database's filestore, both to s3://{{ backup_s3_bucket }}.
+# The names are a contract with download-backup: <db>_<YYYY-MM-DD-HH-MM-SS>.dump (UTC) at the
+# bucket root, which download-backup lists and takes the newest of by sort, and whose date
+# worktree-env puts in its database names. The filestore goes under filestore/, a prefix
+# download-backup never lists.
+# The connection is odoo.conf's (db_host, db_port, db_user, db_password), as Odoo's own.
+# The key in .aws/credentials (create-aws-config) needs s3:PutObject and
+# s3:AbortMultipartUpload on the bucket's objects and nothing else: no read, no delete, so a
+# key stolen from the box cannot wipe the history the bucket keeps (README, Nightly Backup).
+# Requires on PATH: pg_dump, pg_restore, aws, tar, gzip (injected by flake.nix).
+set -euo pipefail
+
+CONF="$PWD/odoo.conf"
+if [ ! -f "$CONF" ]; then
+    echo "ERROR: no odoo.conf in $PWD - run prod-backup from the project checkout" >&2
+    exit 1
+fi
+
+# odoo.conf value of a key in [options] (empty when absent)
+conf_value() {
+    awk -F '[[:space:]]*=[[:space:]]*' -v key="$1" '
+        /^\[/ { in_options = ($0 == "[options]") }
+        in_options && $1 == key { print $2; exit }
+    ' "$CONF"
+}
+
+# odoo.conf value -> libpq variable, unless empty or False
+export_pg() {
+    local value
+    value="$(conf_value "$1")"
+    if [ -n "$value" ] && [ "$value" != False ]; then
+        export "$2=$value"
+    fi
+}
+
+DB="$(conf_value db_name)"
+if [ -z "$DB" ] || [ "$DB" = False ]; then
+    echo "ERROR: $CONF names no db_name - prod-backup backs up that one database" >&2
+    exit 1
+fi
+export_pg db_host PGHOST
+export_pg db_port PGPORT
+export_pg db_user PGUSER
+export_pg db_password PGPASSWORD
+
+DATA_DIR="$(conf_value data_dir)"
+FILESTORE="${DATA_DIR:-$PWD/.local/share/Odoo}/filestore"
+
+export AWS_SHARED_CREDENTIALS_FILE="$PWD/.aws/credentials"
+{% if backup_s3_region %}
+export AWS_DEFAULT_REGION="{{ backup_s3_region }}"
+{% endif %}
+S3_BUCKET="${S3_BUCKET:-{{ backup_s3_bucket }}}"
+
+NAME="${DB}_$(date -u +%Y-%m-%d-%H-%M-%S)"
+WORK="$(mktemp -d "${TMPDIR:-/var/tmp}/prod-backup.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+pg_dump -Fc -d "$DB" -f "$WORK/$NAME.dump"
+# An archive pg_restore cannot list is not uploaded
+pg_restore -l "$WORK/$NAME.dump" > /dev/null
+aws s3 cp --only-show-errors "$WORK/$NAME.dump" "s3://$S3_BUCKET/$NAME.dump"
+DUMP_SIZE="$(du -h "$WORK/$NAME.dump" | cut -f1)"
+
+if [ -d "$FILESTORE/$DB" ]; then
+    tar -C "$FILESTORE" -czf "$WORK/$NAME.tar.gz" "$DB"
+    aws s3 cp --only-show-errors "$WORK/$NAME.tar.gz" "s3://$S3_BUCKET/filestore/$NAME.tar.gz"
+    echo "backup ok: $NAME (dump $DUMP_SIZE, filestore $(du -h "$WORK/$NAME.tar.gz" | cut -f1))"
+else
+    echo "backup ok: $NAME (dump $DUMP_SIZE; no filestore at $FILESTORE/$DB)"
+fi
