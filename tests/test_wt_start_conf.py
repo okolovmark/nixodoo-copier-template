@@ -182,6 +182,65 @@ def a_plain_login_gets_the_project_dir_exported():
     assert out == f"{d}/proj", out
 
 
+def project_dir_from(common_dir, env=None):
+    """Source the rendered wt-common.sh from common_dir in a clean bash; return its PROJ."""
+    text = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True).from_string(
+        COMMON_SRC.read_text()).render(**{**BASE, "project_dir_var": "PROJ_DIR", "project_name": "proj",
+                                          "custom_repo_name": "addons"})
+    common = pathlib.Path(common_dir, "wt-common.sh")
+    common.write_text(text)
+    out = subprocess.run(
+        ["bash", "-c", 'set -euo pipefail; source "$1"; printf %s "$PROJ"; '
+         'if declare -F _wt_checkout >/dev/null; then echo " leaked"; fi', "_", str(common)],
+        env={"PATH": os.environ["PATH"], **(env or {})}, capture_output=True, text=True, check=True).stdout
+    return out
+
+
+def git_checkout(path):
+    path.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(path)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    scripts = path / ".claude/skills/worktree-env/scripts"
+    scripts.mkdir(parents=True)
+    (scripts / ".keep").write_text("")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+    return git, scripts
+
+
+@case
+def without_the_variable_the_project_is_the_checkout_the_scripts_are_in():
+    # Run from another project's shell the variable is unset, and $HOME/<name> is a
+    # guess: projects kept under ~/projects sent wt-start.sh to a directory that did not
+    # exist, where it created .worktrees/ and failed on the missing odoo-bin.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp).resolve()
+        _, scripts = git_checkout(root / "projects/proj")
+        assert project_dir_from(scripts, {"HOME": str(root)}) == f"{root}/projects/proj"
+
+
+@case
+def a_worktree_of_the_project_still_names_the_main_checkout():
+    # .worktrees/_envrepo/<slug> and Claude worktrees carry the scripts too; the envs,
+    # the symlink farm and the dump stay with the main checkout
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp).resolve()
+        git, _ = git_checkout(root / "projects/proj")
+        linked = root / "projects/proj/.worktrees/_envrepo/x"
+        subprocess.run([*git, "worktree", "add", "-q", "-b", "x", str(linked)], check=True)
+        scripts = linked / ".claude/skills/worktree-env/scripts"
+        env = {"HOME": str(root), "GIT_DIR": str(root / "elsewhere")}  # a hook's GIT_DIR is ignored
+        assert project_dir_from(scripts, env) == f"{root}/projects/proj"
+
+
+@case
+def the_variable_wins_over_the_checkout():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp).resolve()
+        _, scripts = git_checkout(root / "proj")
+        assert project_dir_from(scripts, {"HOME": str(root), "PROJ_DIR": "/srv/proj"}) == "/srv/proj"
+
+
 @case
 def every_database_drop_goes_through_drop_db():
     # WITH (FORCE) errors for a non-superuser role as soon as an autovacuum worker
