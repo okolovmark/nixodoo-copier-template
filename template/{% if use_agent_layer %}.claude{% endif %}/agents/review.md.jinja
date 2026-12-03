@@ -171,9 +171,16 @@ For a method call like `self.env["model.name"]._some_method(...)`:
    `_inherit = "model.name"` then read those files.
 3. **Check OCA addons:** `src/` contains many OCA repos (`queue/`, `connector/`, `web/`,
    `stock-logistics-*`, etc.) that add methods to core models.
+{% if odoo_mcp_server %}
+4. **Check the model registry at runtime if uncertain:** a session's `{{ odoo_cmd }} shell`
+   (`hasattr(env["<model>"], "<method>")`, `env["<model>"]._fields`) can confirm a method or
+   field exists on the live model. Never the `{{ odoo_mcp_server }}` MCP server: it is
+   production.
+{% else %}
 4. **Check the model registry at runtime if uncertain:** the `odoo` MCP `get_model_fields`
    / `execute` tools can confirm a method exists on the live model — but never against
    production (see memory `feedback_no_production_mcp.md`).
+{% endif %}
 
 If after ALL of the above the symbol still cannot be found, you may flag it — but cite
 **which searches you ran** in the finding so the author can reproduce. If you only ran a

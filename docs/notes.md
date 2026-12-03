@@ -6,6 +6,19 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   developer connects with their own account (a server such as
   [okolovmark/odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp) behind it); a worktree
   env is read with `odoo shell` on its own conf or `psql`.
+- That connector is one per claude.ai account, and every Claude Code session carries it. On a
+  machine with two projects whose production Odoos belong to different companies it is signed in
+  to one of them, and the other project's skills, told "the connector is production", would read
+  and write the wrong company's Odoo. Such a project answers `odoo_mcp_server`: each developer
+  registers a local odoo-fast-mcp server for that checkout at Claude Code local scope (`claude mcp
+  add --scope local <server> -- uvx --from git+https://github.com/okolovmark/odoo-fast-mcp
+  odoo-fast-mcp --env <file>`, the file holding `ODOO_*_<PROFILE>`), the skills connect it with
+  `connect(env_profile=odoo_mcp_profile)` and check `get_connection_status` against
+  `odoo_prod_url` before any write, attach files as base64 (it has no `begin_upload`, so a demo
+  video is attached by hand), and `guard-odoo-mcp.py` (PreToolUse, rendered only then) refuses an
+  Odoo write (`create`, `write`, `unlink`, `execute`, `message_post`, `begin_upload` whose input
+  has a `model`) through any other MCP server. Corpus: `python3 tests/test_guard_odoo_mcp.py`
+  (needs jinja2).
 - With kb, the developer's Odoo identity (login, uid, partner, default project, stage ids, chats)
   is the kb record `user_identity_<project_name, - as _>` in the project's own scope. kb is
   user-level and a slug is unique on the machine, so the global `user_identity` the skills once

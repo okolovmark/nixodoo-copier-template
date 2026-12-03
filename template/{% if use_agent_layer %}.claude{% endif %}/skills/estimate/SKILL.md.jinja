@@ -56,7 +56,7 @@ several deliverables, not a signal that this one is hard.
    unknown — resolve it (5-min code/data scout), re-estimate.
 {% if ai_estimate %}
 4. **Apply the coefficient.** Call `get_estimate_coefficient` on `project.task`
-   over the Odoo connector (`execute`, as yourself) with the task's `tag_ids`
+   over the {{ odoo_channel }} (`execute`, as yourself) with the task's `tag_ids`
    (a list of ids), its `task_type` (the key, e.g. `bug`) and the `user_ids` of
    the people who will do it (a list of ids; a task without an assignee yet:
    yours). It returns `coefficient`, `count`, `level` and `task_keys`: the median

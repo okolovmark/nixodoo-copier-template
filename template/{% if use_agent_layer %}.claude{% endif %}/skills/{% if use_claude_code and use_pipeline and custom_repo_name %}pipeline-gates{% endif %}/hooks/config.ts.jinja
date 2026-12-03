@@ -2,7 +2,7 @@
 // Without a Teams status flow in the pipeline skill there is no status gate to wait for.
 export const HAS_STATUS_GATE: boolean = {{ 'true' if status_mcp == 'teams' else 'false' }}
 // The production web client: a block task's link opens only a record there ('' takes none). The
-// Odoo connector returns a _url on odoo_prod_url, so that answer wins over prod_web_url.
+// {{ odoo_channel | default('Odoo connector') }} returns a _url on odoo_prod_url, so that answer wins over prod_web_url.
 export const ODOO_WEB_URL: string = {{ (((odoo_prod_url | default('')).rstrip('/') ~ '/web') if (odoo_prod_url | default('')) else (prod_web_url | default(''))) | tojson }}
 // With task_key_route, a task without a record URL opens by its key at /tasks/<key>, which
 // project_ai_driven (or OCA project_key) serves.

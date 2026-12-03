@@ -1,6 +1,6 @@
 ---
 name: prod-ops
-description: "Working with the production Odoo server outside a deploy: access and layout (SSH, paths, service), choosing the right read channel (the Odoo connector as your own account vs a worktree env's prod-dump DB vs live {{ odoo_cmd }} shell), prod forensics (who/when/what changed a record), and running named odoo-shell scripts against prod (dry run -> commit -> read-back){% if tickets_mcp == 'odoo' %} with an audit trail on the task{% endif %}. Use when reading or fixing prod data, investigating a prod record's history, or running anything on the prod box. The deploy skill builds on this for access mechanics."
+description: "Working with the production Odoo server outside a deploy: access and layout (SSH, paths, service), choosing the right read channel (the {{ odoo_channel }} as your own account vs a worktree env's prod-dump DB vs live {{ odoo_cmd }} shell), prod forensics (who/when/what changed a record), and running named odoo-shell scripts against prod (dry run -> commit -> read-back){% if tickets_mcp == 'odoo' %} with an audit trail on the task{% endif %}. Use when reading or fixing prod data, investigating a prod record's history, or running anything on the prod box. The deploy skill builds on this for access mechanics."
 argument-hint: "[read | forensics | run <script.py> [dry|commit]]"
 ---
 
@@ -45,7 +45,7 @@ command and getting an explicit OK.
 
 | channel | use for | limits |
 |---|---|---|
-| **RPC** (the Odoo connector: claude.ai, signed in as you) | live reads of anything your account can see, ticket plumbing | your own rights: `groups=`-restricted fields raise for a group you lack, and record rules **silently narrow** reads — a `read_group` scoped to your companies looks complete and is not. No `sudo()` over RPC. |
+| **RPC** ({% if odoo_mcp_server %}the `{{ odoo_mcp_server }}` MCP server, connected to production as you by its first call in `odoo-tickets`; never the claude.ai Odoo connector{% else %}the Odoo connector: claude.ai, signed in as you{% endif %}) | live reads of anything your account can see, ticket plumbing | your own rights: `groups=`-restricted fields raise for a group you lack, and record rules **silently narrow** reads — a `read_group` scoped to your companies looks complete and is not. No `sudo()` over RPC. |
 | **a worktree env's DB** (a restore of the prod dump: `psql -d wt_<slug>_<MMDDYY>` on the dev cluster, port {{ postgres_port }}) | finding the MECHANISM: heavy joins and history tables without load on prod, forensics, dry runs | a snapshot — check its age first (`select max(create_date) from <busy table>`); records newer than the dump are simply absent |
 | **live `{{ odoo_cmd }} shell` over SSH** | the FIGURES: anything going to a stakeholder, a ticket or a decision | runs as superuser — read-only discipline is on you; pipe a named script, never an inline one-liner |
 
@@ -126,7 +126,8 @@ before writing.
 
 Every script run against prod for a task — read-only included — is **attached
 to that task** when you run it, not at close, paired with an internal note:
-model, records affected, dry-run vs committed, counts. Mechanics (`begin_upload`
+model, records affected, dry-run vs committed, counts. Mechanics ({% if odoo_mcp_server %}a base64
+`create` of the `ir.attachment`{% else %}`begin_upload`{% endif +%}
 → `message_post` with `attachment_ids`): `odoo-tickets` skill, Attachments.
 {% endif %}
 

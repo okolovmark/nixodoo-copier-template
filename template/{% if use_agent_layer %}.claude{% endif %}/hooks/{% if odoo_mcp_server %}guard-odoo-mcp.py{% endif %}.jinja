@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""PreToolUse guard: an Odoo write goes through {{ odoo_mcp_server }}, never another MCP server.
+
+This project's production Odoo is reached through `{{ odoo_mcp_server }}`, a local Odoo MCP
+server registered for this checkout. Every Claude Code session also carries the claude.ai Odoo
+connector, and on a machine that holds another project it can be signed in to that project's
+Odoo, another company's: a ticket note, a stage move or a deleted record sent through it lands
+there, under a real account. The skills name the right server; this hook holds the line when a
+call picks another one anyway.
+
+Refused: a call to an MCP tool named create, write, unlink, execute, message_post or
+begin_upload of any server but {{ odoo_mcp_server }}, whose input has a `model` key (the Odoo
+model it writes). Other servers have a `create` too, without a `model`: they pass. Reads pass
+on every server, and so does everything that is not an MCP tool.
+"""
+
+import json
+import re
+import sys
+
+SERVER = "{{ odoo_mcp_server }}"
+PROFILE = "{{ odoo_mcp_profile }}"
+PROD_URL = "{{ odoo_prod_url }}"
+WRITES = ("create", "write", "unlink", "execute", "message_post", "begin_upload")
+TOOL = re.compile(r"^mcp__(.+)__(%s)$" % "|".join(WRITES))
+
+try:
+    payload = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+if not isinstance(payload, dict):
+    sys.exit(0)
+
+match = TOOL.match(str(payload.get("tool_name") or ""))
+if not match or match.group(1) == SERVER:
+    sys.exit(0)
+tool_input = payload.get("tool_input")
+if not isinstance(tool_input, dict) or "model" not in tool_input:
+    sys.exit(0)
+
+server, tool = match.groups()
+host = f"the host of {PROD_URL}" if PROD_URL else "this project's production Odoo"
+sys.stderr.write(
+    f"Odoo MCP guard: {payload['tool_name']} writes to an Odoo through the MCP server '{server}', "
+    f"and this project's production Odoo is reached through '{SERVER}' only. Another Odoo server "
+    "in this session, the claude.ai Odoo connector included, may be signed in to another "
+    "company's Odoo.\n"
+    f"Use mcp__{SERVER}__{tool} instead, after the server's first call: "
+    f'mcp__{SERVER}__connect(env_profile="{PROFILE}"), then mcp__{SERVER}__get_connection_status '
+    f"must report {host}.\n"
+    f"If the mcp__{SERVER}__* tools are missing from this session, the server is not registered "
+    "for this checkout (claude mcp list in the project root): tell the user, write nothing.\n"
+)
+sys.exit(2)

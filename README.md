@@ -73,6 +73,7 @@ These are the ones worth a thought:
 | `service_suffix` | empty | set it to run two generated projects on one machine |
 | `project_dir_var` | `ODOO<major>_PROJECT_DIR` | same reason, for the project-root variable |
 | `status_mcp` / `tickets_mcp` | `none` | wire status posting and ticket tracking to Teams and Odoo |
+| `odoo_mcp_server` | empty | production Odoo through a local MCP server, when the claude.ai connector on the machine serves another company's Odoo |
 | `backup_s3_bucket` | empty | restore production dumps locally |
 | `prod_ssh_host` / `test_ssh_hosts` | empty | the deploy and prod-ops runbooks |
 

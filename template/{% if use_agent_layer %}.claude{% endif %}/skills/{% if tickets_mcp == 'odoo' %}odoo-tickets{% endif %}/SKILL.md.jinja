@@ -4,12 +4,27 @@
 {% set actual = ', "actual_hours": <focused hours>' if ai_estimate else '' %}
 ---
 name: odoo-tickets
-description: "How to create, read, update and close prod Odoo tasks over the Odoo connector (claude.ai, your own account): field conventions, internal notes, {% if task_ai_driven %}checklist, {% endif %}test cases, {% if task_ai_driven %}pull request records and the resolution a task closes with, {% endif %}attachments (incl. every prod shell / bulk-data script you run), stage moves, start-work flow, handover note, revising title and description before Delivered. Use when creating a ticket, handing a ticket to someone else, taking a ticket into work ('let's start {{ ticket_prefix }}-xxx'), posting progress notes, marking test cases, attaching a script you ran against prod, or closing tickets. Single source of truth for prod task plumbing — pipeline and the memory mirror reference it."
+description: "How to create, read, update and close prod Odoo tasks over the {% if odoo_mcp_server %}`{{ odoo_mcp_server }}` MCP server (local, your own account){% else %}Odoo connector (claude.ai, your own account){% endif %}: field conventions, internal notes, {% if task_ai_driven %}checklist, {% endif %}test cases, {% if task_ai_driven %}pull request records and the resolution a task closes with, {% endif %}attachments (incl. every prod shell / bulk-data script you run), stage moves, start-work flow, handover note, revising title and description before Delivered. Use when creating a ticket, handing a ticket to someone else, taking a ticket into work ('let's start {{ ticket_prefix }}-xxx'), posting progress notes, marking test cases, attaching a script you ran against prod, or closing tickets. Single source of truth for prod task plumbing — pipeline and the memory mirror reference it."
 argument-hint: "[{{ ticket_prefix }}-key or task id] [action]"
 ---
 
-# Prod Odoo tickets over the Odoo connector
+# Prod Odoo tickets over the {{ odoo_channel }}
 
+{% if odoo_mcp_server %}
+- All prod task operations go through **`{{ odoo_mcp_server }}`**, a local Odoo MCP
+  server registered for this checkout, signed in to production as the developer
+  (their own account and rights). Never claude-in-chrome, and
+  {{ odoo_mcp_not_connector }}.
+- Its tools are `{{ odoo_mcp }}search_read`, `read`, `read_group`, `name_search`,
+  `create`, `write`, `unlink`, `message_post`, `execute`, `get_report`,
+  `get_connection_status`, `connect`, `disconnect`; a bare tool name below means
+  this server's (`write` is `{{ odoo_mcp }}write`). It has no `begin_upload`.
+- **First call of a session:**
+  {{ odoo_mcp_first_call }}.
+  Stay on that profile: never `connect` the server elsewhere in a session that
+  touches tickets.
+- If {{ odoo_mcp_missing }}.
+{% else %}
 - All prod task operations go through the **Odoo connector** — the claude.ai
   connector to production, signed in as the developer (their own account and
   rights) — never claude-in-chrome. Its tools are `search_read`, `read`,
@@ -17,9 +32,10 @@ argument-hint: "[{{ ticket_prefix }}-key or task id] [action]"
   `get_connection_status`; there is no connect step and no profile to restore.
   If it is missing or asks to authenticate, tell the user to (re)connect it in
   their Claude settings — never ask for an Odoo password or API key.
+{% endif %}
 - Identity (login, uid, default project, stages, chat) comes from memory node
   `{{ identity_slug }}` — read it first, never hardcode a person. `get_connection_status`
-  says who the connector is signed in as.
+  says who the {{ odoo_channel_noun }} is signed in as.
 
 ## Connection & context flags
 
@@ -43,7 +59,7 @@ argument-hint: "[{{ ticket_prefix }}-key or task id] [action]"
   `tracking_disable`, `lang`, `tz`) and refuse any other; `execute` stays for
   real method calls and for a context key outside that set.
 - **Fallback — no `context` on `write`:** a session opened before the
-  connector's tool list refreshed (or an older connector) shows `write` and
+  {{ odoo_channel_noun }}'s tool list refreshed (or an older {{ odoo_channel_noun }}) shows `write` and
   `create` without a `context` parameter and has no `message_post`. Then, and
   only then, send the same call through `execute`:
   `write(m, ids, vals, context=c)` → `execute(m, "write", [ids, vals], {"context": c})`;
@@ -279,9 +295,9 @@ write(model="project.task", ids=[<task_id>], values={"tag_ids": [[4, <tag_id>]]}
 
 ## Internal notes (chatter)
 
-Posted **as the developer** with the connector's `message_post`: it logs what
+Posted **as the developer** with the {{ odoo_channel_noun }}'s `message_post`: it logs what
 the chatter's *Log note* button posts, and its author is always whoever the
-connector is signed in as. It takes no `author_id`, `email_from` or mentions,
+{{ odoo_channel_noun }} is signed in as. It takes no `author_id`, `email_from` or mentions,
 so a note cannot come out under another name. `mail_create_nosubscribe` keeps
 you off the task's followers:
 
@@ -325,7 +341,7 @@ after that `create` or `user_ids` write, post one note per task that names them:
    name: the task is theirs now, where it came from, why them, whether you
    still track it. No em dashes, no contractions, no AI phrasing. Show the
    draft to the user; post on their go.
-3. Post through `execute` (the connector's `message_post` mentions nobody).
+3. Post through `execute` (the {{ odoo_channel_noun }}'s `message_post` mentions nobody).
    It returns the message id. The note mails the partners in `partner_ids`;
    other followers get it only if they follow notes.
 
@@ -551,6 +567,11 @@ write(model="project.task", ids=[<blocked_id>], values={"depend_on_ids": [[4, bl
 
 ## Attachments (screenshots, demo videos, executed scripts, exports)
 
+{% if odoo_mcp_server %}
+Generic mechanism — any local file. `{{ odoo_mcp_server }}` has no `begin_upload`,
+so a file goes as base64 through `create`, for **small files only** (a few
+hundred KB). The bytes pass through
+{% else %}
 Generic mechanism — any local file. **Use `begin_upload` when the connector
 offers it** (odoo-fast-mcp with sign-in): the file goes from the shell straight
 to the server, never through the conversation, and lands byte for byte.
@@ -574,6 +595,7 @@ message_post(model="project.task", res_id=<id>, body="<p>…</p>",
 
 **Without `begin_upload`** (another Odoo MCP, or no shell): base64 through
 `create`, for **small files only** (a few hundred KB). The bytes pass through
+{% endif %}
 the model's context, cost tokens and can be corrupted on the way. Pick
 `mimetype` per kind: `image/png`, `image/gif`, `text/x-python` (scripts),
 `text/plain`, `text/csv`.
@@ -588,7 +610,7 @@ message_post(model="project.task", res_id=<id>, body="<p>…</p>",
 ```
 
 Then read the attachment's `checksum` and compare it with `sha1sum`. A file
-too big for this path stays off the ticket: say so and where it is, never post
+too big for this path stays off the ticket: say so and where it is{% if odoo_mcp_server %} (the user can drop it on the task's chatter in Odoo){% endif %}, never post
 a truncated or re-typed copy.
 
 ### Always attach scripts you run against prod

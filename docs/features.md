@@ -16,7 +16,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   (`prod-server` ships no proxy - production keeps its own front end)
 - Python deps imported straight from Odoo's own `requirements.txt` and locked with `uv`
 - **Claude Code integration** (optional): `CLAUDE.md`, guard hooks (read-only OCA/core,
-  dangerous-command blocker, ruff auto-format), Odoo dev skills (code patterns, style,
+  dangerous-command blocker, ruff auto-format, and with a local Odoo MCP server no Odoo write
+  through any other MCP server), Odoo dev skills (code patterns, style,
   testing, commit conventions, pre-PR checklist, **semantic code navigation** over the
   official Odoo Language Server (`super()` chains across `_inherit`, XML `ref`/model
   targets, find-usages, model inheritance maps), a debug recipe,
@@ -43,7 +44,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   engine), **my-status**
   (status posting, Teams), **teams-message** (readable Teams messages: HTML Teams
   actually renders, recipient verified by email, draft before send),
-  **odoo-tickets** (ticket tracking in a prod Odoo),
+  **odoo-tickets** (ticket tracking in a prod Odoo, over the claude.ai Odoo connector or a
+  local Odoo MCP server),
   **deploy-checks** (blast-radius classification of a change set + a read-only
   pre-update list of the records an update would overwrite that someone changed
   in the UI + read-only post-deploy invariant check: unbalanced postings, failed
