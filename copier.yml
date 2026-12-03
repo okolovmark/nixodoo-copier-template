@@ -192,7 +192,7 @@ status_mcp:
 
 tickets_mcp:
   type: str
-  help: Ticket tracking in production Odoo (adds the odoo-tickets skill; ticket keys/links in statuses and the pipeline). Odoo is reached through the claude.ai Odoo connector each developer connects in claude.ai settings with their own account - nothing is installed in the project
+  help: Ticket tracking in production Odoo (adds the odoo-tickets skill; ticket keys/links in statuses and the pipeline). Odoo is reached through the claude.ai Odoo connector each developer connects in claude.ai settings with their own account, or through a local Odoo MCP server (odoo_mcp_server) - nothing is installed in the project
   default: none
   choices:
     - none
@@ -204,6 +204,34 @@ odoo_prod_url:
   help: Production Odoo base URL (ticket links; without kb, the standup's ODOO_*_PROD lines in .env)
   default: ""
   when: "{{ tickets_mcp == 'odoo' }}"
+
+# A machine can hold two projects whose production Odoos belong to different companies, and
+# every Claude Code session carries the claude.ai Odoo connector, signed in to one of them.
+# A project whose production is the other one names its own local server here.
+odoo_mcp_server:
+  type: str
+  help: >-
+    How Claude reaches production Odoo. Empty: the claude.ai Odoo connector, which each developer
+    connects in claude.ai settings with their own account. Otherwise the name of a local Odoo MCP
+    server (odoo-fast-mcp) each developer registers for this checkout at Claude Code local scope,
+    e.g. shop-odoo; set it when the connector on this machine is signed in to another company's
+    Odoo. The skills then name that server's tools, connect it first and check its host against
+    odoo_prod_url, attach files as base64 (it has no begin_upload), and a guard hook refuses an
+    Odoo write through any other MCP server
+  default: ""
+  when: "{{ tickets_mcp == 'odoo' }}"
+  # --data sets a skipped question too
+  validator: "{% if odoo_mcp_server and tickets_mcp != 'odoo' %}odoo_mcp_server needs tickets_mcp odoo{% elif odoo_mcp_server and not (odoo_mcp_server | regex_search('^[A-Za-z0-9_-]+$')) %}Letters, digits, '_' and '-' only: the server name in its tools' mcp__<server>__<tool>{% endif %}"
+
+odoo_mcp_profile:
+  type: str
+  help: >-
+    Profile the skills connect the local Odoo MCP server with: connect(env_profile="<profile>")
+    makes odoo-fast-mcp read ODOO_URL_<PROFILE>, ODOO_DATABASE_<PROFILE>, ODOO_USERNAME_<PROFILE>
+    and ODOO_PASSWORD_<PROFILE> from its own environment, so no credential appears in a tool call
+  default: prod
+  when: "{{ odoo_mcp_server != '' }}"
+  validator: "{% if not (odoo_mcp_profile | regex_search('^[A-Za-z0-9_]+$')) %}Letters, digits and '_' only{% endif %}"
 
 task_keys:
   type: bool
@@ -477,6 +505,65 @@ deadline_of_end:
   type: str
   when: false
   default: "{% if odoo_version == '16.0' %}its date part{% else %}the same date and time{% endif %}"
+
+# The record holding the developer's Odoo identity (login, uid, partner, default project, stage
+# ids, chats), which the Odoo and Teams skills read. kb is user-level and a slug is unique across
+# the machine, so with kb each project keeps its own record, in its own scope: a second project
+# on the machine never reads another company's identity. Without kb the memory node keeps its name.
+identity_slug:
+  type: str
+  when: false
+  default: "{% if use_kb %}user_identity_{{ project_name | replace('-', '_') }}{% else %}user_identity{% endif %}"
+
+# How the skills name the way to production Odoo: the claude.ai connector, or odoo_mcp_server.
+# odoo_channel follows an article ("the Odoo connector"), odoo_channel_noun stands alone ("the
+# connector's message_post"); with the connector both render the words the skills always had.
+odoo_channel:
+  type: str
+  when: false
+  default: "{% if odoo_mcp_server %}`{{ odoo_mcp_server }}` MCP server{% else %}Odoo connector{% endif %}"
+
+odoo_channel_noun:
+  type: str
+  when: false
+  default: "{% if odoo_mcp_server %}server{% else %}connector{% endif %}"
+
+# With odoo_mcp_server, the prefix Claude Code gives its tools (mcp__<server>__); empty with the
+# connector, whose tools the skills name bare.
+odoo_mcp:
+  type: str
+  when: false
+  default: "{% if odoo_mcp_server %}mcp__{{ odoo_mcp_server }}__{% endif %}"
+
+# With odoo_mcp_server, the first call of a session in every skill that reaches production: the
+# server starts unconnected, and the host check catches a profile pointing at the wrong Odoo.
+odoo_mcp_first_call:
+  type: str
+  when: false
+  default: >-
+    {% if odoo_mcp_server %}`{{ odoo_mcp }}connect(env_profile="{{ odoo_mcp_profile }}")`, then
+    `{{ odoo_mcp }}get_connection_status`, which must report
+    {% if odoo_prod_url %}the host of {{ odoo_prod_url }}{% else %}this project's production Odoo{% endif %}
+    before any write; another host, or no connection: stop, write nothing and tell the user{% endif %}
+
+# With odoo_mcp_server, why the claude.ai connector stays out of this project's work.
+odoo_mcp_not_connector:
+  type: str
+  when: false
+  default: >-
+    {% if odoo_mcp_server %}never the claude.ai Odoo connector, though the session may carry one: it
+    can be signed in to another company's Odoo, and the `guard-odoo-mcp.py` hook refuses an Odoo write
+    through any MCP server but `{{ odoo_mcp_server }}`{% endif %}
+
+# With odoo_mcp_server, what to do when its tools are missing from the session.
+odoo_mcp_missing:
+  type: str
+  when: false
+  default: >-
+    {% if odoo_mcp_server %}its tools are missing from the session, it is not registered for this
+    checkout: it lives at Claude Code local scope (`claude mcp list` in the project root lists it),
+    so tell the user to register it there and restart the session; never ask for an Odoo password or
+    API key, the server reads them from its own environment{% endif %}
 
 
 odoo_major:

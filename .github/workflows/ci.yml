@@ -42,6 +42,18 @@ jobs:
       - name: tests/test_kb_session_start.py (kb stubbed)
         run: uv run --no-project --with jinja2 python tests/test_kb_session_start.py
 
+  # Renders the Odoo MCP guard and settings.json itself and feeds the guard tool calls, so once per push.
+  odoo-mcp-guard:
+    name: Odoo MCP guard corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_guard_odoo_mcp.py (rendered, nothing but the hook run)
+        run: uv run --no-project --with jinja2 python tests/test_guard_odoo_mcp.py
+
   # Renders the deploy lock / deploy scripts and runs them against a fake ssh and a throwaway box.
   deploy-scripts:
     name: deploy lock and phases corpus
@@ -175,11 +187,12 @@ jobs:
         include:
           - name: default-20
             args: -d project_name=ci-default
-          # the Team Dashboard on 20.0: no timeline glue, the Deadline follows the planned end itself in AI-driven projects
+          # the Team Dashboard on 20.0: no timeline glue, the Deadline follows the planned end itself in AI-driven projects;
+          # production through a local Odoo MCP server, so its guard hook and settings.json entry render
           - name: dashboard-20
             args: >-
               -d project_name=ci-dashboard -d odoo_version=20.0
-              -d status_mcp=teams -d tickets_mcp=odoo
+              -d status_mcp=teams -d tickets_mcp=odoo -d odoo_mcp_server=shop-odoo
               -d task_ai_driven=true -d use_team_dashboard=true -d use_support_request=true
           # task_key_route with use_kb: the pipeline-gates pane test checks a kb task gets no Odoo link
           - name: full-16

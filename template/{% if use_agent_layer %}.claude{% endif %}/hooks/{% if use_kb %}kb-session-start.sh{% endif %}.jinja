@@ -41,6 +41,9 @@ SOURCE=${SOURCE:-}
 TITLE=${TITLE:-}
 export KB_SESSION="$SESSION_ID"
 SCOPE="{{ project_name }}"
+{% if tickets_mcp == 'odoo' or status_mcp == 'teams' %}
+IDENTITY="{{ identity_slug }}"
+{% endif %}
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 # One field of a JSON object ($1), '' when absent or unreadable.
@@ -93,6 +96,19 @@ context() {
     if [ "$(json_field "$status" schema_ok)" = "false" ] || { [ -n "$stale" ] && [ "$stale" != "[]" ]; }; then
         echo "kb: schema stale or incomplete; run kb-setup"
     fi
+{% if tickets_mcp == 'odoo' or status_mcp == 'teams' %}
+
+    # The developer's Odoo identity is a record of this project's own: kb is user-level and a
+    # slug is unique on the machine, so another project's identity is another company's. Only a
+    # record that is not there gets the line; any other kb error says nothing.
+    local identity
+    identity=$(kb show "$IDENTITY" --scope "$SCOPE" 2>&1 >/dev/null)
+    case "$identity" in
+        *"no record"*)
+            echo "kb: no $IDENTITY record, the Odoo identity this project's skills read (login, uid, partner, default project, stage ids, chats). Create it: kb add \"User identity\" --kind reference --slug $IDENTITY --scope $SCOPE --tag workflow --summary \"<login, uid>\" --body-file <f>"
+            ;;
+    esac
+{% endif %}
 
     # Optional Odoo pull ([sources.odoo] enabled); never fails.
     kb sync odoo 2>&1 | sed 's/^/kb: /'

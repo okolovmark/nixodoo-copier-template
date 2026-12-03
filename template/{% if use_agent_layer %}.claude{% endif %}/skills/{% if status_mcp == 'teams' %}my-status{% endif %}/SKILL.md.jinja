@@ -7,8 +7,8 @@
 {% set written_fields = '`' ~ written | join('` / `') ~ '`' %}
 ---
 name: my-status
-description: "My work status from PRODUCTION Odoo. list (default): open tasks. send: post today's plan to the Teams chat from the user_identity {{ identity }} (only tasks planned to close today, each with estimate + link; backlog shown to you for swaps, never posted). rebalance: when a new task enters scope, re-estimate and shift the schedule of your other open assigned tasks to absorb it — the ONLY mode that writes ({{ written | join('/') }} on your own tasks only). Use when the user asks 'what are my tasks', 'my open tasks', 'send my status to the team', or when scope grows and deadlines need rebalancing."
-argument-hint: "[send] [user login — default from user_identity {{ identity }}]"
+description: "My work status from PRODUCTION Odoo. list (default): open tasks. send: post today's plan to the Teams chat from the {{ identity_slug }} {{ identity }} (only tasks planned to close today, each with estimate + link; backlog shown to you for swaps, never posted). rebalance: when a new task enters scope, re-estimate and shift the schedule of your other open assigned tasks to absorb it — the ONLY mode that writes ({{ written | join('/') }} on your own tasks only). Use when the user asks 'what are my tasks', 'my open tasks', 'send my status to the team', or when scope grows and deadlines need rebalancing."
+argument-hint: "[send] [user login — default from {{ identity_slug }} {{ identity }}]"
 ---
 
 # My status
@@ -30,7 +30,7 @@ Three modes:
 
 ## Identity — read first
 
-{% if use_kb %}Read the kb record `user_identity` (`kb show user_identity`): full{% else %}Read memory node `nodes/user_identity.md` (memory dir → see MEMORY.md): full{% endif %}
+{% if use_kb %}Read the kb record `{{ identity_slug }}` (`kb show {{ identity_slug }}`): full{% else %}Read memory node `nodes/user_identity.md` (memory dir → see MEMORY.md): full{% endif %}
 
 name, Odoo login, default project id, "Current ticket" stage, Teams status
 chatId, required Teams auth. **Never hardcode a person** — the skill must work
@@ -40,9 +40,18 @@ overrides the {{ identity }} (list mode only).
 {% if tickets_mcp == 'odoo' %}
 ## Fixed plumbing
 
+{% if odoo_mcp_server %}
+- **Prod RPC:** the `{{ odoo_mcp_server }}` MCP server (local, signed in as the user;
+  its secrets live in its own environment, none in the project), and
+  {{ odoo_mcp_not_connector }}.
+  A bare tool name below is the server's (`search_read` is `{{ odoo_mcp }}search_read`).
+  First call: {{ odoo_mcp_first_call }}.
+  If {{ odoo_mcp_missing }}.
+{% else %}
 - **Prod RPC:** the Odoo connector (claude.ai, signed in as the user; no connect
   step, no secrets anywhere in the project). Missing or asking to authenticate →
   tell the user to (re)connect it in their Claude settings.
+{% endif %}
 - **Task link template:** `{{ odoo_prod_url }}/web#id=<id>&model=project.task&view_type=form`
 {% if task_keys %}
 - **Ticket reference (display):** always show the {{ ticket_prefix }} key (`key` field, e.g.
@@ -59,7 +68,12 @@ overrides the {{ identity }} (list mode only).
 
 ## Steps — list mode
 
+{% if odoo_mcp_server %}
+1. The `{{ odoo_mcp_server }}` MCP server is connected to production (its first call
+   above); if not, stop and say so.
+{% else %}
 1. The Odoo connector is there (`get_connection_status`); if not, stop and say so.
+{% endif %}
 2. Resolve uid: `search_read` `res.users`, `[["login", "=", "<login>"]]`,
    fields `["id", "name"]`; empty → retry on `email`; still empty → stop, say so.
 3. Open tasks: `search_read` `project.task`,
@@ -73,7 +87,7 @@ overrides the {{ identity }} (list mode only).
 
 ## Steps — send mode
 
-1–2. Same connector check + uid resolution as list mode.
+1–2. Same {{ odoo_channel_noun }} check + uid resolution as list mode.
 3. **Candidate tasks** = all open tasks, ordered by **sequence** (manual
    board/priority order):
    `search_read` `project.task`,
@@ -124,7 +138,7 @@ overrides the {{ identity }} (list mode only).
    (`teams-message` skill, Send step 1). Send via
    `mcp__claude_ai_Microsoft_365__teams_send_chat_message` to the identity
    {{ identity }}'s status chatId, `bodyType: "html"`. ChatId errors → re-resolve by topic via
-   `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity {{ identity }}{% if use_kb %} (`kb edit user_identity`){% endif %}.
+   `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity {{ identity }}{% if use_kb %} (`kb edit {{ identity_slug }}`){% endif %}.
 8. Report the message id.
 
 ## Steps — rebalance mode
@@ -134,7 +148,7 @@ ticket in Development, or the user adding/expanding one), so the existing
 deadlines are now unrealistic. This mode **writes** — keep it inside the scope
 guard (step 8).
 
-1–2. Same connector check + uid resolution as list mode.
+1–2. Same {{ odoo_channel_noun }} check + uid resolution as list mode.
 3. **Candidate tasks** = all open assigned tasks ordered by **sequence** — same
    `search_read` as send-mode step 3, fields incl. {{ written_fields | replace(' / ', ', ') }},
    `effective_hours`, `sequence`. The just-added task is in this list.
@@ -220,7 +234,7 @@ guard (step 8).
    the before→after diff (one `write` per task, or batched by
    identical vals) — do not block the run on a per-time confirmation. When
    invoked **manually** (`rebalance` arg), show the proposed before→after table
-   first and apply on the user's go. Writes use the connector's `write` with the
+   first and apply on the user's go. Writes use the {{ odoo_channel_noun }}'s `write` with the
    quiet context `{"mail_create_nolog": true, "mail_create_nosubscribe": true,
    "mail_auto_subscribe_no_notify": true, "tracking_disable": true}`
    (`date_deadline` is tracked).

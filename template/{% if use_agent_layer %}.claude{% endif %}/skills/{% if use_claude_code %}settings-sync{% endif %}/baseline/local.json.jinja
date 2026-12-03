@@ -39,7 +39,7 @@
     ]{% if custom_repo_name %},
     "environment": [
       "$defaults",
-      "**Hard guards already in place (PreToolUse hooks, exit 2 = blocked):** guard-bash.sh refuses recursive deletion of the filesystem root, the home directory or the current directory, force pushes, hard resets, git clean, and database drops; guard-readonly.sh refuses Edit/Write under src/ outside src/{{ custom_repo_name }} (Odoo core and OCA are read-only). Deletions and edits inside the project root therefore cannot reach those cases and need no extra confirmation."
+      "**Hard guards already in place (PreToolUse hooks, exit 2 = blocked):** guard-bash.sh refuses recursive deletion of the filesystem root, the home directory or the current directory, force pushes, hard resets, git clean, and database drops; guard-readonly.sh refuses Edit/Write under src/ outside src/{{ custom_repo_name }} (Odoo core and OCA are read-only).{% if odoo_mcp_server %} guard-odoo-mcp.py refuses an Odoo write (create, write, unlink, execute, message_post or begin_upload naming a model) through any MCP server but {{ odoo_mcp_server }}, this project's production Odoo; the claude.ai Odoo connector may be signed in to another company's.{% endif %} Deletions and edits inside the project root therefore cannot reach those cases and need no extra confirmation."
     ]{% endif %}
 
   }

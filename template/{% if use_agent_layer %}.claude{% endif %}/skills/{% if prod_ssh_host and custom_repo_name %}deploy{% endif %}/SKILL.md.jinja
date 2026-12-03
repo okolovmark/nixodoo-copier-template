@@ -23,7 +23,7 @@ does not run that step.
 
 {% if status_mcp == 'teams' %}
 **Maintenance chat** — the group chat this project announces deploys in. Its
-`chatId` belongs in the memory node `user_identity` (add it there the first time
+`chatId` belongs in the memory node `{{ identity_slug }}` (add it there the first time
 you resolve it, so it is never guessed again); resolve by topic with
 `mcp__claude_ai_Microsoft_365__teams_list_chats` if the id errors because the
 chat was recreated.
@@ -608,17 +608,20 @@ deploy's update of that holder module loaded each such file as an **unpublished*
 (`release-note` skill). Nobody can publish it until **Deployed by** is set, and
 then only that person can, so this step is what makes the note publishable.
 {% if test_ssh_hosts %}
-A deploy to a test alias skips this step: the Odoo connector is production, and
+A deploy to a test alias skips this step: the {{ odoo_channel }} is production, and
 the notes a test box loaded are announced to nobody.
 {% endif %}
 
 - **Keys** = the `key:` header line of each such file at the merge commit
   (`git -C "$REPO" show "$MC:<path>" | sed -n 's/^key: *//p'`).
-- Over the Odoo connector (signed in as you, the deployer):
+- Over the {{ odoo_channel }} (signed in as you, the deployer{% if odoo_mcp_server %}; connected and checked
+  first, `odoo-tickets` → its first call{% endif %}):
   `search_read` `release.note` `[["key", "in", [<keys>]]]`, fields
   `["key", "name", "is_published", "deployer_id"]`. For each with an empty
   `deployer_id`: `write {"deployer_id": <your uid>}` with the quiet context
-  (`odoo-tickets` → Connection & context flags). The `release_notes` engine allows a Release
+  (`odoo-tickets` → Connection & context flags); your uid is the one in the
+  `{{ identity_slug }}` {{ 'record' if use_kb else 'node' }}, or the one `get_connection_status`
+  reports. The `release_notes` engine allows a Release
   Notes Manager to set it only when empty and only to themselves; an
   AccessError means your account lacks that group, so say so and leave it to an
   administrator.
@@ -655,9 +658,9 @@ later. After Step 7, post an internal note to the task(s) the PR closes.
 
 - **Task(s)** = the task(s) Step 1 resolved from the `{{ ticket_prefix }}-xxxx` key(s). No key
   found → tell the user and skip; never guess a task.
-- **Through** the Odoo connector (production, signed in as you; `odoo-tickets` →
-  Connection & context flags).
-- **Post** per `odoo-tickets` (Internal notes — the connector's `message_post`,
+- **Through** the {{ odoo_channel }} (production, signed in as you; `odoo-tickets` →
+  Connection & context flags{% if odoo_mcp_server %}, and its first call before the first write{% endif %}).
+- **Post** per `odoo-tickets` (Internal notes — the {{ odoo_channel_noun }}'s `message_post`,
   signed by you), Category **`Deploy`**. Body = host, modules, result (exit
   code{% if use_queue_job %} + requeued count{% endif %}), PR link, the `UI_EDIT` lines the deployer chose to lose
   (Step 3), if any, and the **commands verbatim** in a
@@ -683,7 +686,7 @@ message_post(model="project.task", res_id=<task_id>,
 
 A pull request has a `project.pull.request` record (`odoo-tickets` → Pull requests and
 resolution), in state `open` since its link was written to its task. After the note, over
-the same connector and whether or not the note found a task, stamp the record of every
+the same {{ odoo_channel_noun }} and whether or not the note found a task, stamp the record of every
 pull request this deploy landed: the PR the command named and each rider, by the PR
 numbers kept in Step 3.5.
 

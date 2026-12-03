@@ -109,7 +109,7 @@ before believing "the code is broken":
   because saving sends the change inside the parent's vals.
 - **Float equality on UoM/currency round-trips**: `30.000000000000004 != 30.0`
   — compare with `float_compare`/tolerance or a correct fix reads as broken.
-- **Triggering over RPC** ({% if tickets_mcp == 'odoo' %}the Odoo connector's `execute`, on production{% else %}any RPC client{% endif %}) runs as the
+- **Triggering over RPC** ({% if tickets_mcp == 'odoo' %}the {{ odoo_channel }}'s `execute`, on production{% else %}any RPC client{% endif %}) runs as the
   signed-in user with their companies — not the user who reported the bug.
 {% if dev_in_worktrees %}
   In a worktree env, reproduce as that user from `{{ odoo_cmd }} shell` with `with_user()`.

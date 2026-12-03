@@ -30,7 +30,24 @@ curl -fsSL https://claude.ai/install.sh | bash
 
 The project ships Claude Code integration: `CLAUDE.md` (project facts) and `.claude/`
 (guard hooks, Odoo dev skills, `dev`/`review` agents).
-{% if tickets_mcp == 'odoo' %}
+{% if odoo_mcp_server %}
+Production Odoo is reached through `{{ odoo_mcp_server }}`, a local Odoo MCP server
+([odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp)) each developer registers
+for this checkout at Claude Code local scope, with their own account in an env file
+outside the project (`ODOO_URL_{{ odoo_mcp_profile | upper }}`, `ODOO_DATABASE_{{ odoo_mcp_profile | upper }}`,
+`ODOO_USERNAME_{{ odoo_mcp_profile | upper }}`, `ODOO_PASSWORD_{{ odoo_mcp_profile | upper }}`); nothing in the project holds a prod
+credential. From the project root:
+
+```bash
+claude mcp add --scope local {{ odoo_mcp_server }} -- uvx --from git+https://github.com/okolovmark/odoo-fast-mcp \
+  odoo-fast-mcp --env ~/.config/odoo-mcp/{{ project_name }}.env
+```
+
+The claude.ai Odoo connector is not used here, though every session carries it: it can be
+signed in to another company's Odoo, and the `guard-odoo-mcp.py` hook refuses an Odoo write
+(`create`, `write`, `unlink`, `execute`, `message_post`, `begin_upload` naming a model)
+through any MCP server but `{{ odoo_mcp_server }}`.
+{% elif tickets_mcp == 'odoo' %}
 Production Odoo is reached through the claude.ai Odoo connector, which each
 developer connects in claude.ai settings with their own account; nothing in the
 project holds a prod credential.

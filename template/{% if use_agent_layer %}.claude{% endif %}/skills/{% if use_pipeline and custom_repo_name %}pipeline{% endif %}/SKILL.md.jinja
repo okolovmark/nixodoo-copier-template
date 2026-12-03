@@ -136,10 +136,14 @@ grows and how long it lives:
 {% if tickets_mcp == 'odoo' %}
 ## Change Tracking (via Odoo Internal Notes{% if task_ai_driven %} + Checklist{% endif %})
 
+{% if odoo_mcp_server %}
+Track all changes/progress in the Odoo production task — **over the `{{ odoo_mcp_server }}` MCP server (local, the user's own account), never claude-in-chrome**, and {{ odoo_mcp_not_connector }}. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. Its first call: {{ odoo_mcp_first_call }}. The server stays on that production profile for the whole run: never `connect` it to a session. Phase-3 verification targets THIS session through `{{ odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
+{% else %}
 Track all changes/progress in the Odoo production task — **over the Odoo connector (claude.ai, the user's own account), never claude-in-chrome**. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. The connector only ever reaches production; there is no local Odoo MCP. Phase-3 verification targets THIS session through `{{ odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
+{% endif %}
 
 ### Internal Notes
-On user feedback, a design decision, or an applied fix, post an **internal note** (the connector's `message_post`, per `odoo-tickets`) with:
+On user feedback, a design decision, or an applied fix, post an **internal note** (the {{ odoo_channel_noun }}'s `message_post`, per `odoo-tickets`) with:
 - Category prefix: `Requirement Change` / `Design Decision` / `Bug Fix` / `Review Fix` / `User Feedback` / `Progress`{% if not task_ai_driven %} / `Technical Solution` / `Test Cases` / `Test Case Verification`{% endif +%}
 - What was changed and why
 - Affected files (if applicable)
@@ -216,8 +220,13 @@ needs from it:
   the task can continue. `wt-stop.sh <slug>` runs ONLY when the user says the
   session is finished, and only after you ask (see Phase 7 Step 0).
 - A session is verified from its own conf: `{{ odoo_cmd }} shell -c <CONF> --no-http` with a script
+{% if odoo_mcp_server %}
+  on stdin (a given user: `with_user()`), or `psql -d <DB>` for plain reads. The
+  `{{ odoo_mcp_server }}` MCP server is production only.
+{% else %}
   on stdin (a given user: `with_user()`), or `psql -d <DB>` for plain reads. The Odoo
   connector is production only.
+{% endif %}
 - Prereq: a seed dump in `backup/` ({% if backup_s3_bucket %}`nix run .#download-backup` to fetch/refresh{% else %}drop a `pg_dump -Fc` file in manually{% endif %}) —
   if `wt-start` reports none, ask the user to {% if backup_s3_bucket %}run it once{% else %}provide it{% endif %} first.
 
@@ -247,7 +256,7 @@ text:
   user grants three more.
 - A block of tasks is one run (one status, one grill alignment): start it with all the keys, or
   call `mcp__pipeline-gates__tasks` with `add` (`"{{ ticket_prefix }}-1234 short title <its _url>"`, the `_url` the
-  Odoo connector returns for the task: the pane gives it an open-in-Odoo link) before the first phase
+  {{ odoo_channel }} returns for the task: the pane gives it an open-in-Odoo link) before the first phase
   that names another task of the block. Mark each task `active` when you start on it and `done`
   when it is finished (in the PR, or closed without code; several may share one PR): the user
   follows the block's progress in the pipeline pane and band. Phase 7 ends the run, so every `done`
@@ -279,7 +288,7 @@ The SessionStart hook printed `kb index` (the pinned records) into this session;
 `kb index --scope {{ project_name }} --kinds feedback`. Read these with `kb show <slug>`:
 
 - `user_role`
-- `user_identity` — needed for the Phase-1 start-work flow and chatter note authorship
+- `{{ identity_slug }}` — needed for the Phase-1 start-work flow and chatter note authorship
 - `feedback_workflow`, `feedback_testing`, `feedback_scope_discipline`
 - every other pinned `feedback` record on how code, tests or docs are written (its index line
   says); rules about messages, statuses or prose stay out of the blob
@@ -428,7 +437,7 @@ Hold in scratch for the rest of the pipeline; Phases 2–4 append from subagent 
 Before spawning any subagent:
 
 {% if tickets_mcp == 'odoo' %}
-0. **Resolve & read the task** (URL or {{ ticket_prefix }} key) — over the Odoo connector per
+0. **Resolve & read the task** (URL or {{ ticket_prefix }} key) — over the {{ odoo_channel }} per
    `odoo-tickets` (never Chrome):
 {% if task_keys %}
    - Resolve: id from the URL (`#id=<n>`), or
@@ -629,9 +638,9 @@ Before spawning any subagent:
    **Important**: Adapt the template — skip/add sections as needed. Goal is actionable technical clarity, not filling every section.
 
 {% if task_ai_driven %}
-4. **Populate Test Cases** — when the Test Cases tab is empty or has fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, create comprehensive `project.task.testcase` records over the Odoo connector:
+4. **Populate Test Cases** — when the Test Cases tab is empty or has fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, create comprehensive `project.task.testcase` records over the {{ odoo_channel }}:
 {% else %}
-4. **Populate Test Cases** — when the task has no `Test Cases` note, or it lists fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, post a comprehensive one over the Odoo connector:
+4. **Populate Test Cases** — when the task has no `Test Cases` note, or it lists fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, post a comprehensive one over the {{ odoo_channel }}:
 {% endif %}
 
    a. Derive test cases from the Description + Technical Solution. Every
@@ -959,8 +968,13 @@ returns no closing block. The fix brief waits for every verdict.
 **Check 2 — validation.** Run directly (NOT via subagent): it needs this session's running Odoo and its browser. Everything here targets THIS session (`<CONF>` / `<DB>` / `<URL>`), never another session.
 
 0. Backend checks run against THIS session from its conf — `{{ odoo_cmd }} shell -c <CONF> --no-http`
+{% if odoo_mcp_server %}
+   with the check on stdin, or `psql -d <DB>` for plain reads — never over the
+   `{{ odoo_mcp_server }}` MCP server, which is production.
+{% else %}
    with the check on stdin, or `psql -d <DB>` for plain reads — never over the Odoo
    connector, which is production.
+{% endif %}
 1. Refresh the env (picks up any module added during dev) and stop its Odoo:
    ```bash
    bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-start.sh" <slug>
@@ -1018,14 +1032,14 @@ returns no closing block. The fix brief waits for every verdict.
    **Test Cases** tab populated in Phase 1. Do NOT skip; if one can't be
    verified automatically (e.g. needs specific data setup), document what was
    checked and any limitations.
-   - **Read over the Odoo connector** (production): `search_read` `project.task.testcase` by `task_id`,
+   - **Read over the {{ odoo_channel }}** (production): `search_read` `project.task.testcase` by `task_id`,
      fields `["id", "name", "state", "verification_kind", "test_reference", "steps_to_execute", "expected_results"]`
    - **Execute each**: backend via the Odoo shell on the session
      (`{{ odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
      `<URL>`, as a user who holds the role the test case names (worktree-env skill, "As a
      real user"); access control via `with_user()` in shell or a second user's session
      (`--as <label>`).
-   - **Mark over the Odoo connector** (per `odoo-tickets`, Test cases): `write {"state":
+   - **Mark over the {{ odoo_channel }}** (per `odoo-tickets`, Test cases): `write {"state":
      "passed"}` or `{"state": "failed"}` (details in `comments`), each with
      `verification_kind`: `automated` and the test's selector in `test_reference` when a
      test proves it, `manual` for a shell or UI check, `demo` for the demo video. A case
@@ -1037,7 +1051,7 @@ returns no closing block. The fix brief waits for every verdict.
    task's `Test Cases` note posted in Phase 1. Do NOT skip; if one can't be
    verified automatically (e.g. needs specific data setup), document what was
    checked and any limitations.
-   - **Read over the Odoo connector** (production): the latest `Test Cases`
+   - **Read over the {{ odoo_channel }}** (production): the latest `Test Cases`
      note (`mail.message` search as in Phase 1 step 0).
    - **Execute each**: backend via the Odoo shell on the session
      (`{{ odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
@@ -1194,14 +1208,26 @@ after the scenario was fixed twice: report "Demo video: skipped (<reason>)" and 
 No GIF and no recording in another browser replaces it.
 
 {% if tickets_mcp == 'odoo' %}
-**Step 4: Attach the video to the task over the Odoo connector**
+**Step 4: Attach the video to the task over the {{ odoo_channel }}**
 
+{% if odoo_mcp_server %}
+`{{ odoo_mcp_server }}` has no `begin_upload`, and a video is never sent as base64
+(`odoo-tickets` → Attachments), so the user attaches it: give them the file's path and
+ask them to drop `<TASK-KEY>_demo.mp4` on the task's chatter in Odoo, keeping its name.
+Once they say it is there, find it (`search_read` `ir.attachment` `[["res_model", "=",
+"project.task"], ["res_id", "=", <task id>], ["name", "=", "<TASK-KEY>_demo.mp4"]]`) and
+`message_post` an internal note describing the demo with `attachment_ids` pointing at it.
+
+- **The user does not attach it**, or it does not arrive: report it with the file's path;
+  the file stays in the env folder and Phase 6 goes on.
+{% else %}
 Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the task, then
 `message_post` an internal note describing the demo with `attachment_ids` pointing at it.
 
 - **The upload fails**, or the connector has no `begin_upload` (a video is never sent as
   base64): report it with the file's path; the file stays in the env folder and Phase 6
   goes on.
+{% endif %}
 - **A new take after a fix round**: a new attachment and a new note; the earlier video
   stays on the task.
 {% if use_release_notes %}- **The release note**: the deploy (Step 7.5) copies the task's newest
@@ -1297,7 +1323,7 @@ Wait for completion. Collect PR URL and number. The code was already reviewed in
 {% if tickets_mcp == 'odoo' and task_ai_driven %}
 
 **Record the pull request on its tasks**, in this session and right after the PR is open,
-over the Odoo connector: for each task the PR belongs to (every task of the block that
+over the {{ odoo_channel }}: for each task the PR belongs to (every task of the block that
 shares it), `write` `project.task` `[<task id>]` `{"pr_uri": "<PR URL>"}` with the quiet
 context (`odoo-tickets` → Connection & context flags). The write finds or creates the pull
 request record of that link (`project.pull.request`), in state `open`, and links it to the
@@ -1658,5 +1684,5 @@ Final summary:
 ```
 {% if tickets_mcp == 'odoo' and task_ai_driven %}
 
-At the end, mark all completed checklist items over the Odoo connector (`project.task.checklist.item` → `write {"state": "done"}`).
+At the end, mark all completed checklist items over the {{ odoo_channel }} (`project.task.checklist.item` → `write {"state": "done"}`).
 {% endif %}

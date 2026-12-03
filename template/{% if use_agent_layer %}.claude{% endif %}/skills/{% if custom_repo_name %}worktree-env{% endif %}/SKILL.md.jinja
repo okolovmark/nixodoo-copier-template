@@ -190,7 +190,7 @@ meanwhile.
 
 `wt-browser.sh` is how a session env's UI is driven: UI validation, the phone check, a
 `dev` agent's look at its own change, the demo video. It needs no visible pane.
-Production, tickets and other sites stay with the built-in browser and the Odoo connector.
+Production, tickets and other sites stay with the built-in browser and the {{ odoo_channel }}.
 
 ```bash
 B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
@@ -440,8 +440,14 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
 - **Reading or checking a session from Claude:** `{{ odoo_cmd }} shell -c <CONF> --no-http`
   with a script on stdin (as a given user: `env = env(user=env.ref('base.user_admin'))`
   or `record.with_user(user)`), or `psql -d <DB>` for plain reads; its UI through
+{% if odoo_mcp_server %}
+  `wt-browser.sh`. `{{ odoo_mcp_server }}` is a local Odoo MCP server, but it reaches
+  production, as your own account, never a session: never `connect` it to a session's
+  database.
+{% else %}
   `wt-browser.sh`. There is no local Odoo MCP; the Odoo connector is production, as
   your own account.
+{% endif %}
 - **The env-repo worktree is for editing and committing, nothing else.** Its `src/`
   is empty (`src/*/` is gitignored) and it has no env of its own, so a tool run from its
   own copy of `.claude/skills/` (find-code's index, `dbfields.py`, the `wt-*.sh`) sees no
