@@ -18,9 +18,9 @@ argument-hint: "[{{ ticket_prefix }}-key or task id] [action]"
   (their own account and rights). Never claude-in-chrome, and
   {{ odoo_mcp_not_connector }}.
 - Its tools are `{{ odoo_mcp }}search_read`, `read`, `read_group`, `name_search`,
-  `create`, `write`, `unlink`, `message_post`, `execute`, `get_report`,
-  `get_connection_status`, `connect`, `disconnect`; a bare tool name below means
-  this server's (`write` is `{{ odoo_mcp }}write`). It has no `begin_upload`.
+  `create`, `write`, `unlink`, `message_post`, `begin_upload`, `execute`,
+  `get_report`, `get_connection_status`, `connect`, `disconnect`; a bare tool
+  name below means this server's (`write` is `{{ odoo_mcp }}write`).
 - **First call of a session:**
   {{ odoo_mcp_first_call }}.
   Stay on that profile: never `connect` the server elsewhere in a session that
@@ -570,13 +570,14 @@ write(model="project.task", ids=[<blocked_id>], values={"depend_on_ids": [[4, bl
 ## Attachments (screenshots, demo videos, executed scripts, exports)
 
 {% if odoo_mcp_server %}
-Generic mechanism — any local file. `{{ odoo_mcp_server }}` has no `begin_upload`,
-so a file goes as base64 through `create`, for **small files only** (a few
-hundred KB). The bytes pass through
+Generic mechanism — any local file. **Use `begin_upload`**: the file goes from
+the shell straight to `{{ odoo_mcp_server }}`, never through the conversation,
+and lands byte for byte.
 {% else %}
 Generic mechanism — any local file. **Use `begin_upload` when the connector
 offers it** (odoo-fast-mcp with sign-in): the file goes from the shell straight
 to the server, never through the conversation, and lands byte for byte.
+{% endif %}
 
 ```
 link = begin_upload(model="project.task", res_id=<id>, filename="<file>")
@@ -592,6 +593,21 @@ message_post(model="project.task", res_id=<id>, body="<p>…</p>",
 - Check `checksum` against `sha1sum <path>`; a mismatch means the file did not
   arrive intact, so upload it again. Images are stored as sent, not shrunk.
 - `mimetype` is optional; Odoo infers it from the name.
+{% if odoo_mcp_server %}
+- The link points at a listener the server opens on this machine's
+  127.0.0.1: run the curl in a shell on this machine. A sandboxed shell with a
+  network of its own cannot reach it.
+- A 401 means the server is not connected to Odoo; a 409 means `connect` moved
+  it to another database since the link was issued. Either way, make the first
+  call of a session again (`connect(env_profile="{{ odoo_mcp_profile }}")` and its
+  host check), then ask for a new link. A 403 means your account may not change
+  that record.
+
+**Without `begin_upload`** (not in the server's tool list: an older
+odoo-fast-mcp that uv still has cached; or no shell that reaches 127.0.0.1):
+base64 through `create`, for **small files only** (a few hundred KB). The bytes
+pass through
+{% else %}
 - A 401 means the connector session has no stored credential (reconnect it);
   a 403 means your account may not change that record.
 
