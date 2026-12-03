@@ -51,8 +51,8 @@ sys.stderr.write(
     "in this session, the claude.ai Odoo connector included, may be signed in to another "
     "company's Odoo.\n"
     f"Use mcp__{SERVER}__{tool} instead, after the server's first call: "
-    f'mcp__{SERVER}__connect(env_profile="{PROFILE}"), then mcp__{SERVER}__get_connection_status '
-    f"must report {host}.\n"
+    f'mcp__{SERVER}__connect(env_profile="{PROFILE}"), whose result (host, web_url) must name '
+    f"{host}.\n"
     f"If the mcp__{SERVER}__* tools are missing from this session, the server is not registered "
     "for this checkout (claude mcp list in the project root): tell the user, write nothing.\n"
 )
