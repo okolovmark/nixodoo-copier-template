@@ -99,9 +99,6 @@ fi
 if [ "$SKIP_DOWNLOAD" = false ]; then
     echo "Downloading latest backup from s3://$S3_BUCKET ..."
     mkdir -p "$PWD/backup"
-    if [ "$(ls -A backup)" ]; then
-        rm backup/*
-    fi
     export AWS_SHARED_CREDENTIALS_FILE=.aws/credentials
 {% if backup_s3_region %}
     export AWS_DEFAULT_REGION="{{ backup_s3_region }}"
@@ -111,11 +108,16 @@ if [ "$SKIP_DOWNLOAD" = false ]; then
     LATEST=$(aws s3 ls "s3://$S3_BUCKET/" | awk '{print $NF}' | grep -v '/$' | sort | tail -1)
     if [ -z "$LATEST" ]; then
         echo "No dumps found in s3://$S3_BUCKET/ - check the bucket name and that" >&2
-        echo ".aws/credentials can read it." >&2
+        echo ".aws/credentials can read it. backup/ is left as it was." >&2
         exit 1
     fi
     echo "  newest: $LATEST"
-    aws s3 cp "s3://$S3_BUCKET/$LATEST" backup
+    # The old dumps go only once the new one is in: a key that cannot read the
+    # bucket, or a copy that breaks off, leaves backup/ as it was. The restore
+    # never takes a .dump.part.
+    aws s3 cp "s3://$S3_BUCKET/$LATEST" "backup/$LATEST.part"
+    find backup -mindepth 1 -maxdepth 1 -type f ! -name "$LATEST.part" -delete
+    mv "backup/$LATEST.part" "backup/$LATEST"
     echo "Backup downloaded successfully to $PWD/backup"
 else
     echo "Skipping download, using existing backup folder..."

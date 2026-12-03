@@ -129,6 +129,59 @@ def a_pg_restore_log_alone_restores_nothing():
         assert not calls(root, "pg_restore") and not calls(root, "psql"), calls(root, "")
 
 
+# The download emptied backup/ before it listed the bucket, so a key that could not read it
+# (AccessDenied on ListObjectsV2) left a development checkout with no dump at all. Old dumps now
+# go only once the new one is in. These cases run the download without an odoo.conf
+# (development: download only) and a stub aws: AWS_LS is the listing's last field or FAIL,
+# AWS_CP is OK or FAIL.
+AWS_STUB = ('echo "aws $*" >> "$STUB_LOG"; case "$1 $2" in '
+            '"s3 ls") [ "$AWS_LS" = FAIL ] && { echo "AccessDenied" >&2; exit 254; }; '
+            'echo "2026-12-01 18:30:00 123 $AWS_LS";; '
+            '"s3 cp") [ "$AWS_CP" = FAIL ] && { echo "partial" > "$4"; exit 1; }; echo dump > "$4";; esac')
+
+
+def download(root, files, ls, cp="OK"):
+    script = root / "download-backup.sh"
+    script.write_text(jinja2.Environment(keep_trailing_newline=True).from_string(SRC.read_text()).render(**ANSWERS))
+    project = root / "project"
+    (project / "backup").mkdir(parents=True, exist_ok=True)
+    for name in files:
+        (project / name).write_text("old")
+    aws = stub_bin(root) / "aws"
+    aws.write_text(f"#!/bin/sh\n{AWS_STUB}\n")
+    aws.chmod(0o755)
+    env = {**os.environ, "STUB_LOG": str(root / "calls.log"), "AWS_LS": ls, "AWS_CP": cp,
+           "PATH": f"{root / 'bin'}:{os.environ['PATH']}"}
+    proc = subprocess.run(["bash", str(script)], cwd=project, env=env, capture_output=True, text=True, timeout=60)
+    return proc, sorted(p.name for p in (project / "backup").iterdir())
+
+
+@case
+def a_key_that_cannot_list_the_bucket_keeps_the_old_dump():
+    with scratch() as tmp:
+        proc, left = download(pathlib.Path(tmp), files=(OLD,), ls="FAIL")
+        assert proc.returncode == 1 and "backup/ is left as it was" in proc.stderr, proc.stdout + proc.stderr
+        assert left == [pathlib.Path(OLD).name], left
+
+
+@case
+def a_copy_that_breaks_off_keeps_the_old_dump():
+    with scratch() as tmp:
+        proc, left = download(pathlib.Path(tmp), files=(OLD,), ls=pathlib.Path(NEW).name, cp="FAIL")
+        assert proc.returncode != 0, proc.stdout
+        assert pathlib.Path(OLD).name in left and pathlib.Path(NEW).name not in left, left
+
+
+@case
+def a_finished_download_replaces_the_old_dumps():
+    with scratch() as tmp:
+        root = pathlib.Path(tmp)
+        proc, left = download(root, files=(OLD, PART, "backup/pg_restore.log"), ls=pathlib.Path(NEW).name)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert left == [pathlib.Path(NEW).name], left
+        assert (root / "project" / NEW).read_text() == "dump\n"
+
+
 @case
 def a_missing_backup_folder_restores_nothing():
     with scratch() as tmp:
