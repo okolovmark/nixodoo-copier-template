@@ -171,15 +171,17 @@ For a method call like `self.env["model.name"]._some_method(...)`:
    `_inherit = "model.name"` then read those files.
 3. **Check OCA addons:** `src/` contains many OCA repos (`queue/`, `connector/`, `web/`,
    `stock-logistics-*`, etc.) that add methods to core models.
-{% if odoo_mcp_server %}
-4. **Check the model registry at runtime if uncertain:** a session's `{{ odoo_cmd }} shell`
+4. **Check the model registry at runtime if uncertain:** {% if dev_in_worktrees %}a session's{% else %}the local{% endif %} `{{ odoo_cmd }} shell`
    (`hasattr(env["<model>"], "<method>")`, `env["<model>"]._fields`) can confirm a method or
-   field exists on the live model. Never the `{{ odoo_mcp_server }}` MCP server: it is
-   production.
+{% if odoo_mcp_server %}
+   field exists on the live model. Never an Odoo MCP tool: the `{{ odoo_mcp_server }}` MCP
+   server is production, and the claude.ai Odoo connector can be signed in to another
+   company's Odoo.
+{% elif tickets_mcp == 'odoo' %}
+   field exists on the live model. Never the claude.ai Odoo connector: it is production.
 {% else %}
-4. **Check the model registry at runtime if uncertain:** the `odoo` MCP `get_model_fields`
-   / `execute` tools can confirm a method exists on the live model — but never against
-   production (see memory `feedback_no_production_mcp.md`).
+   field exists on the live model. Never an Odoo MCP tool such as the claude.ai Odoo
+   connector: it reaches a live Odoo, never this checkout's dev database.
 {% endif %}
 
 If after ALL of the above the symbol still cannot be found, you may flag it — but cite

@@ -364,10 +364,19 @@ When you see a stale item, decide:
 State items are mirrored to prod Odoo tasks so the team sees the same queue.
 Everything identity-dependent (login, project, stages, chat) comes from
 [[user_identity]] — never hardcode a person; each teammate fills their own
-identity node on bootstrap. Prod reads and writes go through the Odoo
+identity node on bootstrap. Prod reads and writes go through the {% if odoo_mcp_server %}`{{ odoo_mcp_server }}`
+MCP server (local, registered for this checkout, signed in as the user: their
+own account and rights; its secrets live in its own environment), and
+{{ odoo_mcp_not_connector }}.
+Its first call in a session: {{ odoo_mcp_first_call }}.
+If {{ odoo_mcp_missing }}.
+Nothing in the project holds a prod credential except the standup's own
+read-only `ODOO_*_PROD` lines in `.env`, the user's login and API key.
+{% else %}Odoo
 connector (claude.ai, signed in as the user: their own account and rights);
 nothing in the project holds a prod credential except the standup's own
 read-only `ODOO_*_PROD` lines in `.env`, the user's login and API key.
+{% endif %}
 
 **Hard rules:**
 - Mirrored tasks are **always assigned to the user** (uid from
@@ -384,16 +393,16 @@ read-only `ODOO_*_PROD` lines in `.env`, the user's login and API key.
   (roles on the project's Members tab); a Standard project follows the
   database's own rules (often: the project manager assigns, an assignee or
   the manager moves the stage).
-- Always `create`/`write` via `execute` (the plain tools can't pass
-  context) with context `{"mail_create_nolog": true,
-  "mail_create_nosubscribe": true, "mail_auto_subscribe_no_notify": true}`;
-  add `"tracking_disable": true` on stage-move writes to keep bot moves out
-  of chatter noise.
+- Always `create`/`write` through the plain tools, not `execute`, with
+  context `{"mail_create_nolog": true, "mail_create_nosubscribe": true,
+  "mail_auto_subscribe_no_notify": true}`; add `"tracking_disable": true` on
+  stage-move writes to keep bot moves out of chatter noise. `execute` only
+  as `odoo-tickets` says: a session whose `write` takes no `context`.
 
 ### On adding a state item
 
 1. File it locally first (state.md + ID), as always.
-2. Mirror to prod over the Odoo connector: `create` `project.task`:
+2. Mirror to prod over the {{ odoo_channel }}: `create` `project.task`:
    - `name` = the state item description
    - `project_id` = default project from [[user_identity]]
    - `user_ids` = `[[6, 0, [<uid>]]]` — uid resolved by Odoo login from
