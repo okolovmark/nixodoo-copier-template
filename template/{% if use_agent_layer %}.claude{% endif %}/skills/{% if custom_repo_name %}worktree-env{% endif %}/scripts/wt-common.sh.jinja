@@ -19,7 +19,19 @@
 # On a shared test server the WT_* overrides below move postgres to another host
 # and serve the session on the LAN as http://<DB>.<WT_HOST_SUFFIX>:<port>.
 
-PROJ="${{ "{" }}{{ project_dir_var }}:-$HOME/{{ project_name }}}"
+# The dev shell sets {{ project_dir_var }}. Without it (a script run from another project's
+# shell, an SSH login on a shared test server) the project is the checkout these scripts sit
+# in, found through git's common dir, so a worktree of the project (.worktrees/_envrepo/<slug>,
+# a Claude worktree) still names the main checkout. $HOME/{{ project_name }} where git cannot
+# tell: the guess alone sent a run from another project to a directory that did not exist.
+_wt_checkout() {
+  local common
+  common=$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$(dirname "${BASH_SOURCE[0]}")" \
+    rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  dirname "$common"
+}
+PROJ="${{ "{" }}{{ project_dir_var }}:-$(_wt_checkout || printf '%s' "$HOME/{{ project_name }}")}"
+unset -f _wt_checkout
 # Exported: the odoo wrapper finds the project through it, else through the cwd. A dev
 # shell sets it; a plain SSH login on a shared test server does not (wt-test.sh from /tmp).
 export {{ project_dir_var }}="$PROJ"
