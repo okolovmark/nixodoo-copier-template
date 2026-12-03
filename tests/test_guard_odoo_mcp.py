@@ -44,6 +44,7 @@ CASES = [
     ("BLOCK", "another local Odoo server", "mcp__other-odoo__create", {"model": "project.task", "values": {}}),
     ("BLOCK", "a server whose name holds this one", f"mcp__{SERVER}-old__write", {"model": "project.task"}),
     ("BLOCK", "a model that is no string", f"{CONNECTOR}__write", {"model": None}),
+    ("BLOCK", "a model with digits and underscores", f"{CONNECTOR}__create", {"model": "l10n_au.report_line"}),
 
     # this project's server: everything passes
     ("PASS", "own create", f"mcp__{SERVER}__create", {"model": "project.task", "values": {"name": "x"}}),
@@ -62,6 +63,8 @@ CASES = [
     # a write tool of another kind of server: no `model`
     ("PASS", "a create without model", "mcp__notes__create", {"title": "x", "body": "y"}),
     ("PASS", "a write without model", "mcp__files__write", {"path": "/tmp/x", "content": "y"}),
+    ("PASS", "a create with an LLM's model", "mcp__images__create", {"model": "dall-e-3", "prompt": "x"}),
+    ("PASS", "an execute with a dotted LLM model", "mcp__llm__execute", {"model": "gpt-4.1", "input": "x"}),
     ("PASS", "a tool that merely starts with create", f"{CONNECTOR}__create_draft", {"model": "project.task"}),
     ("PASS", "a tool that merely ends with write", "mcp__kb__write_journal", {"model": "x.y"}),
     ("PASS", "no input at all", f"{CONNECTOR}__write", None),

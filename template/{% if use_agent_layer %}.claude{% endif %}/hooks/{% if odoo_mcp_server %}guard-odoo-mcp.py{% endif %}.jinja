@@ -9,9 +9,10 @@ there, under a real account. The skills name the right server; this hook holds t
 call picks another one anyway.
 
 Refused: a call to an MCP tool named create, write, unlink, execute, message_post or
-begin_upload of any server but {{ odoo_mcp_server }}, whose input has a `model` key (the Odoo
-model it writes). Other servers have a `create` too, without a `model`: they pass. Reads pass
-on every server, and so does everything that is not an MCP tool.
+begin_upload of any server but {{ odoo_mcp_server }}, whose input names an Odoo model (`model`
+holding a dotted name such as project.task, or anything but a string). Other servers have a
+`create` too: without a `model`, or with one of another shape (an LLM's "gpt-4.1"), they pass.
+Reads pass on every server, and so does everything that is not an MCP tool.
 """
 
 import json
@@ -23,6 +24,7 @@ PROFILE = "{{ odoo_mcp_profile }}"
 PROD_URL = "{{ odoo_prod_url }}"
 WRITES = ("create", "write", "unlink", "execute", "message_post", "begin_upload")
 TOOL = re.compile(r"^mcp__(.+)__(%s)$" % "|".join(WRITES))
+ODOO_MODEL = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
 
 try:
     payload = json.load(sys.stdin)
@@ -36,6 +38,9 @@ if not match or match.group(1) == SERVER:
     sys.exit(0)
 tool_input = payload.get("tool_input")
 if not isinstance(tool_input, dict) or "model" not in tool_input:
+    sys.exit(0)
+model = tool_input["model"]
+if isinstance(model, str) and not ODOO_MODEL.match(model):
     sys.exit(0)
 
 server, tool = match.groups()
