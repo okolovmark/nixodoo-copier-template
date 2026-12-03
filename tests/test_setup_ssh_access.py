@@ -7,6 +7,10 @@ It wrote .ssh/config only when the file was missing, so a host changed in the an
 box moved to its LAN address) never reached a checkout that had run it once. Each case renders
 the script with an answer set and runs it in a scratch project whose key pair already exists
 (ssh-keygen is never reached). CI runs this file once per push (the ssh-config job).
+
+It also wrote into whatever directory it was run from: `nix run <kaertech checkout>#setup-ssh-access`
+run from the ariel checkout put Kaertech's hosts into ariel's .ssh/config and made an odoo16 key
+pair there. It now refuses unless the directory's .copier-answers.yml names its own project.
 """
 
 import pathlib
@@ -17,8 +21,8 @@ import tempfile
 import jinja2
 
 SRC = pathlib.Path("template/nix/scripts/{% if prod_ssh_host %}setup-ssh-access.sh{% endif %}.jinja")
-BASE = dict(odoo_major="16", prod_ssh_host="203.0.113.1", prod_ssh_user="ubuntu", prod_local_ssh_host="",
-            test_ssh_hosts={"test": "203.0.113.2"}, test_ssh_user="ubuntu", test_ssh_port=22)
+BASE = dict(project_name="ci-ssh", odoo_major="16", prod_ssh_host="203.0.113.1", prod_ssh_user="ubuntu",
+            prod_local_ssh_host="", test_ssh_hosts={"test": "203.0.113.2"}, test_ssh_user="ubuntu", test_ssh_port=22)
 CASES = []
 
 
@@ -27,14 +31,31 @@ def case(fn):
     return fn
 
 
-def run(root, **answers):
+def answers_file(root, project_name):
+    """The checkout's .copier-answers.yml, laid out as copier writes it (keys sorted)."""
+    (root / ".copier-answers.yml").write_text(
+        "# Changes here will be overwritten by Copier; NEVER edit manually\n"
+        "_commit: v0.122.2\n_src_path: gh:okolovmark/nixodoo-copier-template\n"
+        f"odoo_version: '16.0'\nprod_ssh_host: 203.0.113.1\nproject_name: {project_name}\n"
+        "python_version: '3.12'\n"
+    )
+
+
+def attempt(root, script_dir=None, **answers):
+    """Render the script (into script_dir, default root) and run it with root as the cwd."""
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    script = root / "setup-ssh-access.sh"
+    script = (script_dir or root) / "setup-ssh-access.sh"
     script.write_text(env.from_string(SRC.read_text()).render(**{**BASE, **answers}))
+    return subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True, timeout=20)
+
+
+def run(root, **answers):
+    if not (root / ".copier-answers.yml").exists():
+        answers_file(root, BASE["project_name"])
     (root / ".ssh").mkdir(exist_ok=True)
     for name in ("odoo16", "odoo16.pub"):
         (root / ".ssh" / name).touch()
-    proc = subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True, timeout=20)
+    proc = attempt(root, **answers)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return proc.stdout
 
@@ -117,6 +138,44 @@ def an_unchanged_config_is_left_alone():
         out = run(root)
         assert "up to date" in out and config.stat().st_mtime_ns == stamp, out
         assert not (root / ".ssh/config.bak").exists() and len(list((root / ".ssh").iterdir())) == 3, out
+
+
+@case
+def another_projects_checkout_is_left_alone():
+    # The 2026-12-03 run: the kaertech flake's script, the ariel checkout as the cwd, which had
+    # its own config and key already. Nothing in it may change and no odoo16 key may appear.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as store:
+        root = pathlib.Path(tmp)
+        answers_file(root, "ariel-odoo-20")
+        (root / ".ssh").mkdir()
+        (root / ".ssh/config").write_text("Host prod\n  HostName 198.51.100.7\n")
+        (root / ".ssh/odoo20").write_text("ariel key\n")
+        before = {p.name: p.read_bytes() for p in (root / ".ssh").iterdir()}
+        proc = attempt(root, script_dir=pathlib.Path(store), project_name="kaertech-odoo-16")
+        assert proc.returncode == 1 and proc.stdout == "", proc.stdout + proc.stderr
+        assert proc.stderr == (
+            f"setup-ssh-access: {root} is the ariel-odoo-20 checkout, not the kaertech-odoo-16 checkout;"
+            " run it from the kaertech-odoo-16 checkout\n"
+        ), proc.stderr
+        assert {p.name: p.read_bytes() for p in (root / ".ssh").iterdir()} == before, list((root / ".ssh").iterdir())
+
+
+@case
+def a_directory_that_is_no_checkout_gets_no_ssh_dir():
+    # A subdirectory of the checkout, or anywhere else: no .copier-answers.yml, so no .ssh is made.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as store:
+        root = pathlib.Path(tmp)
+        proc = attempt(root, script_dir=pathlib.Path(store))
+        assert proc.returncode == 1 and proc.stderr.count("\n") == 1, proc.stdout + proc.stderr
+        assert "not the ci-ssh checkout (no project_name in a .copier-answers.yml there)" in proc.stderr, proc.stderr
+        assert list(root.iterdir()) == [], list(root.iterdir())
+
+
+@case
+def the_answers_file_template_names_the_project_on_its_own_line():
+    # The guard reads `project_name: <name>` off one line of the answers file copier renders.
+    tpl = pathlib.Path("template/{{ _copier_conf.answers_file }}.jinja").read_text()
+    assert "{{ _copier_answers|to_nice_yaml -}}" in tpl, tpl
 
 
 if __name__ == "__main__":
