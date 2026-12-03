@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Generate .nginx/nginx.conf from .env values (no-op if it already exists).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-nginx-config") }}
 if [ -f .env ]; then
     set -a
     # shellcheck disable=SC1091

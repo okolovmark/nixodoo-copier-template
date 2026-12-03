@@ -99,3 +99,14 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   which every worktree env links, move only with `nix run .#update-repos`. `wt-start.sh` refuses
   a new env on a checkout off its pin (exit 3; `WT_SKIP_PIN_CHECK=1` goes on), warns of a
   pinned repo not cloned, and `wt-list.sh` names both after its table.
+- A flake app runs from a store copy, so it cannot see which checkout its flake came from, and the
+  `nix/scripts` apps write into the directory they are run in: `nix run <kaertech checkout>#setup-ssh-access`
+  run from the ariel checkout put Kaertech's ssh hosts and a key pair into ariel (2026-12-03). Every
+  app that writes there (setup-dev and the scripts it chains, setup-test, kb-setup, download-backup,
+  bootstrap-deps, create-backup-timer, ...) first checks that the `project_name` in the directory's
+  `.copier-answers.yml` is its own, and refuses in one line otherwise; kb-setup checks the git root,
+  so it still runs from a subdirectory. The guard is one macro, `includes/checkout-guard.sh.jinja`,
+  outside `template/` and rendered inline into each script: a new app that writes into its
+  directory imports it before its first write, or joins the read-only list in the corpus. A test
+  that renders such a script needs `loader=jinja2.FileSystemLoader(".")`, run from the repo root.
+  Corpus: `python3 tests/test_checkout_guard.py` (needs jinja2).

@@ -9,19 +9,9 @@
 # ssh per step, and a box behind `ufw limit 22/tcp` refuses the 7th new
 # connection from one address within 30 s. The socket sits in ~/.ssh, since a
 # unix socket path is capped at 108 bytes.
-# Everything lands in the current directory, so it has to be this project's checkout:
-# `nix run <another checkout>#setup-ssh-access` run from here once wrote that project's
-# hosts into this one's .ssh/config and made a key pair for it here. A flake app cannot
-# see where its flake was checked out (nix runs it from a store copy), so the checkout's
-# .copier-answers.yml says whose it is.
 set -e
-HERE="$(sed -n 's/^project_name: *//p' "$PWD/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r")"
-if [ "$HERE" != "{{ project_name }}" ]; then
-    WHY="${HERE:+the $HERE checkout, }not the {{ project_name }} checkout"
-    [ -n "$HERE" ] || WHY="$WHY (no project_name in a .copier-answers.yml there)"
-    echo "setup-ssh-access: $PWD is $WHY; run it from the {{ project_name }} checkout" >&2
-    exit 1
-fi
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("setup-ssh-access") }}
 KEY="$PWD/.ssh/odoo{{ odoo_major }}"
 CONFIG="$PWD/.ssh/config"
 mkdir -p "$PWD/.ssh"

@@ -1,0 +1,27 @@
+{#
+The "is this our checkout" guard of every nix/scripts app that writes into the directory it is
+run from. A flake app cannot see where its flake was checked out (nix runs it from a store copy),
+so `nix run <another checkout>#<app>` run from this checkout writes that project's files into this
+one: on 2026-12-03 Kaertech's setup-ssh-access wrote its ssh hosts and a key pair into the ariel
+checkout. The checkout's .copier-answers.yml is what says whose it is.
+
+Outside template/, so copier renders it only where a script imports it, inline, before its first
+write (the rendered script carries the guard itself, for shellcheck and the tests to see):
+
+    {% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+    {{ checkout_guard("create-env") }}
+
+app: the script's name, the first word of the refusal. dir: the directory checked, which the
+script writes into; "$PWD" unless the script finds its root itself (kb-setup).
+#}
+{% macro checkout_guard(app, dir="$PWD") -%}
+# This project's checkout only: nix runs a flake app from a store copy, so the app cannot see
+# which checkout it came from, and the .copier-answers.yml in {{ dir }} says whose checkout that is.
+HERE="$(sed -n 's/^project_name: *//p' "{{ dir }}/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r" || true)"
+if [ "$HERE" != "{{ project_name }}" ]; then
+    WHY="${HERE:+the $HERE checkout, }not the {{ project_name }} checkout"
+    [ -n "$HERE" ] || WHY="$WHY (no project_name in a .copier-answers.yml there)"
+    echo "{{ app }}: {{ dir }} is $WHY; run it from the {{ project_name }} checkout" >&2
+    exit 1
+fi
+{%- endmacro %}

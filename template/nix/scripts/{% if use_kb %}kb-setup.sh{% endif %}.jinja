@@ -27,11 +27,10 @@ for arg in "$@"; do
     esac
 done
 
+# The checkout's root, so it runs from any directory inside it.
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-if [ ! -f "$ROOT/.copier-answers.yml" ]; then
-    echo "kb-setup: run this from the {{ project_name }} checkout (no .copier-answers.yml in $ROOT)" >&2
-    exit 1
-fi
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("kb-setup", dir="$ROOT") }}
 
 if ! command -v kb >/dev/null 2>&1 && [ ! -x "$HOME/.nix-profile/bin/kb" ]; then
     echo "kb is not installed: nix profile install $FLAKE"

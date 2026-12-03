@@ -23,7 +23,7 @@ import tempfile
 import jinja2
 
 SRC = pathlib.Path("template/nix/scripts/setup-postgres.sh.jinja")
-ANSWERS = dict(postgres_port="5432", db_user="odoo", db_password="odoo", db_name="odoo",
+ANSWERS = dict(project_name="ci-postgres", postgres_port="5432", db_user="odoo", db_password="odoo", db_name="odoo",
                service_suffix="", nix_profile_rel=".nix-profile")
 INCLUDE = "include_if_exists = 'logging.conf'"
 # What a cluster made before this change carries at the end of postgresql.conf.
@@ -67,9 +67,12 @@ def stub_bin(root, names):
 
 def run(root, stubs=tuple(STUBS), **env):
     script = root / "setup-postgres.sh"
-    script.write_text(jinja2.Environment(keep_trailing_newline=True).from_string(SRC.read_text()).render(**ANSWERS))
+    jinja = jinja2.Environment(keep_trailing_newline=True, loader=jinja2.FileSystemLoader("."))
+    script.write_text(jinja.from_string(SRC.read_text()).render(**ANSWERS))
     project = root / "project"
     project.mkdir(exist_ok=True)
+    # the checkout guard reads whose checkout this is
+    (project / ".copier-answers.yml").write_text(f"project_name: {ANSWERS['project_name']}\n")
     (root / "home").mkdir(exist_ok=True)
     full_env = {**os.environ, "HOME": str(root / "home"), "STUB_LOG": str(root / "calls.log"),
                 "POSTGRES_BIN": "/stub/postgres", "USER": "dev",

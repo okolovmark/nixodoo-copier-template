@@ -5,6 +5,8 @@
 # {{ prod_backup_oncalendar }}. User units like the Odoo service, so they need linger too.
 # Enables nothing: the commands are printed at the end.
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-backup-timer") }}
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 PROJECT_DIR="$PWD"
 

@@ -22,7 +22,7 @@ import tempfile
 import jinja2
 
 SRC = pathlib.Path("template/nix/scripts/{% if backup_s3_bucket %}download-backup.sh{% endif %}.jinja")
-ANSWERS = dict(backup_s3_bucket="example-pgdump", service_suffix="")
+ANSWERS = dict(project_name="ci-backup", backup_s3_bucket="example-pgdump", service_suffix="")
 # A remote db_host keeps the script off the project-local cluster (pg_ctl start).
 ODOO_CONF = "db_host = 192.0.2.1\ndb_port = 5432\ndb_user = odoo\ndb_password = odoo\ndb_name = odoo\n"
 OLD, NEW = "backup/odoo_2026-10-29-18-30-00.dump", "backup/odoo_2026-11-18-18-30-00.dump"
@@ -58,11 +58,22 @@ def stub_bin(root):
     return bin_dir
 
 
+def render():
+    env = jinja2.Environment(keep_trailing_newline=True, loader=jinja2.FileSystemLoader("."))
+    return env.from_string(SRC.read_text()).render(**ANSWERS)
+
+
+def answers_file(project):
+    """The checkout guard reads whose checkout the scratch project is."""
+    (project / ".copier-answers.yml").write_text(f"project_name: {ANSWERS['project_name']}\n")
+
+
 def run(root, files=(), backup_dir=True, extra_env=None):
     script = root / "download-backup.sh"
-    script.write_text(jinja2.Environment(keep_trailing_newline=True).from_string(SRC.read_text()).render(**ANSWERS))
+    script.write_text(render())
     project = root / "project"
     project.mkdir(exist_ok=True)
+    answers_file(project)
     (project / "odoo.conf").write_text(ODOO_CONF)
     if backup_dir:
         (project / "backup").mkdir(exist_ok=True)
@@ -142,9 +153,10 @@ AWS_STUB = ('echo "aws $*" >> "$STUB_LOG"; case "$1 $2" in '
 
 def download(root, files, ls, cp="OK"):
     script = root / "download-backup.sh"
-    script.write_text(jinja2.Environment(keep_trailing_newline=True).from_string(SRC.read_text()).render(**ANSWERS))
+    script.write_text(render())
     project = root / "project"
     (project / "backup").mkdir(parents=True, exist_ok=True)
+    answers_file(project)
     for name in files:
         (project / name).write_text("old")
     aws = stub_bin(root) / "aws"

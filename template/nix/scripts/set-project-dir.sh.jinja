@@ -4,6 +4,8 @@
 # A desktop app reads no ~/.bashrc: Claude Code sessions take the variable from
 # .claude/settings.local.json env instead (the settings-sync skill's baseline sets it).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("set-project-dir") }}
 PROJECT_DIR="$PWD"
 
 # Add or update {{ project_dir_var }} in ~/.bashrc when there is a writable one

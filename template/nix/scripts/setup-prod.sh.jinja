@@ -2,6 +2,8 @@
 # Full production setup: env, repos, odoo config, systemd service.
 # The called scripts are on PATH (injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("setup-prod") }}
 echo "=== Running create-env ==="
 create-env
 echo

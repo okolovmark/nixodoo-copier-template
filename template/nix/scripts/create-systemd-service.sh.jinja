@@ -3,6 +3,8 @@
 # odoo.log. The reverse proxy has its own script (create-nginx-service).
 # Requires: LOGROTATE_BIN - absolute binary path, set-project-dir on PATH (both injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-systemd-service") }}
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 PROJECT_DIR="$PWD"
 

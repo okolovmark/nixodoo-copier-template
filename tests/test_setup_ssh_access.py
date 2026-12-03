@@ -43,7 +43,8 @@ def answers_file(root, project_name):
 
 def attempt(root, script_dir=None, **answers):
     """Render the script (into script_dir, default root) and run it with root as the cwd."""
-    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
+                             loader=jinja2.FileSystemLoader("."))
     script = (script_dir or root) / "setup-ssh-access.sh"
     script.write_text(env.from_string(SRC.read_text()).render(**{**BASE, **answers}))
     return subprocess.run(["bash", str(script)], cwd=root, capture_output=True, text=True, timeout=20)

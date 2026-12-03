@@ -4,6 +4,8 @@
 # Requires: POSTGRES_BIN - absolute path to the postgres binary; initdb on PATH
 # (both injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("setup-postgres") }}
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 
 if [ -f .env ]; then

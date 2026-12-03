@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Generate odoo.conf from .env values (no-op if odoo.conf already exists).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-odoo-config") }}
 if [ -f .env ]; then
     set -a
     # shellcheck disable=SC1091
