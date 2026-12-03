@@ -36,10 +36,13 @@ chat was recreated.
 **Prod server** — access, box layout, PATH export and service ops live in the
 **`prod-ops` skill**; this skill only adds the deploy specifics:
 - Every deploy ssh call carries **`-A`**
-  (`ssh -A -F "${{ project_dir_var }}/.ssh/config" prod '<remote script>'`):
+  (`ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod '<remote script>'`):
   the box's `origin` is a git SSH remote and the pull runs on your forwarded
   key. A stale deploy key in the box's `~/.ssh` is not the account that owns
-  the branch — do not use it.
+  the branch — do not use it. `-o ControlPath=none` keeps the call off the
+  shared connection `.ssh/config` sets up: a master opened without `-A` (any
+  `prod-ops` read) forwards no agent, so the pull would fail, and the agent
+  stays on the box only while the call runs.
 - **An SSH connection that fails**, at any step, follows the `prod-ops` rule: stop
   and ask the user whether the work VPN is on, retry once after they confirm it,
   and only then report a connectivity problem. Never report prod as down first.
@@ -114,7 +117,7 @@ RANGE="$MC^1..$MC"
   old and the new revision. Two more moves, both required: fast-forward the
   box's own checkout to the merged re-pin before Step 5
   (`git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>`
-  over `ssh -A`), since the deploy script pulls only
+  over `ssh -A -o ControlPath=none`), since the deploy script pulls only
   `src/{{ custom_repo_name }}`; and pass `--link-addons`, the one step that
   checks a pinned repo out at its new revision. Without either the update
   reloads the old code and still exits 0.
@@ -176,7 +179,7 @@ list (only `-i` of new modules) skips the check: a new module's files are not on
 the box yet, so what it loads over existing records cannot be checked here.
 
 ```bash
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; UI_EDITS_MODULES="<modules>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http' \
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; UI_EDITS_MODULES="<modules>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http' \
   < "${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/ui-edits-check.py"
 ```
 
@@ -274,20 +277,20 @@ detached — a dropped SSH connection must never leave prod stopped:
 
 ```bash
 # git pull first, service still up
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'set -euo pipefail
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'set -euo pipefail
 export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
 cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }} && git pull origin {{ odoo_version }}'
 
 bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> stopped
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user stop odoo{{ service_suffix }}.service'
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user stop odoo{{ service_suffix }}.service'
 
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; rm -f /tmp/deploy-pr<PR>.log; setsid nohup bash -c "python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} -u <modules> --stop-after-init --dev=xml --logfile=/tmp/deploy-pr<PR>.log; echo RETRY_EXIT=\$? >> /tmp/deploy-pr<PR>.log" > /dev/null 2>&1 < /dev/null & echo LAUNCHED'
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; rm -f /tmp/deploy-pr<PR>.log; setsid nohup bash -c "python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} -u <modules> --stop-after-init --dev=xml --logfile=/tmp/deploy-pr<PR>.log; echo RETRY_EXIT=\$? >> /tmp/deploy-pr<PR>.log" > /dev/null 2>&1 < /dev/null & echo LAUNCHED'
 
 # poll until the marker lands, then read the result
-until ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'grep -q "RETRY_EXIT=" /tmp/deploy-pr<PR>.log 2>/dev/null'; do sleep 20; done
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'grep -aE "RETRY_EXIT=|Modules loaded" /tmp/deploy-pr<PR>.log; grep -acE " (ERROR|CRITICAL) " /tmp/deploy-pr<PR>.log'
+until ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'grep -q "RETRY_EXIT=" /tmp/deploy-pr<PR>.log 2>/dev/null'; do sleep 20; done
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'grep -aE "RETRY_EXIT=|Modules loaded" /tmp/deploy-pr<PR>.log; grep -acE " (ERROR|CRITICAL) " /tmp/deploy-pr<PR>.log'
 
-ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user start odoo{{ service_suffix }}.service'
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user start odoo{{ service_suffix }}.service'
 bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> up
 ```
 
@@ -502,7 +505,7 @@ that it writes.
 ```bash
 CHECKS="${{ project_dir_var }}/.claude/skills/deploy-checks/scripts"
 cat "$CHECKS/invariant-check.py" "$CHECKS/invariant_local.py" | \
-  ssh -A -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; INV_SINCE="<DEPLOY_TS>" INV_TIER="<BLAST_RADIUS>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http'
+  ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; INV_SINCE="<DEPLOY_TS>" INV_TIER="<BLAST_RADIUS>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http'
 ```
 
 - Substitute `<DEPLOY_TS>` with the Step-5 value and `<BLAST_RADIUS>` with the

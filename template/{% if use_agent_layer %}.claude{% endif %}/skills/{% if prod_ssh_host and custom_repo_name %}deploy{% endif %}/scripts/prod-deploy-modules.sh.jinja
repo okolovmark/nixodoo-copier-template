@@ -64,6 +64,7 @@ PHASE_LIB="$(dirname "${BASH_SOURCE[0]}")/deploy-phase.sh"
 
 # -A: the box's `origin` is a git SSH remote and the pull runs on your
 # forwarded key, not on a deploy key sitting in the box's ~/.ssh.
+# ControlPath=none: a shared master opened without -A forwards no agent.
 #
 # The remote part is read from stdin (deploy-phase.sh first), so every command
 # in it reads /dev/null instead: one that read stdin would eat the script.
@@ -77,7 +78,7 @@ PHASE_LIB="$(dirname "${BASH_SOURCE[0]}")/deploy-phase.sh"
 # reloaded yet is read from the database, and a field the new code removed fails
 # on the box an update every local rehearsal passed. The restart runs without it.
 set +e
-{ cat "$PHASE_LIB"; cat <<'REMOTE'; } | ssh -A -F "$SSH_CONFIG" "$HOST" "bash -s -- '$DB' '$FLAG' '$MODULES' '$LINK' '$ODOO_WAIT'"
+{ cat "$PHASE_LIB"; cat <<'REMOTE'; } | ssh -A -o ControlPath=none -F "$SSH_CONFIG" "$HOST" "bash -s -- '$DB' '$FLAG' '$MODULES' '$LINK' '$ODOO_WAIT'"
 set -euo pipefail
 DB="$1"; FLAG="$2"; MODULES="$3"; LINK="$4"; ODOO_WAIT="$5"
 [ -d "$DEPLOY_LOCK_DIR" ] || { echo 'DEPLOY_LOCK_MISSING: take the deploy lock first (prod-deploy-lock.sh <host> acquire <PR>)' >&2; exit 3; }

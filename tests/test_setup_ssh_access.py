@@ -63,6 +63,37 @@ def a_new_checkout_gets_the_config():
 
 
 @case
+def every_host_shares_one_connection():
+    # A burst of ssh calls (one per script step) trips `ufw limit 22/tcp` on a public box: the 7th
+    # new connection from one address within 30 s is refused. A shared master keeps it to one.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        run(root, prod_local_ssh_host="10.0.0.5")
+        blocks = (root / ".ssh/config").read_text().split("Host ")[1:]
+        assert [b.split()[0] for b in blocks] == ["prod", "prod-local", "test"], blocks
+        for block in blocks:
+            lines = {line.strip() for line in block.splitlines()}
+            assert {"ControlMaster auto", "ControlPath ~/.ssh/cm-%C", "ControlPersist 10m"} <= lines, block
+
+
+@case
+def agent_forwarding_calls_bypass_the_shared_connection():
+    # A master opened without -A forwards no agent to the sessions that reuse it, so a deploy's
+    # `git pull` on the box would fail. Every `ssh -A` in the template opens its own connection.
+    calls = [
+        (path.name, line.strip())
+        for path in pathlib.Path("template").rglob("*")
+        if path.is_file()
+        for line in path.read_text(errors="replace").splitlines()
+        if "ssh -A " in line
+    ]
+    assert calls, "no `ssh -A` call found: the scan is looking in the wrong place"
+    assert all("ssh -A -o ControlPath=none" in line for _, line in calls), [
+        c for c in calls if "ssh -A -o ControlPath=none" not in c[1]
+    ]
+
+
+@case
 def a_changed_host_replaces_the_config_and_keeps_the_old_one():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
