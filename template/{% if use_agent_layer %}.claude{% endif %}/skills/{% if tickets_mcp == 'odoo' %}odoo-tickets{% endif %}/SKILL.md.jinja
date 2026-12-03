@@ -18,7 +18,7 @@ argument-hint: "[{{ ticket_prefix }}-key or task id] [action]"
   If it is missing or asks to authenticate, tell the user to (re)connect it in
   their Claude settings — never ask for an Odoo password or API key.
 - Identity (login, uid, default project, stages, chat) comes from memory node
-  `user_identity` — read it first, never hardcode a person. `get_connection_status`
+  `{{ identity_slug }}` — read it first, never hardcode a person. `get_connection_status`
   says who the connector is signed in as.
 
 ## Connection & context flags
@@ -104,9 +104,9 @@ writes that follow need no second read.
 | Field | Convention |
 |---|---|
 | `name` | Imperative summary of the work. No {{ ticket_prefix }} prefix — {% if task_keys %}the task key adds it{% else %}the reference `{{ ticket_prefix }}-<id>` carries it{% endif %}. |
-| `project_id` | Default project from `user_identity`. |
+| `project_id` | Default project from `{{ identity_slug }}`. |
 | `stage_id` | Backlog for queued work; Development only if work starts immediately. Resolve the ids by name (`project.task.type`). |
-| `user_ids` | `[[6, 0, [<uid>]]]` — **always the human owner**: you (uid from `user_identity`), or the teammate the user hands the task to. Never empty on purpose. An owner who is not you gets a [handover note](#handover-note-assignee-is-not-you). |
+| `user_ids` | `[[6, 0, [<uid>]]]` — **always the human owner**: you (uid from `{{ identity_slug }}`), or the teammate the user hands the task to. Never empty on purpose. An owner who is not you gets a [handover note](#handover-note-assignee-is-not-you). |
 {% if task_ai_driven %}
 | `task_type` | **Always set on create**: the field has no default. Honest pick: `bug` (broken behavior) / `feature` (net-new) / `improvement` (enhance existing) / `investigation` / `technical_debt` / `support` / `milestone`. Required before the task enters a stage of the type and estimate rule (under this table). |
 {% endif %}

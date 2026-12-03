@@ -6,6 +6,13 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   developer connects with their own account (a server such as
   [okolovmark/odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp) behind it); a worktree
   env is read with `odoo shell` on its own conf or `psql`.
+- With kb, the developer's Odoo identity (login, uid, partner, default project, stage ids, chats)
+  is the kb record `user_identity_<project_name, - as _>` in the project's own scope. kb is
+  user-level and a slug is unique on the machine, so the global `user_identity` the skills once
+  read was another company's identity in a second project. The kb SessionStart hook prints one
+  line naming the `kb add --kind reference --slug …` that creates it while it is missing. A
+  project that had the global record copies it over: `kb show user_identity`, then that `kb add`
+  with the body.
 - With the worktree-env skill (Claude Code and a custom addons repo), development runs no main
   Odoo, no nginx and no main database: `setup-dev` skips `setup-prod`/`setup-test`, the
   `dev-server` profile carries no nginx, and `download-backup` without an `odoo.conf` only

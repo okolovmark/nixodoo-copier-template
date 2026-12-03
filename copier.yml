@@ -478,6 +478,15 @@ deadline_of_end:
   when: false
   default: "{% if odoo_version == '16.0' %}its date part{% else %}the same date and time{% endif %}"
 
+# The record holding the developer's Odoo identity (login, uid, partner, default project, stage
+# ids, chats), which the Odoo and Teams skills read. kb is user-level and a slug is unique across
+# the machine, so with kb each project keeps its own record, in its own scope: a second project
+# on the machine never reads another company's identity. Without kb the memory node keeps its name.
+identity_slug:
+  type: str
+  when: false
+  default: "{% if use_kb %}user_identity_{{ project_name | replace('-', '_') }}{% else %}user_identity{% endif %}"
+
 
 odoo_major:
   type: str

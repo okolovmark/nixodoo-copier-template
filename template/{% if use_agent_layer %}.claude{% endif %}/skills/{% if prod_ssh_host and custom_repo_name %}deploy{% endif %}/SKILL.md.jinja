@@ -23,7 +23,7 @@ does not run that step.
 
 {% if status_mcp == 'teams' %}
 **Maintenance chat** — the group chat this project announces deploys in. Its
-`chatId` belongs in the memory node `user_identity` (add it there the first time
+`chatId` belongs in the memory node `{{ identity_slug }}` (add it there the first time
 you resolve it, so it is never guessed again); resolve by topic with
 `mcp__claude_ai_Microsoft_365__teams_list_chats` if the id errors because the
 chat was recreated.
@@ -615,7 +615,9 @@ the notes a test box loaded are announced to nobody.
   `search_read` `release.note` `[["key", "in", [<keys>]]]`, fields
   `["key", "name", "is_published", "deployer_id"]`. For each with an empty
   `deployer_id`: `write {"deployer_id": <your uid>}` with the quiet context
-  (`odoo-tickets` → Connection & context flags). The `release_notes` engine allows a Release
+  (`odoo-tickets` → Connection & context flags); your uid is the one in the
+  `{{ identity_slug }}` {{ 'record' if use_kb else 'node' }}, or the one `get_connection_status`
+  reports. The `release_notes` engine allows a Release
   Notes Manager to set it only when empty and only to themselves; an
   AccessError means your account lacks that group, so say so and leave it to an
   administrator.

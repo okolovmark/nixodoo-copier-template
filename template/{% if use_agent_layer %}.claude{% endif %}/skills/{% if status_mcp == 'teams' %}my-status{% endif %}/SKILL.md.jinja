@@ -7,8 +7,8 @@
 {% set written_fields = '`' ~ written | join('` / `') ~ '`' %}
 ---
 name: my-status
-description: "My work status from PRODUCTION Odoo. list (default): open tasks. send: post today's plan to the Teams chat from the user_identity {{ identity }} (only tasks planned to close today, each with estimate + link; backlog shown to you for swaps, never posted). rebalance: when a new task enters scope, re-estimate and shift the schedule of your other open assigned tasks to absorb it — the ONLY mode that writes ({{ written | join('/') }} on your own tasks only). Use when the user asks 'what are my tasks', 'my open tasks', 'send my status to the team', or when scope grows and deadlines need rebalancing."
-argument-hint: "[send] [user login — default from user_identity {{ identity }}]"
+description: "My work status from PRODUCTION Odoo. list (default): open tasks. send: post today's plan to the Teams chat from the {{ identity_slug }} {{ identity }} (only tasks planned to close today, each with estimate + link; backlog shown to you for swaps, never posted). rebalance: when a new task enters scope, re-estimate and shift the schedule of your other open assigned tasks to absorb it — the ONLY mode that writes ({{ written | join('/') }} on your own tasks only). Use when the user asks 'what are my tasks', 'my open tasks', 'send my status to the team', or when scope grows and deadlines need rebalancing."
+argument-hint: "[send] [user login — default from {{ identity_slug }} {{ identity }}]"
 ---
 
 # My status
@@ -30,7 +30,7 @@ Three modes:
 
 ## Identity — read first
 
-{% if use_kb %}Read the kb record `user_identity` (`kb show user_identity`): full{% else %}Read memory node `nodes/user_identity.md` (memory dir → see MEMORY.md): full{% endif %}
+{% if use_kb %}Read the kb record `{{ identity_slug }}` (`kb show {{ identity_slug }}`): full{% else %}Read memory node `nodes/user_identity.md` (memory dir → see MEMORY.md): full{% endif %}
 
 name, Odoo login, default project id, "Current ticket" stage, Teams status
 chatId, required Teams auth. **Never hardcode a person** — the skill must work
@@ -124,7 +124,7 @@ overrides the {{ identity }} (list mode only).
    (`teams-message` skill, Send step 1). Send via
    `mcp__claude_ai_Microsoft_365__teams_send_chat_message` to the identity
    {{ identity }}'s status chatId, `bodyType: "html"`. ChatId errors → re-resolve by topic via
-   `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity {{ identity }}{% if use_kb %} (`kb edit user_identity`){% endif %}.
+   `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity {{ identity }}{% if use_kb %} (`kb edit {{ identity_slug }}`){% endif %}.
 8. Report the message id.
 
 ## Steps — rebalance mode

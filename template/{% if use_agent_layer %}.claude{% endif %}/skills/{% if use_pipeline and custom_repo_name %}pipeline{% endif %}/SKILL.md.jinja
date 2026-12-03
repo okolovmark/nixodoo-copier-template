@@ -279,7 +279,7 @@ The SessionStart hook printed `kb index` (the pinned records) into this session;
 `kb index --scope {{ project_name }} --kinds feedback`. Read these with `kb show <slug>`:
 
 - `user_role`
-- `user_identity` — needed for the Phase-1 start-work flow and chatter note authorship
+- `{{ identity_slug }}` — needed for the Phase-1 start-work flow and chatter note authorship
 - `feedback_workflow`, `feedback_testing`, `feedback_scope_discipline`
 - every other pinned `feedback` record on how code, tests or docs are written (its index line
   says); rules about messages, statuses or prose stay out of the blob
