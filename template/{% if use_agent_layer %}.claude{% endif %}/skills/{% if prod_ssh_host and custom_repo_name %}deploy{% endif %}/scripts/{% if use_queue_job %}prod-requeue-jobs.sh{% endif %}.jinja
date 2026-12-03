@@ -40,7 +40,7 @@ SSH_CONFIG="$PROJECT_DIR/.ssh/config"
 # commit is what makes the requeue stick.
 REMOTE='export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d '"$DB"' --no-http'
 
-output=$(ssh -A -F "$SSH_CONFIG" "$HOST" "$REMOTE" <<'PY' 2>&1
+output=$(ssh -A -o ControlPath=none -F "$SSH_CONFIG" "$HOST" "$REMOTE" <<'PY' 2>&1
 jobs = env["queue.job"].search([("state", "in", ["enqueued", "started"])])
 n = len(jobs)
 try:

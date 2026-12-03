@@ -61,8 +61,8 @@ echo "git $*" >> "$HOME/calls"
 """
 
 FAKE_SSH = """#!/usr/bin/env bash
-# fake ssh: drop -A / -F <cfg> / <host>, run the remote command locally, stdin through
-while [ $# -gt 0 ]; do case "$1" in -F) shift 2 ;; -A) shift ;; *) break ;; esac; done
+# fake ssh: drop -A / -F <cfg> / -o <opt> / <host>, run the remote command locally, stdin through
+while [ $# -gt 0 ]; do case "$1" in -F|-o) shift 2 ;; -A) shift ;; *) break ;; esac; done
 shift  # host
 [ -z "${FAKE_SSH_FAIL:-}" ] || exit 255
 exec bash -c "$*"

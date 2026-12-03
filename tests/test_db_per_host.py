@@ -50,8 +50,8 @@ ANSWERS = dict(
 )
 
 FAKE_SSH = """#!/usr/bin/env bash
-# fake ssh: drop -A / -F <cfg>, record host + remote command, answer every marker
-while [ $# -gt 0 ]; do case "$1" in -F) shift 2 ;; -A) shift ;; *) break ;; esac; done
+# fake ssh: drop -A / -F <cfg> / -o <opt>, record host + remote command, answer every marker
+while [ $# -gt 0 ]; do case "$1" in -F|-o) shift 2 ;; -A) shift ;; *) break ;; esac; done
 printf '%s\\n' "$*" >> "$FAKE_SSH_LOG"
 cat > /dev/null
 echo "SCRIPT_DONE mode=dry"

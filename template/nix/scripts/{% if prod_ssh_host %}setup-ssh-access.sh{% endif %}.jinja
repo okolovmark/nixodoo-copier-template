@@ -5,6 +5,10 @@
 # replaced, the old one kept as .ssh/config.bak and the difference shown.
 # The key has no passphrase: the deploy and prod-ops scripts use it
 # non-interactively.
+# Every host shares one connection per host (ControlMaster): the scripts open an
+# ssh per step, and a box behind `ufw limit 22/tcp` refuses the 7th new
+# connection from one address within 30 s. The socket sits in ~/.ssh, since a
+# unix socket path is capped at 108 bytes.
 set -e
 KEY="$PWD/.ssh/odoo{{ odoo_major }}"
 CONFIG="$PWD/.ssh/config"
@@ -25,6 +29,9 @@ Host prod
   IdentityFile $KEY
   ServerAliveInterval 60
   ServerAliveCountMax 3
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
 {% if prod_local_ssh_host %}
 Host prod-local
   HostName {{ prod_local_ssh_host }}
@@ -32,6 +39,9 @@ Host prod-local
   IdentityFile $KEY
   ServerAliveInterval 60
   ServerAliveCountMax 3
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
 {% endif %}
 {% for alias, host in test_ssh_hosts.items() %}
 Host {{ alias }}
@@ -41,6 +51,9 @@ Host {{ alias }}
   IdentityFile $KEY
   ServerAliveInterval 60
   ServerAliveCountMax 3
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
 {% endfor %}
 EOF
 chmod 644 "$NEW"
