@@ -3,6 +3,8 @@
 # then regenerate the addon symlink farm.
 # Requires on PATH: git, yq (injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("update-repos") }}
 SRC_DIR="src"
 ADDONS_DIR=".local/share/Odoo/addons/{{ odoo_version }}"
 

@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Interactive .aws/credentials generator (no-op if it already exists).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-aws-config") }}
 umask 077    # credentials: dir 700, file 600
 if [ ! -f "$PWD/.aws/credentials" ]; then
     echo "Creating AWS configuration file..."

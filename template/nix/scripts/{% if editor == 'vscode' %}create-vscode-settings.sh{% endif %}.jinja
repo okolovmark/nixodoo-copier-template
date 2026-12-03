@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Generate .vscode/settings.json (no-op if it already exists).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-vscode-settings") }}
 VSCODE_DIR="$PWD/.vscode"
 SETTINGS_FILE="$VSCODE_DIR/settings.json"
 PYTHON_PATH="$HOME/{{ nix_profile_rel }}/bin/python"

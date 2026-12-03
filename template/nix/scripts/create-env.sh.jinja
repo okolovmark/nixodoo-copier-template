@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # Interactive .env generator (no-op if .env already exists).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-env") }}
 umask 077    # .env holds credentials: file 600
 if [ ! -f .env ]; then
     echo ".env file not found. Let's create one!"

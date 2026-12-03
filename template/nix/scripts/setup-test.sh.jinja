@@ -2,6 +2,8 @@
 # Full test-server setup: prod setup + nginx reverse proxy{% if backup_s3_bucket %} + AWS credentials{% endif %}.
 # The called scripts are on PATH (injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("setup-test") }}
 echo "=== Running setup of production server  ==="
 setup-prod
 echo

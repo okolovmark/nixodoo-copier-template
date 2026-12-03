@@ -3,6 +3,8 @@
 # them with uv. Run AFTER `nix run .#update-repos` has cloned src/odoo.
 # Requires on PATH: uv (injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("bootstrap-deps") }}
 if [ ! -f src/odoo/requirements.txt ]; then
     echo "ERROR: src/odoo/requirements.txt not found — run 'nix run .#update-repos' first" >&2
     exit 1

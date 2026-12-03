@@ -4,6 +4,8 @@
 # own proxy, so setup-prod never calls this.
 # Requires: NGINX_BIN - absolute binary path (injected by flake.nix).
 set -e
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("create-nginx-service") }}
 SYSTEMD_DIR="$HOME/.config/systemd/user"
 PROJECT_DIR="$PWD"
 

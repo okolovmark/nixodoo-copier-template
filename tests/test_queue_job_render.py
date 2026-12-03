@@ -36,7 +36,8 @@ def case(fn):
 
 
 def render(name, **answers):
-    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
+                             loader=jinja2.FileSystemLoader("."))
     return env.from_string((TEMPLATE / name).read_text()).render(**{**BASE, **answers})
 
 

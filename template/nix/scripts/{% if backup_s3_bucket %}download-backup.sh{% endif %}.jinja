@@ -54,6 +54,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("download-backup") }}
+
 # Read database configuration from odoo.conf; none means development, where the
 # dump is only fetched for the worktree envs to restore
 ODOO_CONF="$PWD/odoo.conf"
