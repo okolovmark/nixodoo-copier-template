@@ -228,7 +228,9 @@ odoo_mcp_profile:
   help: >-
     Profile the skills connect the local Odoo MCP server with: connect(env_profile="<profile>")
     makes odoo-fast-mcp read ODOO_URL_<PROFILE>, ODOO_DATABASE_<PROFILE>, ODOO_USERNAME_<PROFILE>
-    and ODOO_PASSWORD_<PROFILE> from its own environment, so no credential appears in a tool call
+    and ODOO_PASSWORD_<PROFILE> from its own environment, so no credential appears in a tool call;
+    "default" reads the unsuffixed ODOO_URL, ODOO_DATABASE, ODOO_USERNAME and ODOO_PASSWORD (an env
+    file that holds production only)
   default: prod
   when: "{{ odoo_mcp_server != '' }}"
   validator: "{% if not (odoo_mcp_profile | regex_search('^[A-Za-z0-9_]+$')) %}Letters, digits and '_' only{% endif %}"
@@ -537,14 +539,15 @@ odoo_mcp:
 
 # With odoo_mcp_server, the first call of a session in every skill that reaches production: the
 # server starts unconnected, and the host check catches a profile pointing at the wrong Odoo.
+# connect's result names the host it reached; get_connection_status names none.
 odoo_mcp_first_call:
   type: str
   when: false
   default: >-
-    {% if odoo_mcp_server %}`{{ odoo_mcp }}connect(env_profile="{{ odoo_mcp_profile }}")`, then
-    `{{ odoo_mcp }}get_connection_status`, which must report
-    {% if odoo_prod_url %}the host of {{ odoo_prod_url }}{% else %}this project's production Odoo{% endif %}
-    before any write; another host, or no connection: stop, write nothing and tell the user{% endif %}
+    {% if odoo_mcp_server %}`{{ odoo_mcp }}connect(env_profile="{{ odoo_mcp_profile }}")`, whose
+    result must name
+    {% if odoo_prod_url %}the host of {{ odoo_prod_url }} (its `host` and `web_url`){% else %}this project's production Odoo (its `host` and `web_url`){% endif %}
+    before any write; another host, or a failed connect: stop, write nothing and tell the user{% endif %}
 
 # With odoo_mcp_server, why the claude.ai connector stays out of this project's work.
 odoo_mcp_not_connector:

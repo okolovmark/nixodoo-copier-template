@@ -12,9 +12,10 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   and write the wrong company's Odoo. Such a project answers `odoo_mcp_server`: each developer
   registers a local odoo-fast-mcp server for that checkout at Claude Code local scope (`claude mcp
   add --scope local <server> -- uvx --from git+https://github.com/okolovmark/odoo-fast-mcp
-  odoo-fast-mcp --env <file>`, the file holding `ODOO_*_<PROFILE>`), the skills connect it with
-  `connect(env_profile=odoo_mcp_profile)` and check `get_connection_status` against
-  `odoo_prod_url` before any write, attach files as base64 (it has no `begin_upload`, so a demo
+  odoo-fast-mcp --env <file>`, the file holding `ODOO_*_<PROFILE>`, or the unsuffixed `ODOO_*` for
+  the profile `default`), the skills connect it with `connect(env_profile=odoo_mcp_profile)` and
+  check the host its result names (`get_connection_status` names none) against `odoo_prod_url`
+  before any write, attach files as base64 (it has no `begin_upload`, so a demo
   video is attached by hand), and `guard-odoo-mcp.py` (PreToolUse, rendered only then) refuses an
   Odoo write (`create`, `write`, `unlink`, `execute`, `message_post`, `begin_upload` whose input
   has a `model`) through any other MCP server. Corpus: `python3 tests/test_guard_odoo_mcp.py`
