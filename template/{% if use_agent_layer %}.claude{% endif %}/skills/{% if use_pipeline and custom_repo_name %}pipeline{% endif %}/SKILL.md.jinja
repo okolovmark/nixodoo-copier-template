@@ -1,6 +1,7 @@
 {% set hours = 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' %}
 {% set ai_estimate = tickets_mcp == 'odoo' and task_ai_driven and odoo_version == '16.0' %}
 {% set actual = ', "actual_hours": <focused hours>' if ai_estimate else '' %}
+{% set done = ', "state": "1_done"' if odoo_major | int >= 17 else '' %}
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') if custom_repo_pattern else 'my-org' %}
 ---
 name: pipeline
@@ -1394,7 +1395,7 @@ ported to yet) skips this step.
 {% if task_ai_driven %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"stage_id": <Delivered>{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
+  draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
   focused hours, mother and child sessions together, overlaps counted once, waits
   excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
   `estimate_coefficient`, or `{{ hours }}` where the coefficient is empty; `estimate` →
@@ -1404,11 +1405,11 @@ ported to yet) skips this step.
   with its `resolution` (`odoo-tickets` → Lifecycle){% elif task_pr_uri %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"pr_uri": "<PR URL>"}`, then `write {"stage_id": <Delivered>}`
+  draft), then `write {"pr_uri": "<PR URL>"}`, then `write {"stage_id": <Delivered>{{ done }}}`
   (Delivered with empty `pr_uri` is blocked by a prod automation){% else %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"stage_id": <Delivered>}`, then a `Progress` note with the
+  draft), then `write {"stage_id": <Delivered>{{ done }}}`, then a `Progress` note with the
   PR URL{% endif %}{% endif %}
 
 - **Pipeline succeeded + PR awaiting review** → `kb append <WIP_ID> "PR <url> awaiting review"`;
@@ -1455,7 +1456,7 @@ Read `$STATE`, find the line with `[WIP_ID]` created in Phase 0 (it carries ` [o
 {% if task_ai_driven %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"stage_id": <Delivered>{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
+  draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
   focused hours, mother and child sessions together, overlaps counted once, waits
   excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
   `estimate_coefficient`, or `{{ hours }}` where the coefficient is empty; `estimate` →
@@ -1466,12 +1467,12 @@ Read `$STATE`, find the line with `[WIP_ID]` created in Phase 0 (it carries ` [o
 {% elif task_pr_uri %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"pr_uri": "<PR URL>"}`, then `write {"stage_id": <Delivered>}`
+  draft), then `write {"pr_uri": "<PR URL>"}`, then `write {"stage_id": <Delivered>{{ done }}}`
   (Delivered with empty `pr_uri` is blocked by a prod automation)
 {% else %}
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"stage_id": <Delivered>}`, then a `Progress` note with the
+  draft), then `write {"stage_id": <Delivered>{{ done }}}`, then a `Progress` note with the
   PR URL
 {% endif %}
 - **Pipeline succeeded + PR awaiting review** → move from `## WIP`
