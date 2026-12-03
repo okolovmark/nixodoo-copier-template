@@ -216,8 +216,8 @@ odoo_mcp_server:
     server (odoo-fast-mcp) each developer registers for this checkout at Claude Code local scope,
     e.g. shop-odoo; set it when the connector on this machine is signed in to another company's
     Odoo. The skills then name that server's tools, connect it first and check its host against
-    odoo_prod_url, attach files as base64 (it has no begin_upload), and a guard hook refuses an
-    Odoo write through any other MCP server
+    odoo_prod_url, attach files through its begin_upload, and a guard hook refuses an Odoo write
+    through any other MCP server
   default: ""
   when: "{{ tickets_mcp == 'odoo' }}"
   # --data sets a skipped question too

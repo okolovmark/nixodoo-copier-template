@@ -15,11 +15,13 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   odoo-fast-mcp --env <file>`, the file holding `ODOO_*_<PROFILE>`, or the unsuffixed `ODOO_*` for
   the profile `default`), the skills connect it with `connect(env_profile=odoo_mcp_profile)` and
   check the host its result names (`get_connection_status` names none) against `odoo_prod_url`
-  before any write, attach files as base64 (it has no `begin_upload`, so a demo
-  video is attached by hand), and `guard-odoo-mcp.py` (PreToolUse, rendered only then) refuses an
-  Odoo write (`create`, `write`, `unlink`, `execute`, `message_post`, `begin_upload` whose input
-  has a `model`) through any other MCP server. Corpus: `python3 tests/test_guard_odoo_mcp.py`
-  (needs jinja2).
+  before any write, attach files through its `begin_upload` (since odoo-fast-mcp 2ab4ddc: a link
+  to a listener the server opens on 127.0.0.1, so the shell that runs the curl must reach the
+  host's loopback; an older server, or a shell that cannot reach it, falls back to base64 for
+  small files and the demo video dropped on the chatter by hand), and `guard-odoo-mcp.py`
+  (PreToolUse, rendered only then) refuses an Odoo write (`create`, `write`, `unlink`, `execute`,
+  `message_post`, `begin_upload` whose input has a `model`) through any other MCP server. Corpus:
+  `python3 tests/test_guard_odoo_mcp.py` (needs jinja2).
 - With kb, the developer's Odoo identity (login, uid, partner, default project, stage ids, chats)
   is the kb record `user_identity_<project_name, - as _>` in the project's own scope. kb is
   user-level and a slug is unique on the machine, so the global `user_identity` the skills once

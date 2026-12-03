@@ -1211,20 +1211,20 @@ No GIF and no recording in another browser replaces it.
 {% if tickets_mcp == 'odoo' %}
 **Step 4: Attach the video to the task over the {{ odoo_channel }}**
 
-{% if odoo_mcp_server %}
-`{{ odoo_mcp_server }}` has no `begin_upload`, and a video is never sent as base64
-(`odoo-tickets` → Attachments), so the user attaches it: give them the file's path and
-ask them to drop `<TASK-KEY>_demo.mp4` on the task's chatter in Odoo, keeping its name.
-Once they say it is there, find it (`search_read` `ir.attachment` `[["res_model", "=",
-"project.task"], ["res_id", "=", <task id>], ["name", "=", "<TASK-KEY>_demo.mp4"]]`) and
-`message_post` an internal note describing the demo with `attachment_ids` pointing at it.
-
-- **The user does not attach it**, or it does not arrive: report it with the file's path;
-  the file stays in the env folder and Phase 6 goes on.
-{% else %}
 Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the task, then
 `message_post` an internal note describing the demo with `attachment_ids` pointing at it.
 
+{% if odoo_mcp_server %}
+- **The upload fails**: report it with the file's path; the file stays in the env folder
+  and Phase 6 goes on.
+- **`begin_upload` is not in `{{ odoo_mcp_server }}`'s tools** (an older odoo-fast-mcp that
+  uv still has cached), and a video is never sent as base64: give the user the file's path
+  and ask them to drop `<TASK-KEY>_demo.mp4` on the task's chatter in Odoo, keeping its
+  name. Once they say it is there, find it (`search_read` `ir.attachment` `[["res_model",
+  "=", "project.task"], ["res_id", "=", <task id>], ["name", "=", "<TASK-KEY>_demo.mp4"]]`)
+  and post the same note. They do not attach it, or it does not arrive: report it with the
+  file's path.
+{% else %}
 - **The upload fails**, or the connector has no `begin_upload` (a video is never sent as
   base64): report it with the file's path; the file stays in the env folder and Phase 6
   goes on.
