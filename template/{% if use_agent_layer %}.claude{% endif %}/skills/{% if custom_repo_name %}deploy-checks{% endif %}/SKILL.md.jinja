@@ -74,6 +74,11 @@ on the remote side, the script on stdin).
   covered (another module's load, a script, a cron), since only the last writer
   is kept; what `<function>` calls and `.sql` files write; the `_inherits` parent
   of a record another module's file loads over.
+- **Listed although the update skips it**: a record the incoming code moves into
+  a `noupdate` file, for the same reason. The update reaches it in that file and
+  leaves it as it is, the edit with it. Confirm it at the commit being deployed:
+  the xml id's `<record>` sits under an `<odoo>` or `<data>` tag carrying
+  `noupdate="1"`.
 - Ends with `UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>`;
   without it the check did not finish. The transaction is read-only: a write fails.
 - A `UI_UNREADABLE <module/file | ir.ui.view <id>>` line names each data file or
