@@ -297,6 +297,8 @@ To update the server with the latest code and addons, run:
 cd ${{ project_dir_var }}
 git pull
 nix run .#update-repos
+# when the pull changed flake.nix, flake.lock, nix/, pyproject.toml or uv.lock
+nix profile upgrade {{ nix_profile_flag }}prod-server    # or test-server
 {{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 systemctl --user restart odoo{{ service_suffix }}.service
 ```
@@ -644,3 +646,14 @@ Pull template improvements into this project (re-asks changed questions, three-w
 ```bash
 uvx copier update --trust
 ```
+
+The profile from `nix profile add` stays at the commit it was installed from: what an update adds to
+it (a tool, a Python dependency) reaches it only with an upgrade, run from the checkout once the
+update is in it:
+
+```bash
+nix profile upgrade {{ nix_profile_flag }}dev-server    # or test-server / prod-server
+```
+
+Running services keep the old build until they restart; `nix profile rollback{% if nix_profile_flag %} {{ nix_profile_flag | trim }}{% endif %}`
+goes back to the previous one.

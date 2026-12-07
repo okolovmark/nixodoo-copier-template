@@ -90,6 +90,10 @@ Template improvements land in the generated project. A few files are yours and a
 project where you have edited it. Hook arrays in `.claude/settings.json` deserve a second look after
 an update: copier can add a second key with the same name, and JSON keeps only the last one.
 
+The profile installed with `nix profile add .#dev-server` (or `test-server` / `prod-server`) stays
+at the commit it was installed from. What an update adds to it, a tool or a Python dependency,
+reaches it with `nix profile upgrade dev-server` from the updated checkout.
+
 ## More
 
 - [docs/features.md](docs/features.md) — everything a generated project contains

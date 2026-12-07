@@ -122,8 +122,18 @@ tool() {
     done
     command -v "$1" 2>/dev/null || true
 }
+# A dev-server entry stays at the commit it was installed from, so one installed before a tool
+# came into the dev profile lacks it until upgraded.
+dev_profile() {
+    local entries
+    entries="$(nix profile list --profile "$PROFILE" --json 2>/dev/null)" || true
+    case "$entries" in
+        *'"dev-server":{'*) echo "nix profile upgrade {{ nix_profile_flag }}dev-server" ;;
+        *) echo "nix profile add {{ nix_profile_flag }}.#dev-server" ;;
+    esac
+}
 PW_CLI="$(tool playwright-cli)"
-[ -n "$PW_CLI" ] || unavailable "playwright-cli is not installed: it comes with the dev profile (nix profile add {{ nix_profile_flag }}.#dev-server)"
+[ -n "$PW_CLI" ] || unavailable "playwright-cli is not installed: it comes with the dev profile ($(dev_profile))"
 # Where Playwright's chrome channel looks on Linux; it takes no other path.
 CHROME="${WT_CHROME:-/opt/google/chrome/chrome}"
 [ -x "$CHROME" ] || unavailable "Google Chrome is not installed at $CHROME: sessions drive the system's Chrome, install google-chrome-stable"
@@ -233,9 +243,9 @@ case "$SCENARIO" in /*) ;; *) SCENARIO="$OLDPWD/$SCENARIO" ;; esac
 [ -f "$SCENARIO" ] || refuse "no scenario at $SCENARIO"
 
 FFMPEG="$(tool ffmpeg)" FFPROBE="$(tool ffprobe)"
-[ -n "$FFMPEG" ] && [ -n "$FFPROBE" ] || unavailable "ffmpeg and ffprobe are not installed: they come with the dev profile (nix profile add {{ nix_profile_flag }}.#dev-server)"
+[ -n "$FFMPEG" ] && [ -n "$FFPROBE" ] || unavailable "ffmpeg and ffprobe are not installed: they come with the dev profile ($(dev_profile))"
 PW_FFMPEG="$(find "$PLAYWRIGHT_BROWSERS_PATH"/ffmpeg-* -maxdepth 1 -name 'ffmpeg-*' -type f -perm -u+x 2>/dev/null | head -n 1 || true)"
-[ -n "$PW_FFMPEG" ] || unavailable "Playwright's recording ffmpeg is not in $PLAYWRIGHT_BROWSERS_PATH (ffmpeg-<revision>/): it comes with the dev profile"
+[ -n "$PW_FFMPEG" ] || unavailable "Playwright's recording ffmpeg is not in $PLAYWRIGHT_BROWSERS_PATH (ffmpeg-<revision>/): it comes with the dev profile ($(dev_profile))"
 
 NAME="${KEY}_demo"
 MP4="$BROWSER_DIR/$NAME.mp4"
