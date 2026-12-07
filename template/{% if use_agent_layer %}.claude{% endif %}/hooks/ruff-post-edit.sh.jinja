@@ -14,5 +14,10 @@ FILE_PATH=$(echo "$INPUT" | python3 -c "import sys,json; print(json.load(sys.std
 # Only if file exists (Write might create new files that fail)
 [[ ! -f "$FILE_PATH" ]] && exit 0
 
-ruff check --fix --quiet --ignore F401 "$FILE_PATH" 2>/dev/null || true
-ruff format --quiet "$FILE_PATH" 2>/dev/null || true
+# This project's ruff (its dev-server profile), not the first one on PATH, which can
+# belong to another project's profile and fix or format differently
+RUFF="$HOME/{{ nix_profile_rel }}/bin/ruff"
+[[ -x "$RUFF" ]] || RUFF=ruff
+
+"$RUFF" check --fix --quiet --ignore F401 "$FILE_PATH" 2>/dev/null || true
+"$RUFF" format --quiet "$FILE_PATH" 2>/dev/null || true
