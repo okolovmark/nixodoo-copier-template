@@ -186,38 +186,19 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
 - `UI_EDIT <model> <xml id> on <when> by <who>` lines → a Step-3 stop: the update
   rewrites each of those records from its file, so whatever the person changed
   there that the file sets is lost unless it moves into code first.
-- **Save what the update will overwrite, so it can be put back.** For each
-  listed record the deployer lets go, read the fields its `<record>` sets in the
-  file at the commit being deployed (`$MC` for a merged PR, `<headRefOid>` for an
-  open one), with their current values, over the {{ odoo_channel }} before the
-  update (`ir.model.data` gives the record's id), and keep them for Step 8's
-  note. After the update, read the same fields again and show the user which of
-  them it changed, old value against new: the reset does not always show on the
-  screen (a report's period picker keeps the dates its file does not set and gets
-  back the mode its file does, so it shows the picked dates over another
-  period's figures). The person who made the edit, or the deployer for them,
-  says whether to write the saved values back.{% if test_ssh_hosts %} A deploy to
-  a test alias skips this: the {{ odoo_channel }} is production.{% endif +%}
-- **Values written back** mean people change that record on purpose as they
-  work (a picker, a toggle), and the next update overwrites it again. Suggest
-  loading it `noupdate` (`pre-pr-checklist`, XML data files) and say what that
-  costs: updates then leave it alone, and so do later changes to it in the file,
-  which reach existing databases only through a migration. Whether to do it is
-  the user's call.
 - **The check reads the box's files from before the pull.** A `UI_EDIT` whose
   record this deploy's code loads `noupdate` is no stop: the update reaches the
   record in that file and skips it, the edit with it. The usual case is the PR
-  that ships such a `noupdate` change. Confirm it at the commit being deployed:
-  the xml id's `<record>` sits under an `<odoo>` or `<data>` tag carrying
-  `noupdate="1"`.
+  that moves the record into `noupdate`. Confirm it at the commit being deployed
+  (`$MC` for a merged PR, `<headRefOid>` for an open one): the xml id's
+  `<record>` sits under an `<odoo>` or `<data>` tag carrying `noupdate="1"`.
 
   ```bash
   git -C "$REPO" grep -n 'id="<xml id, without the module>"' "$MC" -- '<module>/'
   git -C "$REPO" show "$MC:<that file>" | grep -nE '<(odoo|data)\b'
   ```
 
-  The plan names the line and says why it is moot; its fields are still saved
-  before the update and read back after, like any other.
+  The plan names the line and says why it is moot.
 - `UI_EDITS_DONE … listed=0` → nothing to lose.
 - `UI_UNREADABLE` lines name files or views the check could not read on the box:
   say so in the plan. The module's own records are listed anyway; what such a
@@ -367,8 +348,7 @@ when the plan holds something the command did not imply:
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);
 - **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines.
-  Leave out a line whose record the deployed code loads `noupdate`, and say
-  that the values of the rest are saved first and can be put back (Step 1).
+  Leave out a line whose record the deployed code loads `noupdate` (Step 1).
   The deployer either moves the wanted edits into code first (the deploy stops
   here; the edits go into the PR or a PR of their own) or says to go on and lose
   them. A check without its `UI_EDITS_DONE` line is the same stop;
@@ -696,9 +676,8 @@ later. After Step 7, post an internal note to the task(s) the PR closes.
   Connection & context flags{% if odoo_mcp_server %}, and its first call before the first write{% endif %}).
 - **Post** per `odoo-tickets` (Internal notes — the {{ odoo_channel_noun }}'s `message_post`,
   signed by you), Category **`Deploy`**. Body = host, modules, result (exit
-  code{% if use_queue_job %} + requeued count{% endif %}), PR link, the `UI_EDIT` lines the deployer let go
-  (Step 3), if any, with their saved values and whether they were written back
-  (Step 1), and the **commands verbatim** in a
+  code{% if use_queue_job %} + requeued count{% endif %}), PR link, the `UI_EDIT` lines the deployer chose to lose
+  (Step 3), if any, and the **commands verbatim** in a
   `<pre>`, in the order they ran: the Step-3.5 lock and merge commands, the Step-2
   deploy command as Step 5 ran it (on a Step-2b deploy, the assembled Step-2b
   sequence){% if use_queue_job %}, the Step-6 requeue command{% endif %} and the Step-7 lock release (or
