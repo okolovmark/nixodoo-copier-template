@@ -361,8 +361,8 @@ when the plan holds something the command did not imply:
 - **riders** — merged PRs the pull carries along that the command did not name;
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);
-- **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines,
-  leaving out those whose record the deployed code loads `noupdate` (Step 1).
+- **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines.
+  Leave out a line whose record the deployed code loads `noupdate` (Step 1).
   The deployer either moves the wanted edits into code first (the deploy stops
   here; the edits go into the PR or a PR of their own) or says to go on and lose
   them. A check without its `UI_EDITS_DONE` line is the same stop;
