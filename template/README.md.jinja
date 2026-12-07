@@ -29,7 +29,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 ```
 
 The project ships Claude Code integration: `CLAUDE.md` (project facts) and `.claude/`
-(guard hooks, Odoo dev skills, `dev`/`review` agents).
+(guard hooks, Odoo dev skills, the `dev`, `review`, `verify` and `documenter` agents).
 {% if odoo_mcp_server %}
 Production Odoo is reached through `{{ odoo_mcp_server }}`, a local Odoo MCP server
 ([odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp)) each developer registers
@@ -56,7 +56,8 @@ project holds a prod credential.
 
 {% if use_kb %}Claude's persistent memory for this project lives in
 [kb](https://github.com/okolovmark/kb): records, tasks and one record per session, in Neo4j.
-The SessionStart hook opens the session and prints the index and the standup. kb is user-level:
+The SessionStart hook opens the session and prints the pinned rules and a one-line standup count;
+`kb today` and `kb index` list the rest. kb is user-level:
 one binary in your nix profile, one Neo4j user service and one database for every project on the
 machine. One command makes sure of all of it for this checkout:
 
@@ -185,7 +186,11 @@ sudo systemctl restart nix-daemon
 ├── .aws/               # AWS credentials (for backups)
 {% endif %}
 ├── .local/             # Filestore, sessions, addons symlinks
+{% if dev_in_worktrees %}
+├── .nginx/             # Nginx configuration files (test server)
+{% else %}
 ├── .nginx/             # Nginx configuration files
+{% endif %}
 ├── .postgres/          # PostgreSQL data and logs
 {% if prod_ssh_host %}
 ├── .ssh/               # SSH keys for server access
@@ -193,11 +198,19 @@ sudo systemctl restart nix-daemon
 {% if editor == 'vscode' %}
 ├── .vscode/            # VSCode settings
 {% endif %}
+{% if dev_in_worktrees %}
+├── .worktrees/         # Worktree envs: <slug>/ the addons checkout, _env/<slug>/ its odoo.conf, data and log
+{% endif %}
 {% if use_agent_layer %}
 ├── odools.toml         # OdooLS language-server config (find-code's LSP client)
 {% endif %}
+{% if dev_in_worktrees %}
+├── odoo.conf           # Odoo configuration file (test and production servers, generated)
+├── odoo.log            # Odoo logs of a server (rotated daily)
+{% else %}
 ├── odoo.conf           # Odoo configuration file (generated)
 ├── odoo.log            # Odoo logs (rotated daily)
+{% endif %}
 {% if backup_s3_bucket %}
 ├── backup/             # Database backup
 {% endif %}
@@ -217,7 +230,7 @@ The `.env` file contains these default values:
 
 | Variable | Default | Description |
 | -------- | ------- | ----------- |
-| `{{ project_dir_var }}` | ~/{{ project_name }} | Project directory |
+| `{{ project_dir_var }}` | the checkout's directory | Project directory |
 | `PGHOST` | localhost | PostgreSQL host |
 | `PGPORT` | {{ postgres_port }} | PostgreSQL port |
 | `PGUSER` | {{ db_user }} | PostgreSQL user |
@@ -297,6 +310,8 @@ To update the server with the latest code and addons, run:
 cd ${{ project_dir_var }}
 git pull
 nix run .#update-repos
+# when the pull changed flake.nix, flake.lock, nix/, pyproject.toml or uv.lock
+nix profile upgrade {{ nix_profile_flag }}prod-server    # or test-server
 {{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 systemctl --user restart odoo{{ service_suffix }}.service
 ```
@@ -356,7 +371,8 @@ bash .claude/skills/worktree-env/scripts/wt-stop.sh <slug>
 tail -f ${{ project_dir_var }}/.postgres/log/postgresql.log | ccze -A
 tail -f ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.log | ccze -A
 
-# Odoo update module / shell on a session:
+# Odoo update module (stop the session's Odoo first) / shell on a session:
+systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service
 {{ odoo_cmd }} -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 {{ odoo_cmd }} shell -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf --workers 0 --no-http
 
@@ -644,3 +660,14 @@ Pull template improvements into this project (re-asks changed questions, three-w
 ```bash
 uvx copier update --trust
 ```
+
+The profile from `nix profile add` stays at the commit it was installed from: what an update adds to
+it (a tool, a Python dependency) reaches it only with an upgrade, run from the checkout once the
+update is in it:
+
+```bash
+nix profile upgrade {{ nix_profile_flag }}dev-server    # or test-server / prod-server
+```
+
+Running services keep the old build until they restart; `nix profile rollback{% if nix_profile_flag %} {{ nix_profile_flag | trim }}{% endif %}`
+goes back to the previous one.

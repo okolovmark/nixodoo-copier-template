@@ -2750,10 +2750,12 @@ pathlib.Path(sys.argv[-1]).write_bytes(b"x" * 524288)
 '''
 
 
-def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, duration="22.7", env_lines=None):
+def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, duration="22.7", env_lines=None,
+                    nix=None):
     """Lay out a project at `root` with the rendered wt-browser.sh and an env `x` (DB wt_x_110526,
     port 2701). playwright-cli, Chrome, Playwright's ffmpeg, ffmpeg and ffprobe are stubs in the
-    places the script looks, each left out on demand. PATH is a folder of links to the few
+    places the script looks, each left out on demand; `nix` is what a stub `nix profile list`
+    prints for the profile, and without it there is no nix. PATH is a folder of links to the few
     programs the script runs, so nothing installed on this machine stands in for a stub.
     Returns the command of a run and its environment."""
     scripts, tools, profile = root / "scripts", root / "tools", root / ".nix-profile"
@@ -2783,6 +2785,9 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
     if converter:
         stubs[profile / "libexec/wt-browser/ffmpeg"] = python + FFMPEG_STUB
         stubs[profile / "libexec/wt-browser/ffprobe"] = f"#!/usr/bin/env bash\necho {duration}\n"
+    if nix is not None:
+        stubs[tools / "nix"] = (f'#!/usr/bin/env bash\n[ "$*" = "profile list --profile {profile} --json" ] || exit 1\n'
+                                f"echo {shlex.quote(nix)}\n")
     for path, text in stubs.items():
         path.write_text(text)
         path.chmod(0o755)
@@ -2967,6 +2972,15 @@ def without_playwright_cli_or_chrome_the_script_exits_5_and_names_the_fallback()
             code, _out, err, calls = run_browser(args, **project)
             assert code == 5 and word in err and not calls, (project, args, code, err)
             assert "UI validation goes to the built-in browser, a demo is skipped" in err, err
+
+
+@case
+def a_missing_tool_names_the_upgrade_of_a_dev_profile_installed_before_it_and_the_add_without_one():
+    for nix, command in ((None, "nix profile add .#dev-server"),
+                         ('{"elements":{"kb":{}}}', "nix profile add .#dev-server"),
+                         ('{"elements":{"dev-server":{}}}', "nix profile upgrade dev-server")):
+        code, _out, err, _calls = run_browser(["x", "open"], cli=False, nix=nix)
+        assert code == 5 and f"comes with the dev profile ({command})" in err, (nix, code, err)
 
 
 @case
