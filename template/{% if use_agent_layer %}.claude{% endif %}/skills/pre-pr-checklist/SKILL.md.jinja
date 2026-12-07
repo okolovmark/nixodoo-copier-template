@@ -66,7 +66,7 @@ End with one line: `✓ N/N items pass · M flagged · K fixed inline · J need 
 ### XML data files
 
 - [ ] Root tag is `<odoo noupdate="1">` (or `<odoo>` if data should re-load), **not** nested `<data noupdate="1">` inside bare `<odoo>`
-- [ ] A record people change by using the module (its JS writes the record — a picker, a toggle — or a button saves their choice on it) sits in an `<odoo noupdate="1">` file, unless the file sets none of the fields they change. Otherwise every update of the module, or of a module it depends on, writes the file's values back over theirs
+- [ ] A record people change by using the module (its JS writes the record — a picker, a toggle — or a button saves their choice on it), loaded from a file that sets the fields they change: every update of the module, or of a module it depends on, writes the file's values back over theirs. Ask the user whether that is wanted (the file stays updatable) or not (`noupdate`, and a later change to the record in the file then reaches existing databases only through a migration); never pick for them
 
 ### Views & UI
 
