@@ -186,6 +186,33 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
 - `UI_EDIT <model> <xml id> on <when> by <who>` lines → a Step-3 stop: the update
   rewrites each of those records from its file, so whatever the person changed
   there that the file sets is lost unless it moves into code first.
+- A `UI_EDIT` on a record the module's own screen writes as people work (a
+  report's period picker, a toggle) is a working setting, and the reset does not
+  show: a period picker keeps the dates its file does not set and gets back the
+  mode its file does, so it shows the picked dates over another period's
+  figures. Moving it into code means loading the record `noupdate`
+  (`pre-pr-checklist`, XML data files), never writing the person's value into
+  the file. Until that ships, the plan names the record and the deploy saves its
+  listed fields before the update, writes them back after, reads them back and
+  says so in the result message; ask the user once whether to file the
+  `noupdate` fix.
+- **The check reads the box's files from before the pull.** A `UI_EDIT` whose
+  record this deploy's code loads `noupdate` is no stop: the update reaches the
+  record in that file and skips it, the edit with it. The usual case is the PR
+  that ships the `noupdate` fix for a working setting. Confirm it at the commit
+  being deployed (`$MC` for a merged PR, `<headRefOid>` for an open one): the
+  xml id's `<record>` sits under an `<odoo>` or `<data>` tag carrying
+  `noupdate="1"`.
+
+  ```bash
+  git -C "$REPO" grep -n 'id="<xml id, without the module>"' "$MC" -- '<module>/'
+  git -C "$REPO" show "$MC:<that file>" | grep -nE '<(odoo|data)\b'
+  ```
+
+  The plan then names the line and says why it is moot, and the deploy still
+  saves the record's listed fields before the update and reads them back after;
+  a field that moved is written back and reported. Any other `UI_EDIT` keeps
+  the stop.
 - `UI_EDITS_DONE … listed=0` → nothing to lose.
 - `UI_UNREADABLE` lines name files or views the check could not read on the box:
   say so in the plan. The module's own records are listed anyway; what such a
@@ -334,7 +361,8 @@ when the plan holds something the command did not imply:
 - **riders** — merged PRs the pull carries along that the command did not name;
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);
-- **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines.
+- **UI edits the update would overwrite** (Step 1): show the `UI_EDIT` lines,
+  leaving out those whose record the deployed code loads `noupdate` (Step 1).
   The deployer either moves the wanted edits into code first (the deploy stops
   here; the edits go into the PR or a PR of their own) or says to go on and lose
   them. A check without its `UI_EDITS_DONE` line is the same stop;

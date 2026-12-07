@@ -74,6 +74,13 @@ Two rules that repeatedly save wrong conclusions:
   sweep touch this record" definitively.
 - Pair every dump finding with an RPC/live read of the record's current state:
   the dump answers "what was true then", never "what is true now".
+- **A record a deploy rewrote shows `write_uid` 1 at the deploy time**, and
+  models without chatter keep no history: what a person had on it before is only
+  in the last dump taken before the deploy. One table straight from the dump, no
+  restore, in seconds:
+  `pg_restore -a -t <table> -f - backup/<dump> | awk '/^COPY/{p=1} p'`.
+  Several rows one user wrote within milliseconds are one action on a screen,
+  not edits in a form (a report's period picker writes all its periods at once).
 
 ## Running a script against prod
 
