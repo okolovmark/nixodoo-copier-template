@@ -1,6 +1,8 @@
 # shellcheck shell=bash
-# One-time: import Odoo's python requirements into pyproject.toml and lock
-# them with uv. Run AFTER `nix run .#update-repos` has cloned src/odoo.
+# Import Odoo's python requirements into pyproject.toml and lock them with uv.
+# Run once when the project is created, AFTER `nix run .#update-repos` has cloned
+# src/odoo, and commit both files: a clone builds from them and skips this step.
+# Again only when Odoo's requirements.txt or the Python version changes.
 # Requires on PATH: uv (injected by flake.nix).
 set -e
 {% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
@@ -20,5 +22,5 @@ echo "Importing src/odoo/requirements.txt into pyproject.toml..."
 uv add --no-sync -r src/odoo/requirements.txt
 uv lock
 echo
-echo "Python dependencies locked. Next:"
+echo "Python dependencies locked. Commit pyproject.toml and uv.lock, then:"
 echo "  {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server    # or prod-server / test-server"

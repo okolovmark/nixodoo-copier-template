@@ -296,11 +296,21 @@ When `revision` is specified, only that single commit is fetched (`git fetch --d
 
 #### pyproject.toml / uv.lock
 
-Python dependencies are imported straight from Odoo's own `requirements.txt`:
+Python dependencies are imported straight from Odoo's own `requirements.txt` into
+`pyproject.toml` and locked in `uv.lock`. Both files are committed and every checkout
+builds its Python env from them, so a clone needs no import step.
+
+Whoever creates the project runs the import once, after `update-repos`, and commits both files:
 
 ```bash
-nix run .#bootstrap-deps   # after update-repos; runs `uv add -r src/odoo/requirements.txt` + `uv lock`
+nix run .#bootstrap-deps   # runs `uv add -r src/odoo/requirements.txt` + `uv lock`
 ```
+
+Run it again only when Odoo's `requirements.txt` changes (a new Odoo `revision` in
+`repos.yaml`, or a branch pull that touches it) or the project moves to another Python
+version, and commit the result. A pin of the project's own belongs in
+`[tool.uv] override-dependencies`, which a re-import keeps; a different pin of the same
+package in `dependencies` conflicts with the imported line and the import fails.
 
 ### How To Update Server
 
@@ -345,9 +355,6 @@ cd {{ project_name }}
 
 # Run full setup
 nix run .#setup-dev
-
-# Lock python dependencies from src/odoo/requirements.txt
-nix run .#bootstrap-deps
 
 # INSTALL PERMANENTLY TO YOUR SYSTEM
 {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
@@ -426,9 +433,6 @@ cd {{ project_name }}
 # Run full setup
 nix run .#setup-dev
 
-# Lock python dependencies from src/odoo/requirements.txt
-nix run .#bootstrap-deps
-
 # INSTALL PERMANENTLY TO YOUR SYSTEM
 {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
 
@@ -487,10 +491,6 @@ nix run .#create-env
 nix run .#update-repos
 
 {% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Import Odoo python requirements and lock them (uv)
-nix run .#bootstrap-deps
-
-{% set ns.step = ns.step + 1 %}
 # {{ ns.step }}. Create Odoo configuration (odoo.conf)
 nix run .#create-odoo-config
 
@@ -540,9 +540,6 @@ cd {{ project_name }}
 # Run full setup
 nix run .#setup-test
 
-# Lock python dependencies from src/odoo/requirements.txt
-nix run .#bootstrap-deps
-
 # Install test server profile (includes python, nginx, odoo)
 {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#test-server
 
@@ -584,9 +581,6 @@ cd {{ project_name }}
 
 # Full production setup
 nix run .#setup-prod
-
-# Lock python dependencies from src/odoo/requirements.txt
-nix run .#bootstrap-deps
 
 # Install to user profile
 {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#prod-server
