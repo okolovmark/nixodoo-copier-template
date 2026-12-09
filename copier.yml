@@ -25,9 +25,8 @@ _skip_if_exists:
 _tasks:
   - "[ -d .git ] || git init -q"
   # Empty-but-valid uv.lock so the flake evaluates before bootstrap-deps runs.
-  # Uses the uv on PATH, which this repo's own flake puts there with copier
-  # (README); any lock-format skew self-heals when bootstrap-deps re-locks with
-  # the flake-pinned uv.
+  # Uses the uv on PATH: the tools profile's, which copier from this repo's own
+  # flake puts first (README); bootstrap-deps re-locks with the same uv.
   - "uv lock 2>/dev/null || echo 'NOTE: uv not found — nix run .#bootstrap-deps will create uv.lock'"
 
 # === questions ===
@@ -486,13 +485,6 @@ odoo_cmd:
   type: str
   when: false
   default: "{% if service_suffix %}~/{{ nix_profile_rel }}/bin/odoo{% else %}odoo{% endif %}"
-
-# The same for the dev-server profile's other tools (uvx, copier): empty with the default
-# profile, so they run from PATH; that profile's bin/ otherwise.
-dev_bin:
-  type: str
-  when: false
-  default: "{% if service_suffix %}~/{{ nix_profile_rel }}/bin/{% endif %}"
 
 # Development runs in worktree envs only: no main Odoo, no reverse proxy, no main
 # database. True wherever the worktree-env skill is generated (Claude Code and a

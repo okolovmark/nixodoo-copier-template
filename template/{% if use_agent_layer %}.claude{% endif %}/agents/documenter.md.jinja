@@ -100,7 +100,7 @@ Docs accrete lazily, module by module — there is no mass backfill:
        GEN=${PIN:-$GEN}
        for dep in $(grep -oiE '(docutils|pygments)==[0-9][0-9A-Za-z.]*' "$HOOKS"); do WITH+=(--with "$dep"); done
    fi
-   {{ dev_bin }}uvx --from "$GEN" "${WITH[@]}" oca-gen-addon-readme \
+   uvx --from "$GEN" "${WITH[@]}" oca-gen-addon-readme \
        --org-name "$ORG" --repo-name "$REPO" --branch {{ odoo_version }} \
        --addon-dir "$ADDON" --gen-html
    ```

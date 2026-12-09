@@ -6,11 +6,14 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   generation time; every Odoo version runtime-verified end-to-end (clone → lock → build → `-i base`)
 - Nix flake with three installable toolchains (`dev-server`, `test-server`, `prod-server`):
   wrapped `odoo`, `psql`/`pg_dump`/... bound to the project cluster (dev/test; `prod-server`
-  ships Odoo without a proxy or a database client); `dev-server` also carries every developer
-  tool, so nothing is installed by hand: `ruff`, `uv`/`uvx` and `copier` (from nixos-26.05
-  on any main pin), `node`/`npm`/`npx`, `git`, `ccze`; with worktree
+  ships Odoo without a proxy or a database client), `ruff`; with worktree
   envs, `dev-server` also carries the session-env browser: `playwright-cli` pinned by
   `nix/playwright-cli/package-lock.json`, Playwright's recording ffmpeg and an ffmpeg
+- **The tools profile** from this repository's own flake (`nixodoo-tools`), one for every
+  generated project on a machine, which a generated README installs right after Nix:
+  `uv`/`uvx`, `copier` (its tasks lock with that uv), `node`/`npm`/`npx`, `gh`, `pre-commit`,
+  `ccze`, Claude Code and entire, one pinned version each and each installable alone
+  ([ADR 0003](adr/0003-developer-tools-come-from-the-template-repository.md))
 - Pinnable source management: `repos.yaml` (odoo) + `addons.yaml` (OCA/custom addon repos,
   branch- or commit-pinned) with an addons symlink farm builder
 - Generated configs: `.env`, `odoo.conf` (random master password), systemd user units incl.
