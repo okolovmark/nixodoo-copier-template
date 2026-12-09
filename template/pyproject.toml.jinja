@@ -41,9 +41,12 @@ dependencies = [
     "openupgradelib",
 {% endif %}
 ]
-{% if python_version in ['3.13', '3.14'] %}
 
 [tool.uv]
+# The oldest uv that may write uv.lock for this file: older ones are refused (docs/warnings.md).
+required-version = ">=0.7.22"
+{% if python_version in ['3.13', '3.14'] %}
+
 # Odoo's requirements.txt pins a few C-extension packages at releases that predate
 # this interpreter and ship no wheel for it, so the nix build would compile them from
 # the sdist — and fail, because the isolated build env has no setuptools. Override

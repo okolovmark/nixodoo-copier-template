@@ -312,25 +312,8 @@ version, and commit the result. A pin of the project's own belongs in
 `[tool.uv] override-dependencies`, which a re-import keeps; a different pin of the same
 package in `dependencies` conflicts with the imported line and the import fails.
 
-**How the packages get installed.** uv only writes `uv.lock`. `nix profile add` and
-`nix profile upgrade` build the Python env from the committed lock with uv2nix: each locked
-file is downloaded from PyPI, checked against its hash and built into `/nix/store`. A server
-runs no uv or pip and needs no uv; after its next `nix profile upgrade` it runs whatever
-`uv.lock` says.
-
-**Before you edit `pyproject.toml`:**
-
-- Use a uv at least as new as `[tool.uv] required-version`, where the project sets one. A uv
-  that does not know a `[tool.uv]` setting ignores the whole table with only a warning and
-  resolves the lock again from scratch.
-- A new `[tool.uv]` setting, or one that needs a newer uv, comes with a `required-version` of
-  the uv you used: a uv below it then refuses `uv lock` and `uv add` (a uv too old to read
-  the table does not).
-- `exclude-newer`, where set, is a date cutoff for picking versions. A package released after
-  it gets its own date in `exclude-newer-package`. Changing `exclude-newer` resolves the
-  whole lock again.
-- Read the `uv.lock` diff before committing: adding one package changes only that package and
-  its new dependencies. Dozens of moved versions mean the lock was resolved again.
+The oldest uv that may write `uv.lock` is `[tool.uv] required-version` in `pyproject.toml`;
+read [docs/warnings.md](docs/warnings.md) before editing `pyproject.toml`.
 
 ### How To Update Server
 
