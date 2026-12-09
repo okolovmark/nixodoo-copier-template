@@ -39,7 +39,7 @@ outside the project (`ODOO_URL_{{ odoo_mcp_profile | upper }}`, `ODOO_DATABASE_{
 credential. From the project root:
 
 ```bash
-claude mcp add --scope local {{ odoo_mcp_server }} -- uvx --from git+https://github.com/okolovmark/odoo-fast-mcp \
+claude mcp add --scope local {{ odoo_mcp_server }} -- {{ dev_bin }}uvx --from git+https://github.com/okolovmark/odoo-fast-mcp \
   odoo-fast-mcp --env ~/.config/odoo-mcp/{{ project_name }}.env
 ```
 
@@ -149,14 +149,6 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 
 {% endif %}
 {% endif %}
-### UV and UVX Installation
-
-[How UV works](https://docs.astral.sh/uv/getting-started/)
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
 ### NIX Installation
 
 [How NIX works](https://nixos.org/guides/how-nix-works/)
@@ -178,6 +170,17 @@ Restart Nix Daemon
 ```bash
 sudo systemctl restart nix-daemon
 ```
+
+### Developer tools
+
+Nothing else is installed by hand: uv and uvx, copier, node, npm and npx, git, ruff and the
+Postgres client come with the `dev-server` profile (Quick Setup below), one pinned version each,
+upgraded together by `nix profile upgrade {{ nix_profile_flag }}dev-server`.{% if dev_bin %} That profile is not on
+PATH: run them from `{{ dev_bin }}`.{% endif %} The test and production servers need
+Nix alone.
+
+`npm install -g` cannot write into the profile; give npm a prefix of your own first
+(`npm config set prefix ~/.local`).
 
 ## Project Structure
 
@@ -655,7 +658,7 @@ systemctl --user enable --now odoo{{ service_suffix }}-backup.timer
 Pull template improvements into this project (re-asks changed questions, three-way merges):
 
 ```bash
-uvx copier update --trust
+{{ dev_bin }}copier update --trust    # copier from the dev-server profile
 ```
 
 The profile from `nix profile add` stays at the commit it was installed from: what an update adds to

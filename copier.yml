@@ -486,6 +486,13 @@ odoo_cmd:
   when: false
   default: "{% if service_suffix %}~/{{ nix_profile_rel }}/bin/odoo{% else %}odoo{% endif %}"
 
+# The same for the dev-server profile's other tools (uvx, copier): empty with the default
+# profile, so they run from PATH; that profile's bin/ otherwise.
+dev_bin:
+  type: str
+  when: false
+  default: "{% if service_suffix %}~/{{ nix_profile_rel }}/bin/{% endif %}"
+
 # Development runs in worktree envs only: no main Odoo, no reverse proxy, no main
 # database. True wherever the worktree-env skill is generated (Claude Code and a
 # custom addons repo); a project without it keeps the main dev env it has to have.

@@ -8,10 +8,12 @@
         nixpkgs.url = "github:NixOS/nixpkgs/{% if python_version == '3.10' or postgres_version | int == 13 %}nixos-25.05{% else %}nixos-26.05{% endif %}";
         flake-utils.url = "github:numtide/flake-utils";
 
-        # Second pin, used for NOTHING but a PostgreSQL major the main pin does
-        # not carry: 18 under a nixos-25.05 main pin, which stops at 17. Under a
-        # nixos-26.05 main pin it is never read. It needs nothing else from
-        # this pin, python included.
+        # Second pin, for what a nixos-25.05 main pin carries too old or not at
+        # all: PostgreSQL 18 (it stops at 17), and the tools whose version
+        # decides what lands in committed files, uv (uv.lock) and copier (the
+        # template merge). Under a nixos-26.05 main pin it is never read. It
+        # gives nothing else, python included. The name stays from its first
+        # use: renaming it would re-lock it in every generated project.
         nixpkgs-postgres.url = "github:NixOS/nixpkgs/nixos-26.05";
 
         # Core pyproject-nix ecosystem tools
@@ -34,6 +36,8 @@
                 pkgs = import nixpkgs { inherit system; };
                 lib = nixpkgs.lib;
                 python = pkgs.python{{ python_version | replace('.', '') }};
+                # Evaluated only when something below reads it
+                secondPkgs = import nixpkgs-postgres { inherit system; };
 
                 # PostgreSQL for this project's own cluster and its client
                 # tools. Majors the main pin carries come from it; 18 under a
@@ -43,7 +47,15 @@
                 postgresql =
                     if mainPinHasPostgresql
                     then pkgs.${postgresqlAttr}
-                    else (import nixpkgs-postgres { inherit system; }).${postgresqlAttr};
+                    else secondPkgs.${postgresqlAttr};
+
+                # uv writes uv.lock and copier merges template updates, so both come
+                # from nixos-26.05 even under a nixos-25.05 main pin: its uv 0.7.22
+                # drops a [tool.uv] table it cannot read (docs/warnings.md).
+                lockToolsPkgs =
+                    if lib.versionOlder lib.trivial.release "26.05" then secondPkgs else pkgs;
+                uv = lockToolsPkgs.uv;
+                copier = lockToolsPkgs.copier;
 
                 # libpq for building psycopg2 from an sdist. It stays on the
                 # MAIN pin even when the cluster does not: libpq talks to any
@@ -198,7 +210,7 @@
                     # production, test and development
                     create-env = mkScript "create-env" { };
                     update-repos = mkScript "update-repos" { deps = [ pkgs.git pkgs.yq-go ]; };
-                    bootstrap-deps = mkScript "bootstrap-deps" { deps = [ pkgs.uv python pkgs.git ]; };
+                    bootstrap-deps = mkScript "bootstrap-deps" { deps = [ uv python pkgs.git ]; };
                     create-odoo-config = mkScript "create-odoo-config" { };
                     # {{ project_dir_var }} in ~/.bashrc (Claude Code sessions take it from .claude/settings.local.json)
                     set-project-dir = mkScript "set-project-dir" { };
@@ -359,7 +371,7 @@
                 # Additional tools for local development only
                 devTools = [
                     pkgs.ruff
-                    pkgs.uv
+                    uv
                     pkgs.git
                     pkgs.ccze
                 ];
@@ -462,22 +474,35 @@
                     # ccze for colorized logs
                     makeWrapper ${pkgs.ccze}/bin/ccze $out/bin/ccze
 
-                    # Dev tools
+                    # Dev tools: everything a developer runs here comes from this profile,
+                    # one pinned version each, so nothing needs installing by hand
                     makeWrapper ${pkgs.ruff}/bin/ruff $out/bin/ruff
-                    makeWrapper ${pkgs.uv}/bin/uv $out/bin/uv
+                    makeWrapper ${uv}/bin/uv $out/bin/uv
+                    makeWrapper ${uv}/bin/uvx $out/bin/uvx
                     makeWrapper ${pkgs.git}/bin/git $out/bin/git
+                    # SSL_CERT_DIR: under NODE_USE_SYSTEM_CA=1 npm prints "Cannot open directory
+                    # <openssl>/etc/ssl/certs" on every run, a directory not in the store.
+                    # NO_UPDATE_NOTIFIER: npm's version is this pin's.
+                    for tool in node npm npx; do
+                        makeWrapper ${pkgs.nodejs}/bin/$tool $out/bin/$tool \
+                            --set-default SSL_CERT_DIR ${pkgs.cacert}/etc/ssl/certs \
+                            --set-default NO_UPDATE_NOTIFIER 1
+                    done
                     # the addons repo's git hook calls it (wt-bootstrap installs the hook). Wrapped
                     # only: in devTools it would land in buildInputs, and a python application there
                     # brings its pytestCheckHook into this derivation, whose check then fails.
                     makeWrapper ${pkgs.pre-commit}/bin/pre-commit $out/bin/pre-commit
+                    # copier update (a python application too, so wrapped only); its tasks run
+                    # this uv and git whatever else is on PATH
+                    makeWrapper ${copier}/bin/copier $out/bin/copier \
+                        --prefix PATH : ${lib.makeBinPath [ uv pkgs.git ]}
 {% if dev_in_worktrees %}
 
                     # Session-env browser (wt-browser.sh): the pinned playwright-cli, and what
                     # the script alone reads: ffmpeg for the demo's WebM -> mp4 and the
-                    # directory Playwright's own recording ffmpeg sits in. node and ffmpeg
-                    # stay off PATH: the profile's bin comes first there, and they would
-                    # shadow the developer's own (an nvm node under its npm; a system ffmpeg
-                    # with screen capture, which the headless build lacks).
+                    # directory Playwright's own recording ffmpeg sits in. ffmpeg stays off
+                    # PATH: the profile's bin comes first there, and it would shadow a system
+                    # ffmpeg with screen capture, which the headless build lacks.
                     ln -s ${playwrightCli}/bin/playwright-cli $out/bin/playwright-cli
                     mkdir -p $out/libexec/wt-browser $out/share
                     ln -s ${pkgs.ffmpeg-headless}/bin/ffmpeg $out/libexec/wt-browser/ffmpeg
