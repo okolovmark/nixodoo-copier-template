@@ -312,6 +312,9 @@ version, and commit the result. A pin of the project's own belongs in
 `[tool.uv] override-dependencies`, which a re-import keeps; a different pin of the same
 package in `dependencies` conflicts with the imported line and the import fails.
 
+The oldest uv that may write `uv.lock` is `[tool.uv] required-version` in `pyproject.toml`;
+read [docs/warnings.md](docs/warnings.md) before editing `pyproject.toml`.
+
 ### How To Update Server
 
 To update the server with the latest code and addons, run:
