@@ -10,7 +10,7 @@ or production server.
 ## Quickstart
 
 ```bash
-uvx copier copy --trust gh:okolovmark/nixodoo-copier-template my-odoo-project
+nix run github:okolovmark/nixodoo-copier-template -- copy --trust gh:okolovmark/nixodoo-copier-template my-odoo-project
 cd my-odoo-project
 
 nix run .#create-env          # .env: ports, database credentials
@@ -27,11 +27,11 @@ is no main Odoo, nginx or database. Without them, `setup-dev` builds the classic
 (`odoo.service`, `nginx.service`, `odoo-logrotate.timer`) on the ports derived from your version. The generated `README.md` walks through the test and production
 flows the same way.
 
-You need [Nix](https://nixos.org/download) with flakes enabled, [uv](https://docs.astral.sh/uv/)
-(`uvx` runs copier without installing it), and a systemd user session. Starting from nothing:
+You need [Nix](https://nixos.org/download) with flakes enabled and a systemd user session. This
+repository's flake runs copier, with the uv its first task locks with; after that the generated
+project's `dev-server` profile carries copier, uv, node and the rest. Starting from nothing:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
 sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
 echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
 sudo systemctl restart nix-daemon
@@ -82,7 +82,7 @@ Every question and its default: [docs/questions.md](docs/questions.md).
 ## Keeping a project current
 
 ```bash
-uvx copier update --trust
+copier update --trust    # copier from the project's dev-server profile
 ```
 
 Template improvements land in the generated project. A few files are yours and are never overwritten

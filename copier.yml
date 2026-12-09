@@ -25,8 +25,9 @@ _skip_if_exists:
 _tasks:
   - "[ -d .git ] || git init -q"
   # Empty-but-valid uv.lock so the flake evaluates before bootstrap-deps runs.
-  # Uses the system uv; any lock-format skew self-heals when bootstrap-deps
-  # re-locks with the flake-pinned uv.
+  # Uses the uv on PATH, which this repo's own flake puts there with copier
+  # (README); any lock-format skew self-heals when bootstrap-deps re-locks with
+  # the flake-pinned uv.
   - "uv lock 2>/dev/null || echo 'NOTE: uv not found — nix run .#bootstrap-deps will create uv.lock'"
 
 # === questions ===
