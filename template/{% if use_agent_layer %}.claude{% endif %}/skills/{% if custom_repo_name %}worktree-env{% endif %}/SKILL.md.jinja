@@ -239,13 +239,17 @@ bash "$B" <slug> close
   message, kb record and PR. The next restore resets it.
 - **Exit 5 means the tool cannot run here**: `playwright-cli` or Chrome
   (`/opt/google/chrome/chrome`) is missing, or the browser did not start (a Chrome newer
-  than the pinned playwright-core drives). The message says which. UI validation then
-  goes to the built-in browser; a demo is skipped. `open` exits with `playwright-cli`'s
-  own code when the browser started and the page did not load (the env's Odoo is down).
-- **Versions.** `playwright-cli` is pinned in `nix/playwright-cli/package-lock.json` and
-  built by the flake into the dev profile with its node, Playwright's recording ffmpeg and
-  an ffmpeg for the mp4; Chrome is the system's. A test or production profile has none of
-  it. A new pin comes through the template.
+  than the pinned playwright-core drives). The message says which, and names the install
+  or upgrade of the session-browser package. UI validation then goes to the built-in
+  browser; a demo is skipped. `open` exits with `playwright-cli`'s own code when the
+  browser started and the page did not load (the env's Odoo is down).
+- **Versions.** The browser is the `session-browser` package of the template repository's
+  flake, installed once per machine into the default profile (README, Prerequisites):
+  `playwright-cli` as the template's `nix/playwright-cli/package-lock.json` pins it, with
+  its node, Playwright's recording ffmpeg and an ffmpeg for the mp4; Chrome is the
+  system's. The script looks there first, then in a dev profile built before v0.128.0,
+  which carried it. A new pin comes through the template and reaches a machine with
+  `nix profile upgrade --refresh session-browser`.
 
 ### Recording a demo
 

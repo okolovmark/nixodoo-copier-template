@@ -2751,14 +2751,17 @@ pathlib.Path(sys.argv[-1]).write_bytes(b"x" * 524288)
 
 
 def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, duration="22.7", env_lines=None,
-                    nix=None):
+                    nix=None, dev_rel=".nix-profile", place=".nix-profile"):
     """Lay out a project at `root` with the rendered wt-browser.sh and an env `x` (DB wt_x_110526,
     port 2701). playwright-cli, Chrome, Playwright's ffmpeg, ffmpeg and ffprobe are stubs in the
     places the script looks, each left out on demand; `nix` is what a stub `nix profile list`
-    prints for the profile, and without it there is no nix. PATH is a folder of links to the few
+    prints for the default profile, and without it there is no nix. `dev_rel` is the project's
+    dev profile under HOME (the answer nix_profile_rel), `place` the profile the stubs sit in:
+    the default one (~/.nix-profile, where the session-browser package goes) or a dev profile
+    built before v0.128.0. PATH is a folder of links to the few
     programs the script runs, so nothing installed on this machine stands in for a stub.
     Returns the command of a run and its environment."""
-    scripts, tools, profile = root / "scripts", root / "tools", root / ".nix-profile"
+    scripts, tools, profile = root / "scripts", root / "tools", root / place
     env_dir = root / ".worktrees/_env/x"
     for d in (scripts, tools, profile / "bin", profile / "libexec/wt-browser", env_dir):
         d.mkdir(parents=True)
@@ -2768,7 +2771,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
     if env_lines:
         (root / ".env").write_text("\n".join(env_lines) + "\n")
     for src in (BROWSER_SRC, STOP_SRC, COMMON_SRC):
-        (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
+        (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src, nix_profile_rel=dev_rel))
     for src in (DEMO_HELPERS, DEMO_SCENARIO):
         shutil.copy(src, scripts / src.name)
     for name in ("bash", "env", "cat", "mkdir", "rm", "mv", "find", "head", "stat", "awk", "grep", "dirname"):
@@ -2786,7 +2789,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
         stubs[profile / "libexec/wt-browser/ffmpeg"] = python + FFMPEG_STUB
         stubs[profile / "libexec/wt-browser/ffprobe"] = f"#!/usr/bin/env bash\necho {duration}\n"
     if nix is not None:
-        stubs[tools / "nix"] = (f'#!/usr/bin/env bash\n[ "$*" = "profile list --profile {profile} --json" ] || exit 1\n'
+        stubs[tools / "nix"] = (f'#!/usr/bin/env bash\n[ "$*" = "profile list --json" ] || exit 1\n'
                                 f"echo {shlex.quote(nix)}\n")
     for path, text in stubs.items():
         path.write_text(text)
@@ -2975,12 +2978,29 @@ def without_playwright_cli_or_chrome_the_script_exits_5_and_names_the_fallback()
 
 
 @case
-def a_missing_tool_names_the_upgrade_of_a_dev_profile_installed_before_it_and_the_add_without_one():
-    for nix, command in ((None, "nix profile add .#dev-server"),
-                         ('{"elements":{"kb":{}}}', "nix profile add .#dev-server"),
-                         ('{"elements":{"dev-server":{}}}', "nix profile upgrade dev-server")):
+def a_missing_tool_names_the_upgrade_of_an_installed_session_browser_and_the_add_without_one():
+    add = "nix profile add github:okolovmark/nixodoo-copier-template#session-browser"
+    for nix, command in ((None, add),
+                         ('{"elements":{"dev-server":{}}}', add),
+                         ('{"elements":{"session-browser":{}}}', "nix profile upgrade --refresh session-browser")):
         code, _out, err, _calls = run_browser(["x", "open"], cli=False, nix=nix)
-        assert code == 5 and f"comes with the dev profile ({command})" in err, (nix, code, err)
+        assert code == 5 and f"comes with the session browser ({command})" in err, (nix, code, err)
+
+
+@case
+def a_project_with_its_own_profile_drives_the_session_browser_of_the_default_one():
+    # service_suffix: the dev profile is the project's own; the browser sits in ~/.nix-profile
+    code, _out, err, calls = run_browser(["x", "snapshot"], dev_rel=".local/state/nix/profiles/p")
+    assert code == 0 and len(calls) == 1, (code, err, calls)
+    assert calls[0]["browsers"].endswith("/.nix-profile/share/ms-playwright"), calls
+
+
+@case
+def a_dev_profile_built_before_the_package_still_serves_until_upgraded():
+    rel = ".local/state/nix/profiles/p"
+    code, _out, err, calls = run_browser(["x", "snapshot"], dev_rel=rel, place=rel)
+    assert code == 0 and len(calls) == 1, (code, err, calls)
+    assert calls[0]["browsers"].endswith(f"/{rel}/share/ms-playwright"), calls
 
 
 @case

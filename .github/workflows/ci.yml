@@ -202,6 +202,8 @@ jobs:
             ./result/bin/$tool --version
           done
           ./result/bin/entire version
+      - name: Session browser builds and starts (flake check)
+        run: nix build .#checks.x86_64-linux.session-browser
 
   generate:
     runs-on: ubuntu-latest

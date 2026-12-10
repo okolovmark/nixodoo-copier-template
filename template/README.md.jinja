@@ -83,6 +83,18 @@ machine that has none of these tools yet, the whole profile is the simpler choic
 
 `npm install -g` cannot write into the profile; give npm a prefix of your own first
 (`npm config set prefix ~/.local`).
+{% if dev_in_worktrees %}
+
+**The session browser** that `wt-browser.sh` drives (the pinned playwright-cli and the ffmpeg it
+records with; Chrome is the system's) is a package of its own from the same flake, outside the
+tools profile, installed once for every project on the machine:
+
+```bash
+nix profile add github:okolovmark/nixodoo-copier-template#session-browser
+```
+
+`nix profile upgrade --refresh session-browser` moves it to the version the template pins now.
+{% endif %}
 
 {% if use_agent_layer %}
 {% if use_claude_code %}
@@ -406,7 +418,8 @@ systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service
 # Tests on a session (free port, IPv4 loopback for HttpCase, a dbfilter naming its DB):
 bash .claude/skills/worktree-env/scripts/wt-test.sh <slug> -u module_name --test-enable --test-tags /module_name
 
-# A session's UI in its own headless Chrome (playwright-cli commands), and a demo video of it:
+# A session's UI in its own headless Chrome (playwright-cli commands; the session-browser
+# package, Prerequisites), and a demo video of it:
 bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> open
 bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY>
 {% if prod_ssh_host %}
@@ -712,3 +725,22 @@ purpose, remove it, so the profile's tool runs and `bootstrap-deps` locks with t
 rm -f ~/.local/bin/{{ "{" }}{{ by_hand }}{{ "}" }}
 hash -r
 ```
+{% if dev_in_worktrees %}
+
+### Moving the session browser (from a release before v0.128.0)
+
+Before v0.128.0 this project's `dev-server` profile also carried the session browser. Once the
+update is in the checkout, on each developer machine:
+
+```bash
+{% if nix_profile_flag %}
+nix profile upgrade {{ nix_profile_flag }}dev-server
+{% else %}
+# first: the old dev-server still has bin/playwright-cli, which clashes with the package's
+nix profile upgrade dev-server
+{% endif %}
+nix profile add github:okolovmark/nixodoo-copier-template#session-browser
+```
+
+One installed package serves every project on the machine.
+{% endif %}

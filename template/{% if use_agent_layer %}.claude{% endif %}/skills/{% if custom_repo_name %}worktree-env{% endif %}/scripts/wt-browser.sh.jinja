@@ -113,35 +113,39 @@ case "$COMMAND" in
     kill-all) refuse "kill-all ends every env's browser: close ends this session, close-all this env's" ;;
 esac
 
-# The dev profile's binary (ffmpeg and ffprobe sit off PATH there, in libexec), else one on PATH.
+# The session browser is the session-browser package of the template repository's flake, in
+# the default profile (ffmpeg and ffprobe sit off PATH there, in libexec). A dev profile built
+# before v0.128.0 carried it, so that is the next place to look, then PATH.
+TOOLS="$HOME/.nix-profile"
 PROFILE="$HOME/{{ nix_profile_rel }}"
 tool() {
     local dir
-    for dir in "$PROFILE/libexec/wt-browser" "$PROFILE/bin"; do
+    for dir in "$TOOLS/libexec/wt-browser" "$TOOLS/bin" "$PROFILE/libexec/wt-browser" "$PROFILE/bin"; do
         [ ! -x "$dir/$1" ] || { echo "$dir/$1"; return 0; }
     done
     command -v "$1" 2>/dev/null || true
 }
-# A dev-server entry stays at the commit it was installed from, so one installed before a tool
-# came into the dev profile lacks it until upgraded.
-dev_profile() {
+# The package is installed once per machine; one installed before a fix lacks it until upgraded.
+browser_install() {
     local entries
-    entries="$(nix profile list --profile "$PROFILE" --json 2>/dev/null)" || true
+    entries="$(nix profile list --json 2>/dev/null)" || true
     case "$entries" in
-        *'"dev-server":{'*) echo "nix profile upgrade {{ nix_profile_flag }}dev-server" ;;
-        *) echo "nix profile add {{ nix_profile_flag }}.#dev-server" ;;
+        *'"session-browser":{'*) echo "nix profile upgrade --refresh session-browser" ;;
+        *) echo "nix profile add github:okolovmark/nixodoo-copier-template#session-browser" ;;
     esac
 }
 PW_CLI="$(tool playwright-cli)"
-[ -n "$PW_CLI" ] || unavailable "playwright-cli is not installed: it comes with the dev profile ($(dev_profile))"
+[ -n "$PW_CLI" ] || unavailable "playwright-cli is not installed: it comes with the session browser ($(browser_install))"
 # Where Playwright's chrome channel looks on Linux; it takes no other path.
 CHROME="${WT_CHROME:-/opt/google/chrome/chrome}"
 [ -x "$CHROME" ] || unavailable "Google Chrome is not installed at $CHROME: sessions drive the system's Chrome, install google-chrome-stable"
-# Playwright's registry, where it looks for its own ffmpeg: the dev profile's unless the
-# environment names one, else Playwright's default.
+# Playwright's registry, where it looks for its own ffmpeg: the session browser's unless the
+# environment names one, then an older dev profile's, else Playwright's default.
 if [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ]; then
-    PLAYWRIGHT_BROWSERS_PATH="$PROFILE/share/ms-playwright"
-    [ -d "$PLAYWRIGHT_BROWSERS_PATH" ] || PLAYWRIGHT_BROWSERS_PATH="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"
+    for PLAYWRIGHT_BROWSERS_PATH in "$TOOLS/share/ms-playwright" "$PROFILE/share/ms-playwright" \
+        "${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; do
+        [ ! -d "$PLAYWRIGHT_BROWSERS_PATH" ] || break
+    done
 fi
 # NO_UPDATE_NOTIFIER: the version is the template's pin, so no daily `npm view` and no notice
 # asking for an npm install.
@@ -243,9 +247,9 @@ case "$SCENARIO" in /*) ;; *) SCENARIO="$OLDPWD/$SCENARIO" ;; esac
 [ -f "$SCENARIO" ] || refuse "no scenario at $SCENARIO"
 
 FFMPEG="$(tool ffmpeg)" FFPROBE="$(tool ffprobe)"
-[ -n "$FFMPEG" ] && [ -n "$FFPROBE" ] || unavailable "ffmpeg and ffprobe are not installed: they come with the dev profile ($(dev_profile))"
+[ -n "$FFMPEG" ] && [ -n "$FFPROBE" ] || unavailable "ffmpeg and ffprobe are not installed: they come with the session browser ($(browser_install))"
 PW_FFMPEG="$(find "$PLAYWRIGHT_BROWSERS_PATH"/ffmpeg-* -maxdepth 1 -name 'ffmpeg-*' -type f -perm -u+x 2>/dev/null | head -n 1 || true)"
-[ -n "$PW_FFMPEG" ] || unavailable "Playwright's recording ffmpeg is not in $PLAYWRIGHT_BROWSERS_PATH (ffmpeg-<revision>/): it comes with the dev profile ($(dev_profile))"
+[ -n "$PW_FFMPEG" ] || unavailable "Playwright's recording ffmpeg is not in $PLAYWRIGHT_BROWSERS_PATH (ffmpeg-<revision>/): it comes with the session browser ($(browser_install))"
 
 NAME="${KEY}_demo"
 MP4="$BROWSER_DIR/$NAME.mp4"
