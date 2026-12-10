@@ -234,7 +234,10 @@ def main():
     proc, calls = rig.run(payload())
     out = proc.stdout
     check("plain: exit 0", proc.returncode == 0, proc.stderr)
-    check("plain: index header", out.splitlines()[2].startswith("# kb index"), out[:300])
+    lines = out.splitlines()
+    header = next((i for i, line in enumerate(lines) if line.startswith("# kb index")), None)
+    check("plain: index header after the kb: lines (the syncs, the session)", header is not None
+          and header >= 2 and all(line.startswith("kb: ") for line in lines[:header]), out[:300])
     check("plain: every pinned rule", "## Pinned" in out and all(rule in out for rule in PINNED), out[:300])
     check("plain: no recent records, their count", "## Recent" not in out and RECENT[0] not in out
           and RECENT_LINE in out, out[-600:])
@@ -465,15 +468,15 @@ def main():
         check(f"identity {name}: NO MEMORY, no lookup", not any(c[:1] == ["show"] for c in calls), calls)
         shutil.rmtree(rig.dir, ignore_errors=True)
 
-    # Decision records: git mode pulls docs/adr from the default branch after the Odoo pull; the
-    # other modes never call it (odoo comes with kb sync odoo, kb mode has nothing to pull)
+    # The default branch of the checkout after the Odoo pull, in every mode: the glossary always,
+    # docs/adr in git mode (kb sync git reads what the source is set up for)
     for mode in ("git", "odoo", "kb"):
         rig = Rig(adr_mode=mode)
         proc, calls = rig.run(payload())
-        synced = ["sync", "git"] in calls
-        check(f"adr {mode}: kb sync git {'called' if mode == 'git' else 'not called'}", synced == (mode == "git"), calls)
+        check(f"adr {mode}: kb sync git called", ["sync", "git"] in calls, calls)
+        check(f"adr {mode}: after the Odoo pull", ["sync", "git"] in calls
+              and calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
         if mode == "git":
-            check("adr git: after the Odoo pull", calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
             check("adr git: its line", "kb: git: 3 decision records, 0 new, 0 updated, 0 archived" in proc.stdout,
                   proc.stdout[:600])
             check("adr git: exit 0 and nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)

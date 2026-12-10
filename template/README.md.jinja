@@ -151,6 +151,8 @@ Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as th
 Then `kb scope adr` gives the scope the key prefix of its decision records, `{{ adr_key_prefix }}-ADR-<n>`{% if adr_mode == 'git' %},
 as the git source kb reads `docs/adr` from on the default branch{% endif %}.
 {% endif %}
+`kb scope glossary` makes this checkout the source of the scope's glossary: `kb sync git`, which the
+session start runs, reads `CONTEXT.md` on the default branch into one read-only kb record per term.
 It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
 in one line.
 

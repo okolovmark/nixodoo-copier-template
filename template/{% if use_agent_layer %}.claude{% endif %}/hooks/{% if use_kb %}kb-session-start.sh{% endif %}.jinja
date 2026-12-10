@@ -112,11 +112,10 @@ context() {
 
     # Optional Odoo pull ([sources.odoo] enabled); never fails.
     kb sync odoo 2>&1 | sed 's/^/kb: /'
-{% if adr_mode == 'git' %}
-    # The decision records of docs/adr on the default branch ([sources.git.<scope>], which
-    # nix run .#kb-setup writes); never fails.
+    # The default branch of this checkout ([sources.git.<scope>], which nix run .#kb-setup
+    # writes): the glossary, CONTEXT.md, one record per term{% if adr_mode == 'git' %}, and the decision records of docs/adr{% endif %};
+    # never fails.
     kb sync git 2>&1 | sed 's/^/kb: /'
-{% endif %}
 
     opened=""
     rc=2
