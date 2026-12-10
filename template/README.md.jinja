@@ -57,14 +57,6 @@ version each; `nix profile upgrade nixodoo-tools` moves them all to the versions
 the template pins now. Odoo, ruff and the Postgres client come with this project's own `dev-server`
 profile (Quick Setup below). The test and production servers need Nix and git alone.
 
-The profile's bin usually comes first on PATH, so it shadows a `gh` or `entire` you already
-manage yourself (NixOS, home-manager). Then install only the tools you lack, one package
-each:
-
-```bash
-nix profile add github:okolovmark/nixodoo-copier-template#{uv,copier,node,pre-commit,ccze}
-```
-
 `npm install -g` cannot write into the profile; give npm a prefix of your own first
 (`npm config set prefix ~/.local`).
 

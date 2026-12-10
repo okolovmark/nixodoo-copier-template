@@ -31,9 +31,8 @@ flows the same way.
 You need [Nix](https://nixos.org/download) with flakes enabled, git 2.31 or later and a systemd
 user session. The developer tools come from this repository's own flake: `nixodoo-tools` is one
 profile for every generated project on the machine, with copier and the uv its first task locks
-with, node, gh, pre-commit, ccze and entire. Each is a package of its own too, for whoever
-already manages some of them (the generated README, Prerequisites). Claude Code, which keeps
-itself current, comes from [Anthropic's installer](https://code.claude.com/docs/en/setup).
+with, node, gh, pre-commit, ccze and entire. Claude Code, which keeps itself current, comes
+from [Anthropic's installer](https://code.claude.com/docs/en/setup).
 Starting from nothing:
 
 ```bash
