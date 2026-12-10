@@ -147,6 +147,10 @@ It installs `github:okolovmark/kb` into your user profile when kb is missing. Th
 own `kb-setup`, which starts the `neo4j-kb` user service (about 1.4 GB of RAM) and puts kb's Claude
 Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
 `{{ project_name }}` with `kb scope add`, so records made here land in it and `.kb/tags.toml` is read.
+{% if adr_mode in ['git', 'kb'] %}
+Then `kb scope adr` gives the scope the key prefix of its decision records, `{{ adr_key_prefix }}-ADR-<n>`{% if adr_mode == 'git' %},
+as the git source kb reads `docs/adr` from on the default branch{% endif %}.
+{% endif %}
 It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
 in one line.
 

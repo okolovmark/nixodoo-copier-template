@@ -106,6 +106,9 @@ if args[:2] == ["service", "start"]:
 if args[:2] == ["sync", "odoo"]:
     print(env("KB_STUB_SYNC", "odoo: 9 open tasks, 0 new, 0 updated, 0 closed"))
     sys.exit(0)
+if args[:2] == ["sync", "git"]:
+    print(env("KB_STUB_SYNC_GIT", "git: 3 decision records, 0 new, 0 updated, 0 archived"))
+    sys.exit(0)
 if args[:2] == ["--json", "notices"]:
     if env("KB_STUB_OLD"):
         print("Usage: kb [OPTIONS] COMMAND [ARGS]...\nTry 'kb --help' for help.\n\nError: No such command 'notices'.", file=sys.stderr)
@@ -460,6 +463,20 @@ def main():
         proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None}, KB_STUB_START_FAILS="1",
                               KB_STUB_IDENTITY="missing")
         check(f"identity {name}: NO MEMORY, no lookup", not any(c[:1] == ["show"] for c in calls), calls)
+        shutil.rmtree(rig.dir, ignore_errors=True)
+
+    # Decision records: git mode pulls docs/adr from the default branch after the Odoo pull; the
+    # other modes never call it (odoo comes with kb sync odoo, kb mode has nothing to pull)
+    for mode in ("git", "odoo", "kb"):
+        rig = Rig(adr_mode=mode)
+        proc, calls = rig.run(payload())
+        synced = ["sync", "git"] in calls
+        check(f"adr {mode}: kb sync git {'called' if mode == 'git' else 'not called'}", synced == (mode == "git"), calls)
+        if mode == "git":
+            check("adr git: after the Odoo pull", calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
+            check("adr git: its line", "kb: git: 3 decision records, 0 new, 0 updated, 0 archived" in proc.stdout,
+                  proc.stdout[:600])
+            check("adr git: exit 0 and nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)
         shutil.rmtree(rig.dir, ignore_errors=True)
 
     print(f"{'FAIL' if fails else 'ok'}: kb-session-start corpus, {fails} failure(s)")

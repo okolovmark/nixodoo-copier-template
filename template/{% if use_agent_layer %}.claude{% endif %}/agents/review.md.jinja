@@ -118,7 +118,7 @@ security / controllers / data / migrations), new dependencies, migrations needed
   hook (`_prepare_*`, `_get_*`) is overridden where one exists, not the large
   public method; the override keeps the base signature and return value and
   calls `super()` with the caller's values; no plain context key switches a
-  rule off (any RPC caller can send it; `docs/adr/` may record the project's
+  rule off (any RPC caller can send it; a decision record may name the project's
   mechanism). Severity follows the failure scenario: what other modules add
   is dropped, a caller that never uses the feature breaks, a client switches
   the rule off. A shape preference with no scenario is a Nit.
@@ -140,7 +140,7 @@ security / controllers / data / migrations), new dependencies, migrations needed
 - Detect errors and risks first, then improvements.
 - If `${{ project_dir_var }}/CONTEXT.md` exists, check naming against it —
   an `_Avoid_` synonym used for a model/field/label is a Minor finding.
-  Check `${{ project_dir_var }}/docs/adr/` before flagging a surprising
+  Check {{ adr_where }} before flagging a surprising
   design as a bug — it may be a recorded deliberate decision.
 - For each finding give: file path + line number, **severity** (Critical / Major /
   Minor) and **confidence** (high / medium / low). Group by severity, nits last.

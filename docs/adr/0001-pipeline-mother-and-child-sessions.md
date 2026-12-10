@@ -1,3 +1,8 @@
+---
+state: accepted
+date: 2026-10-22
+areas: [workflow]
+---
 # The pipeline runs in a mother session and child sessions
 
 Status: accepted (grill of 2026-10-22, recorded in the maintainer's kb)

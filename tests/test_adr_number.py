@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Corpus for the ADR number guard (template/.../skills/domain-modeling/scripts/adr-number.sh).
+"""Corpus for the ADR number guard (template/.../skills/domain-modeling/scripts/adr-number.sh,
+generated in git mode only).
 
 Run from the repo root: python3 tests/test_adr_number.py
 
@@ -16,7 +17,8 @@ import sys
 import tempfile
 
 SCRIPT = pathlib.Path(
-    "template/{% if use_agent_layer %}.claude{% endif %}/skills/domain-modeling/scripts/adr-number.sh"
+    "template/{% if use_agent_layer %}.claude{% endif %}/skills/domain-modeling/scripts/"
+    "{% if adr_mode == 'git' %}adr-number.sh{% endif %}"
 ).resolve()
 
 GIT_ENV = dict(

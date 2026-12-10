@@ -48,4 +48,16 @@ echo "kb: $(readlink -f "$KB")"
 
 "$SETUP"
 "$KB" scope add "$SCOPE" "$ROOT"
+{% if adr_mode in ['git', 'kb'] %}
+# The key prefix of this project's decision records, {{ adr_key_prefix }}-ADR-<n>, {% if adr_mode == 'git' %}for the git source
+# [sources.git.{{ project_name }}] that reads docs/adr on the default branch (kb sync git){% else %}in
+# [adr.prefixes], which kb add --kind adr reads{% endif %}.
+# A kb without `kb scope adr` predates decision records.
+if "$KB" scope adr --help >/dev/null 2>&1; then
+    "$KB" scope adr "$SCOPE" "{{ adr_key_prefix }}"{% if adr_mode == 'git' %} --git{% endif %}
+
+else
+    echo "kb-setup: this kb cannot key decision records yet: nix run .#kb-setup -- --upgrade"
+fi
+{% endif %}
 "$KB" status

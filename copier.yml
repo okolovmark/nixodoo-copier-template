@@ -331,6 +331,36 @@ use_entire:
   default: false
   when: "{{ use_agent_layer }}"
 
+adr_mode:
+  type: str
+  help: >-
+    Where the project's decision records (ADRs) live. git - docs/adr/NNNN-slug.md files with a YAML
+    front matter on the default branch, numbered by adr-number.sh; with kb, kb reads them from there
+    (kb sync git). odoo - records of project.decision.record in production Odoo
+    (project_decision_record from okolovmark/nixodoo-addons through addons.yaml; 16.0, 20.0 with its
+    port), keys <project key>-ADR-<n> issued by Odoo; kb pulls them with the tasks (kb sync odoo).
+    kb - in kb alone (kb add --kind adr). Agents read them through kb in every mode, git without kb
+    excepted, which reads the files; odoo needs use_kb and tickets_mcp odoo, kb needs use_kb
+  default: git
+  choices:
+    - git
+    - odoo
+    - kb
+  when: "{{ use_agent_layer }}"
+  # --data sets a skipped question too
+  validator: "{% if adr_mode == 'odoo' and not (use_kb and tickets_mcp == 'odoo') %}adr_mode odoo needs use_kb and tickets_mcp odoo{% elif adr_mode == 'kb' and not use_kb %}adr_mode kb needs use_kb{% endif %}"
+
+adr_key_prefix:
+  type: str
+  help: >-
+    Key prefix of the project's decision records in kb, <prefix>-ADR-<n> (git and kb modes; in odoo
+    mode Odoo issues the key). nix run .#kb-setup writes it into the kb config (kb scope adr). Upper
+    case letters and digits, a letter first, and one no other project on the machine holds: kb keeps
+    every project's records
+  default: "{{ ticket_prefix | upper }}"
+  when: "{{ use_kb and adr_mode in ['git', 'kb'] }}"
+  validator: "{% if use_kb and adr_mode in ['git', 'kb'] and not (adr_key_prefix | regex_search('^[A-Z][A-Z0-9]*$')) %}Upper case letters and digits, a letter first (KB, SHOP2){% endif %}"
+
 backup_s3_bucket:
   type: str
   help: S3 bucket with production pg_dump backups (empty = no download-backup/aws tooling)
@@ -591,6 +621,13 @@ odoo_mcp_missing:
     so tell the user to register it there and restart the session; never ask for an Odoo password or
     API key, the server reads them from its own environment{% endif %}
 
+
+# Where an agent reads the project's decision records, as words of a sentence: through kb in
+# every mode, git without kb excepted, which reads the files.
+adr_where:
+  type: str
+  when: false
+  default: "{% if use_kb %}the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one){% else %}`${{ project_dir_var }}/docs/adr/`{% endif %}"
 
 odoo_major:
   type: str

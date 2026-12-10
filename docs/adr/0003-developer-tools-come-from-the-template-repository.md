@@ -1,3 +1,8 @@
+---
+state: accepted
+date: 2026-12-09
+areas: [tooling]
+---
 # Developer tools come from the template repository, the project's flake carries Odoo
 
 Status: accepted (the maintainer, 2026-12-09, in the review of #207); Claude Code left out of the

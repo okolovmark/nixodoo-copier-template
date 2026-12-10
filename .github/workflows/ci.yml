@@ -77,6 +77,18 @@ jobs:
       - name: tests/test_adr_number.py (a local bare origin, real git)
         run: python3 tests/test_adr_number.py
 
+  # Renders copier.yml's adr questions, kb-setup and domain-modeling in each mode itself, so once per push.
+  adr-mode:
+    name: adr_mode corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_adr_mode.py (kb-setup on a stub kb, every mode)
+        run: uv run --no-project --with jinja2 --with pyyaml python tests/test_adr_mode.py
+
   # Renders the ruff configs itself, so once per push.
   isort-groups:
     name: ruff import groups corpus
