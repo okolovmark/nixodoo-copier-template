@@ -35,6 +35,10 @@ unset -f _wt_checkout
 # Exported: the odoo wrapper finds the project through it, else through the cwd. A dev
 # shell sets it; a plain SSH login on a shared test server does not (wt-test.sh from /tmp).
 export {{ project_dir_var }}="$PROJ"
+{% if own_nix_profile %}
+# psql, pg_restore and python3 are called by name: from this project's profile, which is not on PATH.
+PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
+{% endif %}
 SRC_REPO="$PROJ/src/{{ custom_repo_name }}"               # nested addons repo (the user's main checkout)
 MAIN_FARM="$PROJ/.local/share/Odoo/addons/{{ odoo_version }}"   # main symlink farm — source of truth for OCA/CE targets
 

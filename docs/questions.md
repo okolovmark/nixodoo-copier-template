@@ -11,7 +11,8 @@ Defaults in the table; anything you leave empty turns its feature off. See [the 
 | ports (http / gevent / nginx / postgres) | derived from the Odoo major (`16.0` → 1669/1672/16069/16432) |
 | `db_name` / `db_user` / `db_password` | `develop` / `odoo` / `odoo` |
 | `project_dir_var` (project-root env var; make unique to run two projects on one Odoo version) | `ODOO<major>_PROJECT_DIR` |
-| `service_suffix` (systemd unit + nix profile suffix; set e.g. `-19` so a second generated project can coexist on one machine — `odoo-19.service`, own profile `~/.local/state/nix/profiles/<project>`) | empty = classic names + `~/.nix-profile` |
+| `service_suffix` (systemd unit suffix; set e.g. `-19` so a second generated project can coexist on one machine — `odoo-19.service`, `postgres-19.service`, …) | empty = classic names |
+| `own_nix_profile` (the dev/test/prod-server goes into its own profile `~/.local/state/nix/profiles/<project>`, never on your PATH, instead of `~/.nix-profile`: its odoo, python3, psql and the rest neither shadow the machine's tools nor collide with another project's; the units and the worktree-env scripts put it on their own PATH, the docs call odoo through it) | `true` with a `service_suffix`, else `false` (`~/.nix-profile`) |
 | `use_queue_job` | `false` |
 | `queue_job_channels` (asked with `use_queue_job`: `[queue_job] channels` of every odoo.conf the project writes, e.g. `root:3,root.ai_help:2`) | `root:3` |
 | `editor` | `none` (or `vscode` → settings generator; `odools.toml` ships with `use_claude_code`) |

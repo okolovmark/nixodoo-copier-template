@@ -389,7 +389,7 @@ cd {{ project_name }}
 nix run .#setup-dev
 
 # INSTALL PERMANENTLY TO YOUR SYSTEM
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
+{% if own_nix_profile %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
 
 # The PostgreSQL cluster every worktree env's database lives in
 systemctl --user enable --now postgres{{ service_suffix }}.service
@@ -467,7 +467,7 @@ cd {{ project_name }}
 nix run .#setup-dev
 
 # INSTALL PERMANENTLY TO YOUR SYSTEM
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
+{% if own_nix_profile %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
 
 # Odoo, Postgres and Nginx services + log rotation
 systemctl --user enable odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service odoo{{ service_suffix }}-logrotate.timer
@@ -574,7 +574,7 @@ cd {{ project_name }}
 nix run .#setup-test
 
 # Install test server profile (includes python, nginx, odoo)
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#test-server
+{% if own_nix_profile %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#test-server
 
 # Enable running when not logged in
 sudo loginctl enable-linger $USER
@@ -616,7 +616,7 @@ cd {{ project_name }}
 nix run .#setup-prod
 
 # Install to user profile
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#prod-server
+{% if own_nix_profile %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#prod-server
 
 # Enable running when not logged in
 sudo loginctl enable-linger $USER

@@ -78,6 +78,7 @@ These are the ones worth a thought:
 | `use_claude_code` | `true` | the whole `.claude/` layer |
 | `use_kb` | `false` | memory in [kb](https://github.com/okolovmark/kb) instead of markdown files |
 | `service_suffix` | empty | set it to run two generated projects on one machine |
+| `own_nix_profile` | yes with a `service_suffix` | keep the project's odoo, python3 and psql off your PATH, in a profile of its own |
 | `project_dir_var` | `ODOO<major>_PROJECT_DIR` | same reason, for the project-root variable |
 | `status_mcp` / `tickets_mcp` | `none` | wire status posting and ticket tracking to Teams and Odoo |
 | `odoo_mcp_server` | empty | production Odoo through a local MCP server, when the claude.ai connector on the machine serves another company's Odoo |

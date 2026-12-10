@@ -182,6 +182,37 @@ def a_plain_login_gets_the_project_dir_exported():
     assert out == f"{d}/proj", out
 
 
+@case
+def a_project_with_its_own_profile_takes_the_tools_it_calls_by_name_from_it():
+    # that profile is not on PATH: without wt-common putting it there, psql and pg_restore came
+    # from whatever else was, another project's profile or a system PostgreSQL of another major
+    rel, tools = ".local/state/nix/profiles/proj", ("psql", "pg_restore", "python3")
+    for own in (True, False):
+        text = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True).from_string(
+            COMMON_SRC.read_text()).render(**{**BASE, "project_dir_var": "PROJ_DIR", "project_name": "proj",
+                                              "custom_repo_name": "addons", "own_nix_profile": own,
+                                              "nix_profile_rel": rel if own else ".nix-profile"})
+        with tempfile.TemporaryDirectory() as d:
+            profile = pathlib.Path(d, rel, "bin")
+            profile.mkdir(parents=True)
+            for tool in tools:
+                (profile / tool).write_text("#!/usr/bin/env bash\n")
+                (profile / tool).chmod(0o755)
+            common = pathlib.Path(d, "wt-common.sh")
+            common.write_text(text)
+            # the PATH the script started with is cut off the end: what is left is what wt-common added
+            out = subprocess.run(
+                ["bash", "-c", 'set -euo pipefail; before=$PATH; source "$1"; shift; '
+                 'for t; do command -v "$t" || echo none; done; printf "%s\\n" "${PATH%"$before"}"',
+                 "_", str(common), *tools],
+                env={"PATH": os.environ["PATH"], "HOME": d, "PROJ_DIR": d},
+                capture_output=True, text=True, check=True).stdout.splitlines()
+        if own:
+            assert out == [f"{profile}/{tool}" for tool in tools] + [f"{profile}:"], out
+        else:
+            assert out[-1] == "" and not any(line.startswith(str(profile)) for line in out), out
+
+
 def project_dir_from(common_dir, env=None):
     """Source the rendered wt-common.sh from common_dir in a clean bash; return its PROJ."""
     text = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True).from_string(
@@ -2989,7 +3020,7 @@ def a_missing_tool_names_the_upgrade_of_an_installed_session_browser_and_the_add
 
 @case
 def a_project_with_its_own_profile_drives_the_session_browser_of_the_default_one():
-    # service_suffix: the dev profile is the project's own; the browser sits in ~/.nix-profile
+    # own_nix_profile: the dev profile is the project's own; the browser sits in ~/.nix-profile
     code, _out, err, calls = run_browser(["x", "snapshot"], dev_rel=".local/state/nix/profiles/p")
     assert code == 0 and len(calls) == 1, (code, err, calls)
     assert calls[0]["browsers"].endswith("/.nix-profile/share/ms-playwright"), calls
