@@ -18,11 +18,14 @@ python3 .../scripts/blast-radius.py --repo src/{{ custom_repo_name }} --range or
 ```
 
 Prints one `MODULE <name>: <tier> -- <reasons>` line per touched module, then
-`BLAST_RADIUS=<high|medium|low>` (the max) for scripting.
+`BLAST_RADIUS=<high|medium|low>` (the max) for scripting. A module is an addon
+when it has a manifest at either end of the range, so a module the range adds
+is listed (`new module (install with -i)`) while the working tree lacks it.
 
 - **high** — code creating/mutating business documents (journal entries, stock
-  moves, payslips), raw SQL writes, `store=True` field definitions (schema
-  change + recompute during `-u`), migration scripts
+  moves, payslips), raw SQL writes (a `cr.execute` whose statement is not a
+  read: a `SELECT`, `SELECT ... FOR UPDATE` included, writes nothing), `store=True`
+  field definitions (schema change + recompute during `-u`), migration scripts
 - **medium** — other server-side `.py`, `security/`, `data/`, manifests
 - **low** — views, reports, static assets, docs, tests, translations
 

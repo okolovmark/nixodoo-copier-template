@@ -119,7 +119,10 @@ RANGE="$MC^1..$MC"
 - **modules** = top-level dir of each changed path that owns a `__manifest__.py`
   (drop repo-root files like linter configs, `README*`, `.github/...`).
 - **new module** = `<module>/__manifest__.py` with status `added` → install with
-  `-i`, not `-u`. Mixed → combine flags (`-i new_mod -u existing_mod`).
+  `-i`, not `-u`. Mixed → both flags in one run (`-i new_mod -u existing_mod`),
+  which the Step-2 script takes together. `-i` alone updates no installed
+  module, not even one the new module depends on: an installed module whose
+  code the deploy changes goes in `-u` all the same.
 - **added/removed module** (`added`/`removed` on a `__manifest__.py`) → the
   `--link-addons` step is required this deploy. (Removing from code does not
   uninstall from the DB — flag that as a separate manual step.)
@@ -129,10 +132,18 @@ RANGE="$MC^1..$MC"
   old and the new revision. Two more moves, both required: fast-forward the
   box's own checkout to the merged re-pin before Step 5
   (`git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>`
-  over `ssh -A -o ControlPath=none`), since the deploy script pulls only
-  `src/{{ custom_repo_name }}`; and pass `--link-addons`, the one step that
-  checks a pinned repo out at its new revision. Without either the update
-  reloads the old code and still exits 0.
+  over `ssh -A -o ControlPath=none`; Step 2b carries it in its first call),
+  since the deploy script pulls only `src/{{ custom_repo_name }}`; and pass
+  `--link-addons`, the one step that checks a pinned repo out at its new
+  revision. Without either the update reloads the old code and still exits 0.
+  That fast-forward lands everything merged on this repo's branch since the
+  box's last pull, not only the re-pin: list it first
+  (`git -C {{ prod_remote_project_dir }} log --oneline HEAD..origin/<its branch>`
+  on the box after a `fetch`) and name what rides along in the plan. A
+  **code-only re-pin** — the pinned repo's diff changes no field, view, data
+  file or manifest version in the modules it touches — needs no `-u` at all:
+  Step 2 with `--restart-only --link-addons` re-links and restarts, and the
+  restart loads the new code.
 {% if tickets_mcp == 'odoo' %}
 - **task key(s)** = the `{{ ticket_prefix }}-xxxx` key(s) in the PR title / body / branch.
   Resolve each to its task now, a read before the merge (`odoo-tickets` → Resolve a
@@ -162,8 +173,13 @@ RANGE="$MC^1..$MC"
   → invariant check at T+0 and again at T+60; **medium** → T+0 only; **low** →
   skip the checks.
 
-`-u`/`-i` is **always** run for affected modules — Python changes can alter DB
-structure (new fields), so an update is always needed; never skip it.
+`-u`/`-i` is run for every affected module — Python changes can alter DB
+structure (new fields), so an update is the default; never skip it on a guess.
+The one exception is a module whose diff provably changes no field, view, data
+file or manifest version (import order, tests, method bodies): the restart
+loads that code without an update. Leave such a module out of `-u` only when
+its update is costly or risky (Step 1, exclusive-lock check), and with no
+module left to update the deploy is Step 2's `--restart-only`.
 
 **Derive the module list from the pull, not from the PR.** `git pull origin
 {{ odoo_version }}` fast-forwards the whole branch, so everything merged since prod's last
@@ -187,8 +203,9 @@ modules load from data files and silently drops what a person changed on them in
 the UI (`deploy-checks` skill, UI edits). List them now, read-only, on the box's
 database, for the planned `-u` list (`all` for `-u all`); the script adds the
 installed modules that depend on it, which Odoo updates too. A plan with no `-u`
-list (only `-i` of new modules) skips the check: a new module's files are not on
-the box yet, so what it loads over existing records cannot be checked here.
+list (only `-i` of new modules, or `--restart-only`) skips the check: a new
+module's files are not on the box yet, so what it loads over existing records
+cannot be checked here, and a restart reloads no record.
 
 ```bash
 ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; UI_EDITS_MODULES="<modules>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http' \
@@ -224,11 +241,18 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
 and for the permission-rule shapes.
 
 ```bash
-bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> <-u|-i> <modules> [--link-addons]
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> [-u <modules>] [-i <new modules>] [--link-addons]
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> --restart-only [--link-addons]
 ```
 
-- `<modules>` comma-separated, no spaces. `--link-addons` when a module was
-  added or removed, or on a re-pin (Step 1); nowhere else.
+- `<modules>` comma-separated, no spaces. `-u` and `-i` together run as one
+  update that installs the new modules and updates the installed ones; at
+  least one of them, each once. `--link-addons` when a module was added or
+  removed, or on a re-pin (Step 1); nowhere else.
+- `--restart-only` runs no update: pull, re-link with `--link-addons`, restart.
+  Only for a diff the restart alone loads (Step 1: a code-only re-pin, or every
+  module left out of `-u`); it takes no `-u` or `-i`, and stamps no `update`
+  phase.
 - Prints the whole remote log, then `DEPLOY_EXIT=<n>`, and exits non-zero when
   the update failed, so a broken deploy cannot read as success.
 - It runs exactly this on the box (the live service keeps serving during
@@ -238,11 +262,11 @@ bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.s
 ```sh
 set -euo pipefail
 export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"   # non-interactive SSH lacks the nix PATH; bare `python` = exit 127
-deploy_phase update                                    # stamps the lock: phase, eta
+deploy_phase update                                    # stamps the lock: phase, eta (not with --restart-only)
 cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }}
 git pull origin {{ odoo_version }}
 cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}          # --link-addons only
-python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} <-u|-i> <modules> --stop-after-init --dev=xml --logfile=
+python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} [-i <new modules>] [-u <modules>] --stop-after-init --dev=xml --logfile=   # not with --restart-only
 deploy_phase restart
 systemctl --user restart odoo{{ service_suffix }}.service
 deploy_wait_odoo 180                                   # polls /web/login until it answers 200
@@ -301,15 +325,21 @@ the Step-4 START message{% endif %}. Three **separate** SSH calls, and the updat
 detached — a dropped SSH connection must never leave prod stopped:
 
 ```bash
-# git pull first, service still up
+# the pull first, service still up. On a re-pin (Step 1) also fast-forward this
+# project's checkout and re-link: the re-link checks each pinned repo out at its
+# new revision. A module added or removed needs the re-link too. Drop the lines
+# a deploy does not need.
 ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'set -euo pipefail
 export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
-cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }} && git pull origin {{ odoo_version }}'
+cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }} && git pull origin {{ odoo_version }}
+git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>   # re-pin only
+cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}             # re-pin, or a module added/removed'
 
 bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> stopped
 ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user stop odoo{{ service_suffix }}.service'
 
-ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; rm -f /tmp/deploy-pr<PR>.log; setsid nohup bash -c "python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} -u <modules> --stop-after-init --dev=xml --logfile=/tmp/deploy-pr<PR>.log; echo RETRY_EXIT=\$? >> /tmp/deploy-pr<PR>.log" > /dev/null 2>&1 < /dev/null & echo LAUNCHED'
+# -i <new modules> and -u <modules> in one run; drop the flag a deploy has no modules for
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; rm -f /tmp/deploy-pr<PR>.log; setsid nohup bash -c "python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} -i <new modules> -u <modules> --stop-after-init --dev=xml --logfile=/tmp/deploy-pr<PR>.log; echo RETRY_EXIT=\$? >> /tmp/deploy-pr<PR>.log" > /dev/null 2>&1 < /dev/null & echo LAUNCHED'
 
 # poll until the marker lands, then read the result
 until ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'grep -q "RETRY_EXIT=" /tmp/deploy-pr<PR>.log 2>/dev/null'; do sleep 20; done
@@ -343,7 +373,8 @@ second "go"**:
   it closes (key + link, or that it names none),{% endif %} affected modules,
 - the **blast radius** (tier + per-module reasons) and which invariant checks it
   earns (T+0 / T+60 / none), including any project write step the check needs,
-- **whether it runs Step 2 or Step 2b**, and for 2b the expected downtime,
+- **whether it runs Step 2 (an update, or `--restart-only`) or Step 2b**, and
+  for 2b the expected downtime,
 - the **full deploy command verbatim**, and the lock and merge commands of
   Step 3.5,
 {% if status_mcp == 'teams' %}
@@ -481,7 +512,7 @@ Then run the Step-2 script, capturing full output to a file — the log is long
 and the Step-7 `ERROR`/`CRITICAL` scan needs all of it, not a truncated tail:
 
 ```bash
-bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" prod -u <modules> > /tmp/deploy-pr<PR>.log 2>&1; echo "EXIT=$?"
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" prod <the Step-2 flags as planned> > /tmp/deploy-pr<PR>.log 2>&1; echo "EXIT=$?"
 tail -n 30 /tmp/deploy-pr<PR>.log
 grep -cE " (ERROR|CRITICAL) " /tmp/deploy-pr<PR>.log
 ```

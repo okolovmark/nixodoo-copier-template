@@ -11,7 +11,8 @@ lock directory really is created, contended, released and marked — no box
 involved. On that throwaway box `git`, `python` and `systemctl` are stubs in
 ~/.nix-profile/bin: the update and the restart only log themselves, and the
 Odoo health probe (`python -c`) answers once the stub restart has run. Every
-case is one claim SKILL.md or scripts/README.md makes about the lock.
+case is one claim SKILL.md or scripts/README.md makes about the lock, or about
+the flags prod-deploy-modules.sh takes (-u and -i together, --restart-only).
 """
 
 import os
@@ -34,7 +35,9 @@ ANSWERS = dict(
     prod_remote_project_dir="~/proj", project_dir_var="TEST_PROJECT_DIR",
     odoo_version="16.0", module_prefix="foo", nix_profile_rel=".nix-profile",
     custom_repo_name="addons", prod_remote_odoo_conf="~/proj/odoo.conf",
-    prod_db_name="odoo", test_db_name="{short}", prod_link_addons_cmd="true", service_suffix="",
+    prod_db_name="odoo", test_db_name="{short}", service_suffix="",
+    # the re-link logs itself like the other box tools, so a case can tell it ran
+    prod_link_addons_cmd='echo "link-addons" >> "$HOME/calls"',
 )
 
 # The box's tools. Each one drains its stdin, as a tool that reads it would: the
@@ -403,6 +406,58 @@ def _(b):
     b.run(b.lock, "prod", "mark-failed", "5")
     rc, out = b.run(b.deploy, "prod", "-u", "foo_sale")
     expect(rc == 0 and not any("phase=update" in h for h in b.history()), (rc, b.history()))
+
+
+@case("-u and -i together: one update run, -i before -u")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    rc, out = b.run(b.deploy, "prod", "-u", "foo_sale,foo_stock", "-i", "foo_new", "--link-addons")
+    expect(rc == 0 and "DEPLOY_EXIT=0" in out, (rc, out))
+    calls = b.calls()
+    expect([c.split()[0] for c in calls] == ["git", "link-addons", "python", "systemctl"], calls)
+    expect("-d odoo -i foo_new -u foo_sale,foo_stock --stop-after-init --dev=xml" in calls[2], calls)
+    rc, out = b.run(b.deploy, "prod", "-i", "foo_new", "-u", "foo_sale")
+    expect(rc == 0 and "-d odoo -i foo_new -u foo_sale --stop-after-init" in b.calls()[-2], ("flag order is the script's", b.calls()))
+
+
+@case("-i alone installs and updates nothing else; no --link-addons, no re-link")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    rc, out = b.run(b.deploy, "prod", "-i", "foo_new")
+    calls = b.calls()
+    expect(rc == 0 and [c.split()[0] for c in calls] == ["git", "python", "systemctl"], (rc, out, calls))
+    expect("-d odoo -i foo_new --stop-after-init" in calls[1] and " -u " not in calls[1], calls)
+
+
+@case("--restart-only: pull, re-link, restart, no update run and no update stamp")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    rc, out = b.run(b.deploy, "prod", "--restart-only", "--link-addons")
+    expect(rc == 0 and "DEPLOY_EXIT=0" in out and "RESTART_ONLY" in out, (rc, out))
+    calls = b.calls()
+    expect([c.split()[0] for c in calls] == ["git", "link-addons", "systemctl"], calls)
+    expect("DEPLOY_PHASE update" not in out and out.index("DEPLOY_PHASE restart ") < out.index("DEPLOY_PHASE up "), out)
+    hist = b.history()
+    expect(len(hist) == 1 and " pr=5 phase=restart seconds=" in hist[0], ("only the restart is a duration", hist))
+    expect(field(b.info(), "phase") == "up", b.info())
+
+
+@case("--restart-only still refuses to run without the lock")
+def _(b):
+    rc, out = b.run(b.deploy, "prod", "--restart-only")
+    expect(rc == 3 and "DEPLOY_LOCK_MISSING" in out and not b.calls(), (rc, out, b.calls()))
+
+
+@case("deploy argument validation: a flag needs a list, each flag once, --restart-only alone")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    for args in (("prod",), ("prod", "-u"), ("prod", "-u", "Foo"), ("prod", "-u", "-i"),
+                 ("prod", "-u", "a", "-u", "b"), ("prod", "-i", "a", "-i", "b"), ("prod", "--link-addons"),
+                 ("prod", "--restart-only", "-u", "a"), ("prod", "-i", "a", "--restart-only"),
+                 ("prod", "-u", "a", "--bogus"), ("prod", "-u", "a", "extra"), ("box", "-u", "a")):
+        rc, out = b.run(b.deploy, *args)
+        expect(rc == 2, (args, rc, out))
+    expect(not b.calls(), ("something ran on the box", b.calls()))
 
 
 def main():
