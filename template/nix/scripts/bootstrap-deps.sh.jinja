@@ -11,6 +11,8 @@ if ! command -v uv >/dev/null 2>&1; then
     echo "ERROR: uv not on PATH — install the tools profile first (README, Prerequisites)" >&2
     exit 1
 fi
+# The first uv on PATH locks: a copy in ~/.local/bin comes before the tools profile's
+echo "Locking with $(command -v uv) ($(uv --version))"
 if [ ! -f src/odoo/requirements.txt ]; then
     echo "ERROR: src/odoo/requirements.txt not found — run 'nix run .#update-repos' first" >&2
     exit 1

@@ -57,21 +57,29 @@ need Nix and git alone.
 nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
 ```
 
-`nix profile upgrade nixodoo-tools` moves every tool in it to the versions the template pins now.
+`nix profile upgrade --refresh nixodoo-tools` moves every tool in it to the versions the template
+pins now. Without `--refresh` Nix may reuse the commit it fetched last and install the same
+versions again, with no error.
 
-**Optionally, install only the tools you lack.** The profile's bin usually comes first on PATH,
-so each of its tools takes over from a copy you already have, together with how that copy is set
-up: a `gh` wrapped to supply your login, a `node` version another project of yours needs, an
-`entire` or `pre-commit` you installed and configured yourself. To keep yours, skip the whole
-profile and install the other tools one by one. Each is a package of its own (`uv` brings uvx,
-`node` brings npm and npx); delete the names of the ones you keep:
+Where a tool has two copies on PATH, the first one runs: `type -a uv` lists them in that order.
+The profile comes before the system's own directories (`/usr/bin`), so its tools take over from
+copies installed there. `~/.local/bin` comes before the profile: Ubuntu's default `~/.profile`
+puts it in front, and so does uv's installer. A uv or entire there keeps running instead of the
+profile's, and `bootstrap-deps` locks with that uv. Earlier versions of this README installed
+{% if use_agent_layer and use_entire %}both{% else %}uv{% endif %} there; Updating From The Template says how to clear {% if use_agent_layer and use_entire %}them{% else %}it{% endif %} out.
+
+**Optionally, install only the tools you lack.** When a tool of the profile takes over from a copy
+you already have, what that copy was set up with stops applying: a `gh` wrapped to supply your
+login, a `node` version another project of yours needs, a `pre-commit` you configured yourself.
+To keep yours, skip the whole profile and install the other tools one by one. Each is a package
+of its own (`uv` brings uvx, `node` brings npm and npx); delete the names of the ones you keep:
 
 ```bash
 nix profile add 'github:okolovmark/nixodoo-copier-template#'{uv,copier,node,gh,pre-commit,ccze,entire}
 ```
 
-They upgrade by the same names, for example `nix profile upgrade uv copier node`. On a machine
-that has none of these tools yet, the whole profile is the simpler choice.
+They upgrade by the same names, for example `nix profile upgrade --refresh uv copier node`. On a
+machine that has none of these tools yet, the whole profile is the simpler choice.
 
 `npm install -g` cannot write into the profile; give npm a prefix of your own first
 (`npm config set prefix ~/.local`).
@@ -677,3 +685,30 @@ nix profile upgrade {{ nix_profile_flag }}dev-server    # or test-server / prod-
 
 Running services keep the old build until they restart; `nix profile rollback{% if nix_profile_flag %} {{ nix_profile_flag | trim }}{% endif %}`
 goes back to the previous one.
+
+### Moving to the tools profile (from a release before v0.127.0)
+
+{% set by_hand = "uv,uvx,entire,git-remote-entire" if use_agent_layer and use_entire else "uv,uvx" %}
+Before v0.127.0 this project's `dev-server` profile carried uv, git, ccze and pre-commit, and
+this README had {% if use_agent_layer and use_entire %}uv and entire{% else %}uv{% endif %} installed by hand into `~/.local/bin`. Once the update is in the
+checkout, on each developer machine:
+
+```bash
+git --version    # 2.31 or later: git comes from the system from now on
+{% if nix_profile_flag %}
+nix profile upgrade {{ nix_profile_flag }}dev-server
+{% else %}
+# first: the old dev-server still has bin/uv, which clashes with the tools profile's
+nix profile upgrade dev-server
+{% endif %}
+nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
+type -a {{ by_hand | replace(",", " ") }}    # the first copy of each is the one that runs
+```
+
+A copy in `~/.local/bin` comes before the profile (Prerequisites, Tools). Unless you keep it on
+purpose, remove it, so the profile's tool runs and `bootstrap-deps` locks with the profile's uv:
+
+```bash
+rm -f ~/.local/bin/{{ "{" }}{{ by_hand }}{{ "}" }}
+hash -r
+```
