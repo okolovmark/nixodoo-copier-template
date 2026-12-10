@@ -1,6 +1,7 @@
 # Developer tools come from the template repository, the project's flake carries Odoo
 
-Status: accepted (the maintainer, 2026-12-09, in the review of #207)
+Status: accepted (the maintainer, 2026-12-09, in the review of #207); Claude Code left out of the
+profile later in the same review, 2026-12-10
 
 A developer runs tools beside a generated project that Odoo itself never needs: uv and uvx,
 copier, node, npm and npx, gh, pre-commit, ccze, Claude Code and entire. The README had them
@@ -23,28 +24,32 @@ own flake:
   any profile exists. `update-repos` brings its own.
 - **`bootstrap-deps` and copier's first task lock with the uv on PATH**, the profile's; the
   profile's copier puts that uv first for its tasks.
+- **Claude Code stays out of it**: Anthropic's installer keeps it current, and its version
+  decides nothing a project commits.
 
-Pins: nixos-26.05 for everything but two tools whose stable versions are unusable, Claude Code
-(nixos-26.05 stays at 2.1.223) from `github:sadjow/claude-code-nix`, and entire (0.6.2 there)
-from its own 0.11.5 release archives, `git-remote-entire` included, by the hashes in the
-release's `checksums.txt`.
+Pins: nixos-26.05 for everything but entire, which stays at 0.6.2 there: it comes from its own
+0.11.5 release archives, `git-remote-entire` included, by the hashes in the release's
+`checksums.txt`.
 
 ## Considered options
 
 - **The tools in each project's `dev-server` profile.** Rejected: installed once per project,
   and off PATH for a project with `service_suffix`.
-- **Claude Code and entire left to each machine** (the vendor installers). Rejected by the
+- **entire left to each machine** (a release download in the README). Rejected by the
   maintainer: the README would keep install steps the profile can take over.
+- **Claude Code in the profile**, from `github:sadjow/claude-code-nix` (nixos-26.05 stays at
+  2.1.223). Built, then dropped in the review: its wrapper sets `DISABLE_AUTOUPDATER=1`, so
+  everyone would run the version in this repository's `flake.lock` until it moves, for a tool
+  that releases most days. It also brought a third-party flake and a second nixpkgs into the lock.
 - **entire built from source** (`buildGoModule` over nixos-26.05's 0.6.2 recipe). Rejected:
   it ships `entire` alone, and the release archive is the artifact the README verified.
 
 ## Consequences
 
 - A tool's version moves only when this repository's `flake.lock` moves and the developer runs
-  `nix profile upgrade nixodoo-tools`. Claude Code releases most days; its lock needs bumping
-  more often than the rest.
-- The profile's bin usually comes first on PATH, so it shadows a `claude`, `gh` or `entire` a
-  developer manages elsewhere (NixOS, home-manager), with whatever their wrapper adds. They
+  `nix profile upgrade nixodoo-tools`.
+- The profile's bin usually comes first on PATH, so it shadows a `gh` or `entire` a developer
+  manages elsewhere (NixOS, home-manager), with whatever their wrapper adds. They
   install the other packages one by one instead.
 - A project generated before this decision has uv, git, ccze and pre-commit in its `dev-server`
   profile. Upgrade that profile (`nix profile upgrade dev-server`, after `copier update`) before

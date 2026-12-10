@@ -44,20 +44,21 @@ sudo systemctl restart nix-daemon
 
 ### Tools
 
-git 2.31 or later comes from your system (`git --version`). Everything else a developer runs
-here is one Nix profile, shared by every project generated from the template on this machine:
+git 2.31 or later comes from your system (`git --version`){% if use_agent_layer and use_claude_code %}, Claude Code from its own installer
+(below){% endif %}. The other tools a developer runs here are one Nix profile, shared by every
+project generated from the template on this machine:
 
 ```bash
 nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
 ```
 
-It carries uv and uvx, copier, node, npm and npx, gh, pre-commit, ccze, Claude Code (`claude`) and
-entire, one pinned version each; `nix profile upgrade nixodoo-tools` moves them all to the versions
+It carries uv and uvx, copier, node, npm and npx, gh, pre-commit, ccze and entire, one pinned
+version each; `nix profile upgrade nixodoo-tools` moves them all to the versions
 the template pins now. Odoo, ruff and the Postgres client come with this project's own `dev-server`
 profile (Quick Setup below). The test and production servers need Nix and git alone.
 
-The profile's bin usually comes first on PATH, so it shadows a `claude`, `gh` or `entire` you
-already manage yourself (NixOS, home-manager). Then install only the tools you lack, one package
+The profile's bin usually comes first on PATH, so it shadows a `gh` or `entire` you already
+manage yourself (NixOS, home-manager). Then install only the tools you lack, one package
 each:
 
 ```bash
@@ -70,6 +71,9 @@ nix profile add github:okolovmark/nixodoo-copier-template#{uv,copier,node,pre-co
 {% if use_agent_layer %}
 {% if use_claude_code %}
 ### Claude Code
+
+Claude Code is not in the tools profile: install it as
+[Anthropic documents](https://code.claude.com/docs/en/setup), and it keeps itself current.
 
 The project ships Claude Code integration: `CLAUDE.md` (project facts) and `.claude/`
 (guard hooks, Odoo dev skills, the `dev`, `review`, `verify` and `documenter` agents).

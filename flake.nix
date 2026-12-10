@@ -3,13 +3,9 @@
 
     # nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
     # A generated project's own flake (template/flake.nix.jinja) carries Odoo and what it runs.
-    inputs = {
-        nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-        # Claude Code releases most days; nixos-26.05 keeps the version it branched with
-        claude-code.url = "github:sadjow/claude-code-nix";
-    };
+    inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-    outputs = { self, nixpkgs, claude-code }:
+    outputs = { self, nixpkgs }:
         let
             systems = [ "x86_64-linux" "aarch64-linux" ];
             forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
@@ -51,7 +47,6 @@
                     gh = pkgs.gh;
                     pre-commit = pkgs.pre-commit;
                     ccze = pkgs.ccze;
-                    claude = claude-code.packages.${system}.default;
 
                     entire = pkgs.stdenvNoCC.mkDerivation {
                         pname = "entire";
@@ -72,7 +67,7 @@
 
                     nixodoo-tools = pkgs.buildEnv {
                         name = "nixodoo-tools";
-                        paths = [ uv copier node gh pre-commit ccze claude entire ];
+                        paths = [ uv copier node gh pre-commit ccze entire ];
                         pathsToLink = [ "/bin" "/share/man" "/share/bash-completion" "/share/zsh" "/share/fish" ];
                     };
 

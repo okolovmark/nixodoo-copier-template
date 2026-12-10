@@ -198,7 +198,7 @@ jobs:
         run: nix build .#nixodoo-tools
       - name: Every tool starts
         run: |
-          for tool in uv uvx copier node npm npx gh pre-commit ccze claude git-remote-entire; do
+          for tool in uv uvx copier node npm npx gh pre-commit ccze git-remote-entire; do
             ./result/bin/$tool --version
           done
           ./result/bin/entire version
