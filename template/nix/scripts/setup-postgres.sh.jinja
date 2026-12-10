@@ -82,6 +82,14 @@ echo "Creating PostgreSQL systemd user service..."
 mkdir -p "$SYSTEMD_DIR"
 
 POSTGRES_SERVICE_FILE="$SYSTEMD_DIR/postgres{{ dev_service_suffix }}.service"
+# Another project whose dev_service_suffix is the same would have its cluster's unit taken over.
+OTHER="$(sed -n 's/^Environment=PGDATA=\(.*\)\/\.postgres$/\1/p' "$POSTGRES_SERVICE_FILE" 2>/dev/null || true)"
+if [ -n "$OTHER" ] && [ "$OTHER" != "$PWD" ] \
+    && OTHER_NAME="$(sed -n 's/^project_name: *//p' "$OTHER/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r")" \
+    && [ -n "$OTHER_NAME" ] && [ "$OTHER_NAME" != "{{ project_name }}" ]; then
+    echo "setup-postgres: postgres{{ dev_service_suffix }}.service runs the cluster of $OTHER_NAME ($OTHER); answer another dev_service_suffix (copier update --data dev_service_suffix=...)" >&2
+    exit 1
+fi
 echo "Creating PostgreSQL service..."
 cat > "$POSTGRES_SERVICE_FILE" << EOF
 [Unit]

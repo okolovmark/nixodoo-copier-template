@@ -465,7 +465,7 @@ service_suffix:
 
 dev_service_suffix:
   type: str
-  help: "Suffix for the systemd unit names on a DEVELOPER machine (postgres<suffix>.service, the session envs' odoo<suffix>-wt@.service, the main odoo<suffix>.service where there are no session envs), never empty: every project on a developer machine has its own units and its own nix profile at ~/.local/state/nix/profiles/<project_name>, so projects never share postgres.service or ~/.nix-profile"
+  help: "Suffix for the systemd unit names on a DEVELOPER machine (postgres<suffix>.service, the session envs' odoo<suffix>-wt@.service, the main odoo<suffix>.service where there are no session envs), never empty: every project on a developer machine has its own units and its own nix profile at ~/.local/state/nix/profiles/<project_name>, so projects never share postgres.service or ~/.nix-profile. Two projects with the same first word (acme-odoo-16, acme-odoo-19) need different answers: setup refuses a suffix another project's units already hold"
   default: "{% if service_suffix %}{{ service_suffix }}{% else %}-{{ project_name.split('-')[0] }}{% endif %}"
   validator: "{% if not (dev_service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -acme (it cannot be empty){% endif %}"
 

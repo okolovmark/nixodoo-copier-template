@@ -20,8 +20,7 @@ done
 [ -n "$SLUG" ] || { echo "usage: wt-seed-dump.sh <slug of an env made by wt-start.sh <slug> --vanilla=<modules>> [--force]" >&2; exit 2; }
 is_vanilla "$SLUG" || { echo "ERROR: $SLUG is not a vanilla env: only a vanilla env's database holds no production data" >&2; exit 1; }
 DB="$(db_name_for "$SLUG")"
-$PSQL -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$DB'" | grep -qx 1 \
-    || { echo "ERROR: database $DB of env $SLUG does not exist" >&2; exit 1; }
+db_exists "$DB" || { echo "ERROR: database $DB of env $SLUG does not exist" >&2; exit 1; }
 
 mkdir -p "$BACKUP_DIR"
 EXISTING="$(ls -1t "$BACKUP_DIR"/*.dump 2>/dev/null | head -1 || true)"
@@ -31,6 +30,7 @@ if [ -n "$EXISTING" ] && [ -z "$FORCE" ]; then
 fi
 
 OUT="$BACKUP_DIR/{{ prod_db_name }}_$(date +%Y-%m-%d-%H-%M-%S).dump"
-"${PG_BIN}pg_dump" -Fc -h "$WT_DB_HOST" -p "$WT_DB_PORT" -U {{ db_user }} -f "$OUT.part" "$DB"
+trap 'rm -f "$OUT.part"' EXIT
+pg_dump -Fc -h "$WT_DB_HOST" -p "$WT_DB_PORT" -U {{ db_user }} -f "$OUT.part" "$DB"
 mv "$OUT.part" "$OUT"
 echo "SEED: $OUT (from $DB)"

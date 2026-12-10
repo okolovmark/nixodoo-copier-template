@@ -77,7 +77,8 @@ These are the ones worth a thought:
 | `custom_repo_pattern` / `custom_repo_name` | empty | your own addons repo; unlocks the development pipeline |
 | `use_claude_code` | `true` | the whole `.claude/` layer |
 | `use_kb` | `false` | memory in [kb](https://github.com/okolovmark/kb) instead of markdown files |
-| `service_suffix` | empty | set it to run two generated projects on one machine |
+| `service_suffix` | empty | set it to run two generated projects on one test or production server |
+| `dev_service_suffix` | `service_suffix`, else `-` and the first word of `project_name` | never empty: a developer machine runs each project's own units and nix profile |
 | `project_dir_var` | `ODOO<major>_PROJECT_DIR` | same reason, for the project-root variable |
 | `status_mcp` / `tickets_mcp` | `none` | wire status posting and ticket tracking to Teams and Odoo |
 | `odoo_mcp_server` | empty | production Odoo through a local MCP server, when the claude.ai connector on the machine serves another company's Odoo |

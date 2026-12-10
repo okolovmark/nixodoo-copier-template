@@ -70,17 +70,29 @@ WT_HOST_SUFFIX="${WT_HOST_SUFFIX:-localhost}"
 export PGPASSWORD="$WT_DB_PASSWORD"
 # Sessions run odoo from the dev-server profile, the project's own. A shared test server has
 # no dev-server: its sessions run the test-server profile's odoo instead. That profile is not on
-# PATH, so its PostgreSQL client (the cluster's version) is called by path too.
+# the user's PATH, and the scripts call psql, pg_restore, pg_dump and python3 by name: first on
+# PATH here, so they are the project's (a PostgreSQL client older than the dump fails a restore).
 ODOO_PROFILE="$HOME/{{ dev_nix_profile_rel }}"
 [ -x "$ODOO_PROFILE/bin/odoo" ] || [ ! -x "$HOME/{{ nix_profile_rel }}/bin/odoo" ] \
     || ODOO_PROFILE="$HOME/{{ nix_profile_rel }}"
-PG_BIN="$ODOO_PROFILE/bin/"
-[ -x "${PG_BIN}psql" ] || PG_BIN=""
+PATH="$ODOO_PROFILE/bin:$PATH"
 # -X: a ~/.psqlrc (\timing on, say) would print into the output the scripts read back.
-PSQL="${PG_BIN}psql -X -h $WT_DB_HOST -p $WT_DB_PORT -U {{ db_user }}"
+PSQL="psql -X -h $WT_DB_HOST -p $WT_DB_PORT -U {{ db_user }}"
 
 WT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+{% if service_suffix != dev_service_suffix %}
 
+# A machine set up before dev_service_suffix runs this project's sessions as
+# odoo{{ service_suffix }}-wt@<slug>.service: a script here would start a second instance beside
+# one of them, or update a database it still serves. They wait for the move (README, "Moving
+# to the developer names"); the move itself runs wt-bootstrap with WT_MIGRATING set.
+_wt_old_unit="$HOME/.config/systemd/user/odoo{{ service_suffix }}-wt@.service"
+if [ -z "${WT_MIGRATING:-}" ] && [ -f "$_wt_old_unit" ] && grep -qF "$PROJ" "$_wt_old_unit"; then
+    echo "ERROR: this machine still runs the sessions as odoo{{ service_suffix }}-wt@<slug>.service; run \`nix run .#migrate-dev-suffix\` in $PROJ first" >&2
+    exit 6
+fi
+unset _wt_old_unit
+{% endif %}
 
 # git closes the env lock fds 8 and 9: a `git maintenance --auto` it detaches would hold an
 # env's lock after the script is gone (a held lock stays held by the holder's fd, not its copies).

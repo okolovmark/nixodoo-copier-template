@@ -702,6 +702,10 @@ Running services keep the old build until they restart; `nix profile rollback` w
 
 ### Moving to the tools profile (from a release before v0.127.0)
 
+On a machine that already ran `migrate-dev-suffix` (Moving to the developer names), the
+dev-server lives in `~/{{ dev_nix_profile_rel }}`: upgrade it there, `nix profile upgrade {{ dev_nix_profile_flag }}dev-server`.
+Otherwise run these steps first, then that move.
+
 {% set by_hand = "uv,uvx,entire,git-remote-entire" if use_agent_layer and use_entire else "uv,uvx" %}
 Before v0.127.0 this project's `dev-server` profile carried uv, git, ccze and pre-commit, and
 this README had {% if use_agent_layer and use_entire %}uv and entire{% else %}uv{% endif %} installed by hand into `~/.local/bin`. Once the update is in the
@@ -729,6 +733,9 @@ hash -r
 {% if dev_in_worktrees %}
 
 ### Moving the session browser (from a release before v0.128.0)
+
+As above: on a machine that already ran `migrate-dev-suffix`, the dev-server to upgrade is in
+`~/{{ dev_nix_profile_rel }}` (`nix profile upgrade {{ dev_nix_profile_flag }}dev-server`).
 
 Before v0.128.0 this project's `dev-server` profile also carried the session browser. Once the
 update is in the checkout, on each developer machine:
@@ -759,6 +766,8 @@ nix run .#migrate-dev-suffix
 ```
 
 It installs the package into the project's profile, renames the units for the same cluster, port
-and data{% if dev_in_worktrees %}, restarts the sessions that were running under their new name{% endif %}, and only then removes
-dev-server from the old profile. A second run changes nothing. `odoo`, `psql` and `ruff` are no longer
+and data{% if dev_in_worktrees %}, restarts the sessions that were running under their new name{% endif %}, points `odools.toml`{% if editor == 'vscode' %} and
+`.vscode/settings.json`{% endif %} at the new profile's python, and only then removes dev-server from the old profile.
+A run that stops halfway is finished by the next one; a run with nothing left to do changes nothing.
+{% if dev_in_worktrees %}Until it has run, the worktree-env scripts refuse to start (exit 6), so no session runs twice.{% endif %} `odoo`, `psql` and `ruff` are no longer
 on PATH from the old profile: the generated commands call `{{ dev_odoo_cmd }}`.

@@ -981,8 +981,7 @@ returns no closing block. The fix brief waits for every verdict.
    bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-start.sh" <slug>
    systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
    ```
-   (only THIS session's Odoo stops; the user's `odoo{{ dev_service_suffix }}.service` and other sessions
-   keep running)
+   (only THIS session's Odoo stops; other sessions keep running)
 2. Update and run tests against this session:
    ```bash
    bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh" <slug> \
@@ -1651,7 +1650,7 @@ user gives the child directly is applied there and named in its report.
   fresh one gets a brief with where it stopped (`git -C <WT> status --short`, its last report)
 - Max 3 fix rounds in the Phase 3 gate, then stop and report (Phase 3, Gate decision)
 - Always restart this session's service (`odoo{{ dev_service_suffix }}-wt@<slug>.service`) after validation;
-  the user's `odoo{{ dev_service_suffix }}.service` and other sessions are never stopped
+  other sessions are never stopped
 - On abort, do Phase 7 memory closure but **keep the worktree** — do NOT run
   `wt-stop.sh`; the env stays so work can resume, and teardown waits for the
   user's explicit go (Phase 7 Step 0)

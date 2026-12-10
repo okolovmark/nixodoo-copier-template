@@ -634,7 +634,7 @@ a truncated or re-typed copy.
 ### Always attach scripts you run against prod
 
 Ran a script as part of a task? Attach it. Covers any **Odoo shell**
-(`{{ dev_odoo_cmd }} shell` / `odoo-bin shell`, local or over SSH on prod) and any
+(`{{ dev_odoo_cmd }} shell` locally, `{{ odoo_cmd }} shell` over SSH on prod, `odoo-bin shell`) and any
 **multi-record data-mutating RPC** (bulk `write`/`unlink`, `_merge`, mass state
 change). No silent prod mutation: if it changed data and isn't one trivial
 write, the script goes on the task as a record of what was run.

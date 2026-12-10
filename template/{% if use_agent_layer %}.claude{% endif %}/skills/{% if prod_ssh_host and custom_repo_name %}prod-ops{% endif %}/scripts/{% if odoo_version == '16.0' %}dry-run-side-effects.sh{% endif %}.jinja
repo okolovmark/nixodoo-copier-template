@@ -42,7 +42,11 @@ if [ -n "$DB" ] && ! [[ "$DB" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ODOO_BIN="${ODOO_BIN:-$HOME/{{ dev_nix_profile_rel }}/bin/odoo}"
+# the dev-server profile, or a shared test server's test-server profile, as the session scripts take it
+if [ -z "${ODOO_BIN:-}" ]; then
+    ODOO_BIN="$HOME/{{ dev_nix_profile_rel }}/bin/odoo"
+    [ -x "$ODOO_BIN" ] || [ ! -x "$HOME/{{ nix_profile_rel }}/bin/odoo" ] || ODOO_BIN="$HOME/{{ nix_profile_rel }}/bin/odoo"
+fi
 # libpq takes the server from these when the config names none.
 unset PGHOST PGHOSTADDR PGPORT PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGDATABASE
 # A commit switch from the caller (FOO_COMMIT=1) never reaches the script.

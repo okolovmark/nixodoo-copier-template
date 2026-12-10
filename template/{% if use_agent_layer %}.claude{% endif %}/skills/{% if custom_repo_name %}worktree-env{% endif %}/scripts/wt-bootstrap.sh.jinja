@@ -10,8 +10,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 mkdir -p "$WT_ROOT" "$WT_ENVROOT"
 
 # EnvironmentFile: the project's .odoo.env, the KEY=value lines only Odoo reads (an API key a module
-# takes from its environment), as odoo{{ dev_service_suffix }}.service has it; the leading '-' starts a session without it.
+# takes from its environment), as a server's odoo{{ service_suffix }}.service has it; the leading '-' starts a session without it.
 UNIT="$HOME/.config/systemd/user/odoo{{ dev_service_suffix }}-wt@.service"
+# Another project whose dev_service_suffix is the same would have its sessions' unit taken over.
+OTHER="$(sed -n 's/^Environment=[A-Z][A-Z0-9_]*=\(\/.*\)$/\1/p' "$UNIT" 2>/dev/null | head -n1 || true)"
+if [ -n "$OTHER" ] && [ "$OTHER" != "$PROJ" ]; then
+    OTHER_NAME="$(sed -n 's/^project_name: *//p' "$OTHER/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r" || true)"
+    if [ -n "$OTHER_NAME" ] && [ "$OTHER_NAME" != "{{ project_name }}" ]; then
+        echo "ERROR: odoo{{ dev_service_suffix }}-wt@.service runs the sessions of $OTHER_NAME ($OTHER); answer another dev_service_suffix (copier update --data dev_service_suffix=...)" >&2
+        exit 1
+    fi
+fi
 mkdir -p "$(dirname "$UNIT")"
 cat > "$UNIT" <<EOF
 [Unit]
