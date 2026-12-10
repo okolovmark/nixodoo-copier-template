@@ -25,8 +25,8 @@ import tempfile
 import jinja2
 
 SCRIPTS = pathlib.Path(
-    "template/{% if use_agent_layer %}.claude{% endif %}/skills/"
-    "{% if prod_ssh_host and custom_repo_name %}prod-ops{% endif %}/scripts")
+    "template/.claude/skills/"
+    "{% if prod_ssh_host %}prod-ops{% endif %}/scripts")
 ONLY_16 = "{% if odoo_version == '16.0' %}", "{% endif %}"
 RUNNER = SCRIPTS / ("dry-run-side-effects.sh".join(ONLY_16) + ".jinja")
 PRELUDE = SCRIPTS / "side_effects_prelude.py".join(ONLY_16)
@@ -277,7 +277,7 @@ def _():
 def _():
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
                              undefined=jinja2.ChainableUndefined)
-    for version, present in (("16.0", True), ("17.0", False), ("20.0", False)):
+    for version, present in (("16.0", True), ("20.0", False)):
         for path in (RUNNER, PRELUDE):
             name = env.from_string(path.name).render(odoo_version=version)
             expect(bool(name.replace(".jinja", "")) == present, (version, path.name, name))

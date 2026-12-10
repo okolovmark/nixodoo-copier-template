@@ -68,26 +68,17 @@ jobs:
       - name: tests/test_db_per_host.py (ssh stubbed; the database each box's scripts name)
         run: uv run --no-project --with jinja2 python tests/test_db_per_host.py
 
-  # Builds its own bare origin and clones (plain git, nothing rendered), so once per push.
-  adr-number:
-    name: ADR number guard corpus
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: tests/test_adr_number.py (a local bare origin, real git)
-        run: python3 tests/test_adr_number.py
-
-  # Renders copier.yml's adr questions, kb-setup and domain-modeling in each mode itself, so once per push.
-  adr-mode:
-    name: adr_mode corpus
+  # Renders kb-setup and domain-modeling itself, so once per push.
+  decision-records:
+    name: decision records corpus
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: false
-      - name: tests/test_adr_mode.py (kb-setup on a stub kb, every mode)
-        run: uv run --no-project --with jinja2 --with pyyaml python tests/test_adr_mode.py
+      - name: tests/test_decision_records.py (kb-setup on a stub kb)
+        run: uv run --no-project --with jinja2 python tests/test_decision_records.py
 
   # Renders the ruff configs itself, so once per push.
   isort-groups:
@@ -125,7 +116,7 @@ jobs:
       - name: tests/test_dev_suffix.py (systemctl and nix stubbed, a scratch HOME)
         run: uv run --no-project --with jinja2 --with pyyaml python tests/test_dev_suffix.py
       - name: find-code's XML id lookup (a fake source tree)
-        run: python3 "template/{% if use_agent_layer %}.claude{% endif %}/skills/find-code/tests/test_xml_id_who.py"
+        run: python3 "template/.claude/skills/find-code/tests/test_xml_id_who.py"
 
   # Renders every nix/scripts app itself and runs it in scratch checkouts, so once per push.
   checkout-guard:
@@ -250,49 +241,55 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Every project runs the full setup (ADR 0006) on 16.0 or 20.0: the matrix varies what
+        # stays optional. Each needs its addons repo and its production Odoo.
         include:
+          # every optional answer at its default: no team dashboard and no timeline, no status
+          # flow, no Entire, the claude.ai Odoo connector, no backups and no prod or test box
           - name: default-20
-            args: -d project_name=ci-default
+            args: >-
+              -d project_name=ci-default
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
           # the Team Dashboard on 20.0: no timeline glue, the Deadline follows the planned end itself in AI-driven projects;
-          # production through a local Odoo MCP server, so its guard hook and settings.json entry render
+          # production through a local Odoo MCP server, so its guard hook and settings.json entry render;
+          # a prod box with no test box, the backups without the timer
           - name: dashboard-20
             args: >-
               -d project_name=ci-dashboard -d odoo_version=20.0
-              -d status_mcp=teams -d tickets_mcp=odoo -d odoo_mcp_server=shop-odoo
-              -d task_ai_driven=true -d use_team_dashboard=true -d use_support_request=true
-          # task_key_route with use_kb: the pipeline-gates pane test checks a kb task gets no Odoo link
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
+              -d status_mcp=teams -d odoo_mcp_server=shop-odoo -d use_team_dashboard=true -d use_entire=true
+              -d backup_s3_bucket=acme-backups
+              -d prod_ssh_host=203.0.113.1 -d prod_web_url=https://odoo.example.com
+          # every optional answer set: the pipeline-gates pane test checks a kb task gets no Odoo link
           - name: full-16
             args: >-
-              -d project_name=ci-full -d odoo_version=16.0 -d use_queue_job=true
+              -d project_name=ci-full -d odoo_version=16.0
               -d custom_repo_pattern=git@github.com:acme/{}.git
               -d custom_repo_name=acme-addons
               -d module_prefix=acme -d ticket_prefix=ACME -d extra_ticket_prefixes=AI
-              -d status_mcp=teams -d tickets_mcp=odoo
-              -d odoo_prod_url=https://odoo.example.com -d use_pipeline=true -d use_entire=true
-              -d use_release_notes=true -d task_ai_driven=true -d project_member_access=true
-              -d use_team_dashboard=true -d use_support_request=true -d use_timesheet_systray=true
-              -d task_keys=true -d task_key_route=true -d use_kb=true
+              -d status_mcp=teams
+              -d odoo_prod_url=https://odoo.example.com -d use_entire=true
+              -d use_team_dashboard=true -d use_timesheet_systray=true
               -d backup_s3_bucket=acme-backups -d backup_s3_region=ap-southeast-2 -d editor=vscode
               -d prod_backup_timer=true
               -d prod_ssh_host=203.0.113.1 -d prod_web_url=https://odoo.example.com
               -d prod_local_ssh_host=10.0.0.5
               -d 'test_ssh_hosts={test: 203.0.113.2, test2: 203.0.113.3}'
-          - name: no-claude-18
+          # OCA project_timeline without the dashboard, production through a local Odoo MCP server
+          # on its default profile, one test box, two projects on one server (service_suffix)
+          - name: timeline-16
             args: >-
-              -d project_name=ci-plain -d odoo_version=18.0
-              -d use_claude_code=false
-          # no kb and no tracker: the pipeline-gates mod takes TASK-<n> keys alone (full-16 keeps kb)
-          - name: repo-no-s3-17
-            args: >-
-              -d project_name=ci-repo -d odoo_version=17.0
-              -d custom_repo_pattern=git@github.com:acme/{}.git
-              -d custom_repo_name=acme-addons
+              -d project_name=ci-timeline -d odoo_version=16.0
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
+              -d task_timeline=true -d odoo_mcp_server=acme-odoo -d odoo_mcp_profile=default
+              -d service_suffix=-16
+              -d prod_ssh_host=203.0.113.1 -d 'test_ssh_hosts={test: 203.0.113.2}'
           # no ticket prefix: the pipeline-gates mod takes any word-dash-number as a task key
-          - name: py314-19
+          - name: py314-20
             args: >-
-              -d project_name=ci-nineteen -d odoo_version=19.0
-              -d python_version=3.14 -d postgres_version=18 -d use_queue_job=true
-              -d custom_repo_pattern=git@github.com:acme/{}.git
+              -d project_name=ci-twenty -d odoo_version=20.0
+              -d python_version=3.14 -d postgres_version=18
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
               -d custom_repo_name=acme-addons -d ticket_prefix=
     name: ${{ matrix.name }}
     steps:
@@ -307,24 +304,18 @@ jobs:
           for f in /tmp/gen/nix/scripts/*.sh /tmp/gen/.claude/hooks/*.sh /tmp/gen/.claude/skills/**/scripts/*.sh; do
             bash -n "$f"
           done
-      - name: Mods in this render
-        id: mods
-        run: |
-          shopt -s nullglob
-          mods=(/tmp/gen/.claude/skills/*/.claude-plugin)
-          echo "count=${#mods[@]}" >> "$GITHUB_OUTPUT"
+      # Every render ships mods (odoo-env-band, settings-sync, pipeline-gates; deploy-watch with a prod box).
       # The binary comes from the cache: every matrix job downloading it at once got 429s and
       # cut HTTP/2 streams from downloads.claude.ai. A cache miss (a new version, or one unused
       # for 7 days) downloads it once per job, retried, and caches it only once its checksum matches.
       - name: Claude Code binary (cache)
         id: claude-cache
-        if: steps.mods.outputs.count != '0'
         uses: actions/cache@v4
         with:
           path: ~/.cache/claude-code-bin
           key: claude-code-${{ env.CLAUDE_CODE_VERSION }}-linux-x64
       - name: Claude Code binary (download on a cache miss)
-        if: steps.mods.outputs.count != '0' && steps.claude-cache.outputs.cache-hit != 'true'
+        if: steps.claude-cache.outputs.cache-hit != 'true'
         run: |
           base=https://downloads.claude.ai/claude-code-releases/$CLAUDE_CODE_VERSION
           # no --retry-delay: curl backs off 1s, 2s, 4s ... and waits out a 429's Retry-After
@@ -335,7 +326,6 @@ jobs:
           mkdir -p ~/.cache/claude-code-bin
           mv /tmp/claude ~/.cache/claude-code-bin/claude
       - name: Mods' tests (claude plugin test)
-        if: steps.mods.outputs.count != '0'
         run: |
           shopt -s nullglob
           claude=~/.cache/claude-code-bin/claude
@@ -350,13 +340,11 @@ jobs:
       - name: settings-sync (python tests, layers parse)
         run: |
           skill=/tmp/gen/.claude/skills/settings-sync
-          if [ ! -d "$skill" ]; then echo "no settings-sync in this render"; exit 0; fi
           for f in "$skill"/baseline/*.json; do python3 -m json.tool "$f" > /dev/null; done
           python3 -m unittest discover -s "$skill/tests" -p 'test_*.py'
       - name: deploy-checks (invariant scripts on canned answers)
         run: |
           skill=/tmp/gen/.claude/skills/deploy-checks
-          if [ ! -d "$skill" ]; then echo "no deploy-checks in this render"; exit 0; fi
           python3 -m unittest discover -s "$skill/tests" -p 'test_*.py'
       - name: nix flake check
         run: |

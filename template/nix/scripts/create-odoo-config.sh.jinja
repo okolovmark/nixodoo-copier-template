@@ -47,16 +47,14 @@ limit_request = 10000
 limit_time_cpu = 1200
 limit_time_real = 2400
 limit_time_real_cron = -1
-{% if odoo_major | int >= 17 %}gevent_port = $LP_PORT{% else %}longpolling_port = $LP_PORT{% endif +%}
+{% if odoo_version == '20.0' %}gevent_port = $LP_PORT{% else %}longpolling_port = $LP_PORT{% endif +%}
 max_cron_threads = 1
 proxy_mode = True
-server_wide_modules = base,web{% if use_queue_job %},queue_job{% endif +%}
+server_wide_modules = base,web,queue_job
 workers = 4
-{% if use_queue_job %}
 
 [queue_job]
 channels = {{ queue_job_channels }}
-{% endif %}
 ODOO_EOF
 
 echo "odoo.conf generated successfully at $CONF_PATH"

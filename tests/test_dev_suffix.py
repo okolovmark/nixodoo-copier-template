@@ -25,8 +25,8 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
-WT = ROOT / ("template/{% if use_agent_layer %}.claude{% endif %}/skills"
-             "/{% if custom_repo_name %}worktree-env{% endif %}/scripts")
+WT = ROOT / ("template/.claude/skills"
+             "/worktree-env/scripts")
 MIGRATE = ROOT / "template/nix/scripts/migrate-dev-suffix.sh.jinja"
 ENV = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
                          loader=jinja2.FileSystemLoader("."))
@@ -47,7 +47,7 @@ def answers(**over):
     base = dict(project_name="acme-odoo-16", project_dir_var="ACME_DIR", service_suffix="",
                 odoo_version="16.0", odoo_major="16", custom_repo_name="acme-addons", module_prefix="acme",
                 db_user="odoo", db_password="odoo", postgres_port=16432, backup_s3_bucket="",
-                dev_in_worktrees=True, prod_db_name="odoo")
+                prod_db_name="odoo")
     base.update(over)
     base.setdefault("dev_service_suffix", default_of("dev_service_suffix", base))
     for key in ("nix_profile_rel", "dev_nix_profile_rel"):
@@ -151,15 +151,10 @@ esac
                       '[ ! -e "$HOME/fail-once" ] || { rm "$HOME/fail-once"; exit 1; }\n'
                       'touch "$HOME/.config/systemd/user/postgres-acme.service" '
                       '"$HOME/.config/systemd/user/postgres-acme-log-cap.timer"\n',
-    "create-systemd-service": '#!/usr/bin/env bash\necho "create-systemd-service $UNIT_SUFFIX $NIX_PROFILE_REL" >> "$HOME/log"\n'
-                              'd="$HOME/.config/systemd/user"; touch "$d/odoo$UNIT_SUFFIX.service" '
-                              '"$d/odoo$UNIT_SUFFIX-logrotate.service" "$d/odoo$UNIT_SUFFIX-logrotate.timer"\n',
-    "create-nginx-service": '#!/usr/bin/env bash\necho "create-nginx-service $UNIT_SUFFIX" >> "$HOME/log"\n'
-                            'touch "$HOME/.config/systemd/user/nginx$UNIT_SUFFIX.service"\n',
 }
 
 
-def migrate_box(tmp, dev_machine=True, worktrees=True, elements=("dev-server", "kb")):
+def migrate_box(tmp, dev_machine=True, sessions=True, elements=("dev-server", "kb")):
     home, proj, bin_ = tmp / "home", tmp / "proj", tmp / "bin"
     units = home / ".config/systemd/user"
     units.mkdir(parents=True)
@@ -171,11 +166,11 @@ def migrate_box(tmp, dev_machine=True, worktrees=True, elements=("dev-server", "
               'touch "$HOME/.config/systemd/user/odoo-acme-wt@.service"\n')
     (proj / ".copier-answers.yml").write_text("project_name: acme-odoo-16\n")
     (proj / "odools.toml").write_text('python_path = "${userHome}/.nix-profile/bin/python3"\n')
-    if worktrees:
+    if sessions:
         (units / "odoo-wt@.service").touch()
         for slug in ("one", "two"):
             (home / f"state/odoo-wt@{slug}.service.active").touch()
-    else:
+    else:  # a test server's own units
         for unit in ("odoo.service", "nginx.service", "odoo-logrotate.service", "odoo-logrotate.timer"):
             (units / unit).touch()
         for flag in ("odoo.service.active", "odoo.service.enabled", "nginx.service.active", "nginx.service.enabled",
@@ -192,7 +187,7 @@ def migrate_box(tmp, dev_machine=True, worktrees=True, elements=("dev-server", "
         for flag in ("postgres.service.active", "postgres.service.enabled", "postgres-log-cap.timer.active"):
             (home / "state" / flag).touch()
     script = tmp / "migrate.sh"
-    script.write_text(ENV.from_string(MIGRATE.read_text()).render(**answers(dev_in_worktrees=worktrees)))
+    script.write_text(ENV.from_string(MIGRATE.read_text()).render(**answers()))
     return home, proj, bin_, script
 
 
@@ -275,25 +270,9 @@ with tempfile.TemporaryDirectory() as tmp:
                          "odoo-acme-wt@two.service.active"} <= states(home), out + str(sorted(states(home))))
     check("and leaves no state file", not (home / ".local/state/migrate-dev-suffix/acme-odoo-16").exists())
 
-print("migrate-dev-suffix without session envs, on a developer machine")
+print("migrate-dev-suffix on a test server with no session envs")
 with tempfile.TemporaryDirectory() as tmp:
-    home, proj, bin_, script = migrate_box(pathlib.Path(tmp), worktrees=False)
-    code, out, log = run(home, proj, bin_, script)
-    check("exits 0", code == 0, out)
-    stop_odoo = log.index("systemctl --user stop odoo.service") if "systemctl --user stop odoo.service" in log else None
-    pg_stop = log.index("systemctl --user stop postgres.service") if "systemctl --user stop postgres.service" in log else None
-    check("the main Odoo stops before the cluster", None not in (stop_odoo, pg_stop) and stop_odoo < pg_stop, "\n".join(log))
-    check("the units are written with the developer names and profile",
-          "create-systemd-service -acme .local/state/nix/profiles/acme-odoo-16" in log, "\n".join(log))
-    s = states(home)
-    check("odoo, nginx run and are enabled as before; the timer is enabled, not started",
-          {"odoo-acme.service.active", "odoo-acme.service.enabled", "nginx-acme.service.active",
-           "nginx-acme.service.enabled", "odoo-acme-logrotate.timer.enabled"} <= s
-          and "odoo-acme-logrotate.timer.active" not in s, sorted(s))
-
-print("migrate-dev-suffix without session envs, on a server")
-with tempfile.TemporaryDirectory() as tmp:
-    home, proj, bin_, script = migrate_box(pathlib.Path(tmp), dev_machine=False, worktrees=False)
+    home, proj, bin_, script = migrate_box(pathlib.Path(tmp), dev_machine=False, sessions=False)
     before = states(home)
     code, out, log = run(home, proj, bin_, script)
     check("touches none of the server's units", code == 0 and states(home) == before

@@ -26,8 +26,8 @@ TESTS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from test_dev_fixup import Cluster  # noqa: E402
 
-HARNESS = (TESTS.parent / "template/{% if use_agent_layer %}.claude{% endif %}/skills"
-           / "{% if custom_repo_name %}deploy-checks{% endif %}/tests")
+HARNESS = (TESTS.parent / "template/.claude/skills"
+           / "deploy-checks/tests")
 sys.path.insert(0, str(HARNESS))
 from harness import SCRIPTS, Shell  # noqa: E402
 

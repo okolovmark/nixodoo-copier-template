@@ -14,14 +14,12 @@
 ENV:
   DEFAULT_REPO_PATTERN: "{{ default_repo_pattern }}"
   ODOO_VERSION: "{{ odoo_version }}"
-{% if use_queue_job %}
 
 queue:
   - "queue_job"
 {# queue_job_cron is not ported to 19.0 and 20.0: there it is 18.0, installable False #}
-{% if odoo_major | int <= 18 %}
+{% if odoo_version == '16.0' %}
   - "queue_job_cron"
-{% endif %}
 {% endif %}
 # web:
 #   - "web_responsive"
@@ -38,25 +36,18 @@ ENV:
 project:
   - "project_timesheet_time_control"
 {% endif %}
-{% if odoo_version in ['16.0', '20.0'] and (use_release_notes or task_ai_driven) %}
 
 ---
-# The modules behind use_release_notes, task_ai_driven, project_member_access and the
-# answers built on task_ai_driven; the repo has branches 16.0 and 20.0 only.
+# Release notes, AI-driven tasks, project member access, the Support item and the modules
+# built on them; the repo has branches 16.0 and 20.0 only.
 ENV:
   DEFAULT_REPO_PATTERN: "https://github.com/okolovmark/{}.git"
   ODOO_VERSION: "{{ odoo_version }}"
 
 nixodoo-addons:
-{% if use_release_notes %}
   - "release_notes"
-{% endif %}
-{% if task_ai_driven %}
   - "project_ai_driven"
-{% if project_member_access %}
   - "project_member_access"
-{% endif %}
-{% endif %}
 {% if use_team_dashboard %}
   - "project_team_dashboard"
 {# the glue has no 20.0 version: OCA project_timeline has none #}
@@ -65,14 +56,10 @@ nixodoo-addons:
   - "project_team_dashboard_timeline"
 {% endif %}
 {% endif %}
-{% if use_support_request %}
   - "project_support_request"
-{% endif %}
 {% if use_timesheet_systray %}
   - "project_timesheet_systray"
 {% endif %}
-{% endif %}
-{% if custom_repo_name %}
 
 ---
 ENV:
@@ -81,4 +68,3 @@ ENV:
 
 {{ custom_repo_name }}:
   - "*"
-{% endif %}

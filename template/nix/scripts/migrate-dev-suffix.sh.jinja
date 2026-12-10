@@ -3,17 +3,13 @@
 # developer machine the server's names ('{{ service_suffix }}'); from it on, a developer machine runs
 #   - the dev-server package from the project's own profile, ~/{{ dev_nix_profile_rel }}
 #   - postgres{{ dev_service_suffix }}.service (same cluster, port and data) and its log-cap timer
-{% if dev_in_worktrees %}
 #   - the session units odoo{{ dev_service_suffix }}-wt@<slug>.service
-{% else %}
-#   - odoo{{ dev_service_suffix }}.service, nginx{{ dev_service_suffix }}.service and odoo{{ dev_service_suffix }}-logrotate.timer
-{% endif %}
 # and the editor settings that name the profile's python point at the new one.
 # Each step runs only when its old state is there. What was running or enabled is written to a
 # state file before anything stops, so a run that failed halfway is finished by the next one.
 # A machine with no dev-server (a server) keeps its units, except the session units of a shared
 # test server, which are renamed.
-# Requires: setup-postgres{% if not dev_in_worktrees %}, create-systemd-service, create-nginx-service{% endif %} on PATH (injected by flake.nix).
+# Requires: setup-postgres on PATH (injected by flake.nix).
 set -euo pipefail
 {% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
 {{ checkout_guard("migrate-dev-suffix") }}
@@ -90,7 +86,6 @@ if [ "$DEV_MACHINE" = 1 ] && [ "$OLD_PROFILE" != "$NEW_PROFILE" ]; then
 fi
 
 if [ "$OLD" != "$NEW" ]; then
-{% if dev_in_worktrees %}
     # Running sessions stop first: the cluster restarts under its new name below.
     if unit_exists "odoo$OLD-wt@.service"; then
         while read -r unit _; do
@@ -100,15 +95,6 @@ if [ "$OLD" != "$NEW" ]; then
             systemctl --user stop "$unit"
         done < <(systemctl --user list-units --plain --no-legend --state=active "odoo$OLD-wt@*.service")
     fi
-{% else %}
-    if [ "$DEV_MACHINE" = 1 ] && unit_exists "odoo$OLD.service"; then
-        # the main Odoo stops first: the cluster restarts under its new name below
-        note_state "odoo$OLD.service" odoo
-        note_state "nginx$OLD.service" nginx
-        note_state "odoo$OLD-logrotate.timer" logrotate
-        systemctl --user stop "odoo$OLD.service"
-    fi
-{% endif %}
 
     if [ "$DEV_MACHINE" = 1 ]; then
         echo "=== PostgreSQL cluster ==="
@@ -124,7 +110,6 @@ if [ "$OLD" != "$NEW" ]; then
             echo "  no local cluster unit: nothing to rename"
         fi
     fi
-{% if dev_in_worktrees %}
 
     echo "=== session units ==="
     if unit_exists "odoo$OLD-wt@.service"; then
@@ -137,23 +122,6 @@ if [ "$OLD" != "$NEW" ]; then
         CHANGED=1
     done
     unit_exists "odoo$NEW-wt@.service" || echo "  no session unit yet: wt-start installs odoo$NEW-wt@.service"
-{% else %}
-
-    if [ "$DEV_MACHINE" = 1 ]; then
-        echo "=== Odoo and nginx units ==="
-        if unit_exists "odoo$OLD.service"; then
-            # odoo$NEW.service with its logrotate timer, and nginx$NEW.service
-            UNIT_SUFFIX="$NEW" NIX_PROFILE_REL="{{ dev_nix_profile_rel }}" create-systemd-service > /dev/null
-            UNIT_SUFFIX="$NEW" NIX_PROFILE_REL="{{ dev_nix_profile_rel }}" create-nginx-service > /dev/null
-            retire "odoo$OLD-logrotate.timer" "odoo$OLD-logrotate.service" "odoo$OLD.service" "nginx$OLD.service"
-        fi
-        if unit_exists "odoo$NEW.service"; then
-            restore "nginx$NEW.service" nginx
-            restore "odoo$NEW-logrotate.timer" logrotate
-            restore "odoo$NEW.service" odoo
-        fi
-    fi
-{% endif %}
 fi
 
 # Last: the old profile's copy goes once nothing runs from it.

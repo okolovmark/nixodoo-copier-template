@@ -39,19 +39,16 @@ project_name:
 
 odoo_version:
   type: str
-  help: Odoo Community version (branch of odoo/odoo)
+  help: Odoo Community version (branch of odoo/odoo); 16.0 and 20.0 only, the branches of okolovmark/nixodoo-addons, where the task, release note and support modules come from
   default: "20.0"
   choices:
     - "16.0"
-    - "17.0"
-    - "18.0"
-    - "19.0"
     - "20.0"
 
 python_version:
   type: str
-  help: Python for the Odoo env (16 needs 3.10; 17 runs on 3.10/3.11; 18/19/20 default to 3.12; 20 refuses anything older; 19 and 20 also pin their requirements for 3.13 and 3.14, so the newest interpreter is a fine choice there; pyproject then carries uv overrides for the two pins that ship no wheel for it)
-  default: "{% if odoo_version == '16.0' %}3.10{% elif odoo_version == '17.0' %}3.11{% else %}3.12{% endif %}"
+  help: Python for the Odoo env (16 needs 3.10; 20 defaults to 3.12 and refuses anything older; it also pins its requirements for 3.13 and 3.14, so the newest interpreter is a fine choice there; pyproject then carries uv overrides for the two pins that ship no wheel for it)
+  default: "{% if odoo_version == '16.0' %}3.10{% else %}3.12{% endif %}"
   choices:
     - "3.10"
     - "3.11"
@@ -64,7 +61,7 @@ python_version:
 postgres_version:
   type: int
   help: PostgreSQL major version (project-local cluster; Odoo 20 needs 16 or newer)
-  default: "{% if odoo_version in ['16.0', '17.0'] %}15{% else %}17{% endif %}"
+  default: "{% if odoo_version == '16.0' %}15{% else %}17{% endif %}"
   choices:
     - 13
     - 14
@@ -84,7 +81,7 @@ odoo_http_port:
 
 odoo_gevent_port:
   type: int
-  help: Longpolling (16) / gevent websocket (17+) port
+  help: Longpolling (16) / gevent websocket (20) port
   default: "{{ (odoo_version | replace('.0', '') | int) * 100 + 72 }}"
 
 nginx_port:
@@ -114,24 +111,19 @@ db_password:
 
 editor:
   type: str
-  help: Editor configuration to generate (vscode = .vscode settings; odools.toml is always shipped with the agent layer — the find-code skill's LSP client needs it)
+  help: Editor configuration to generate (vscode = .vscode settings; odools.toml is always shipped — the find-code skill's LSP client needs it)
   default: none
   choices:
     - none
     - vscode
 
-# --- optional integrations ---
+# --- integrations ---
 
-use_queue_job:
-  type: bool
-  help: Wire OCA queue_job in (addons.yaml entry, server_wide_modules, [queue_job] channels)?
-  default: false
-
+# OCA queue_job is always wired in: addons.yaml entry, server_wide_modules, [queue_job] channels.
 queue_job_channels:
   type: str
   help: "[queue_job] channels of every odoo.conf the project writes (prod/test via create-odoo-config, each worktree session), e.g. root:3,root.ai_help:2 to give one channel a capacity of its own"
   default: "root:3"
-  when: "{{ use_queue_job }}"
   validator: "{% if not (queue_job_channels | regex_search('^root[A-Za-z0-9_.:=, ]*$')) %}Channels start with root and read like root:3,root.sub:2{% endif %}"
 
 default_repo_pattern:
@@ -139,47 +131,34 @@ default_repo_pattern:
   help: Git URL pattern for addon repos in addons.yaml ('{}' is replaced by the repo key)
   default: "https://github.com/OCA/{}.git"
 
+# Every project has an addons repo of its own, developed in worktree envs.
 custom_repo_pattern:
   type: str
-  help: "Git URL pattern for YOUR addons repos, '{}' replaced by the repo key (e.g. git@github.com:my-org/{}.git; empty = no custom addons repo)"
+  help: "Git URL pattern for YOUR addons repos, '{}' replaced by the repo key (e.g. git@github.com:my-org/{}.git)"
   default: ""
+  validator: "{% if not custom_repo_pattern %}Every project has an addons repo of its own: give its URL pattern{% endif %}"
 
 custom_repo_name:
   type: str
   help: Repo key of your custom addons repo (cloned to src/<name>, all its modules symlinked)
-  default: "{% if custom_repo_pattern %}{{ project_name }}-addons{% endif %}"
-  when: "{{ custom_repo_pattern != '' }}"
-
-use_claude_code:
-  type: bool
-  help: Work in this project with Claude Code? Generates CLAUDE.md and .claude/ (guard hooks, Odoo dev skills, agents) plus the Claude Code-only parts (mods, markdown memory seed)
-  default: true
-
-# The shared instruction layer: CLAUDE.md, .claude/ (skills, agents, hooks and the
-# settings.json that wires them) and odools.toml.
-use_agent_layer:
-  type: bool
-  when: false
-  default: "{{ use_claude_code }}"
+  default: "{{ project_name }}-addons"
+  validator: "{% if not custom_repo_name %}Give the repo key of your addons repo{% endif %}"
 
 module_prefix:
   type: str
   help: Technical prefix of your custom modules (used across the Claude skills and examples)
   default: "{% if project_name.split('-')[0] in ['odoo', 'base', 'web'] %}custom{% else %}{{ project_name.split('-')[0] }}{% endif %}"
   validator: "{% if not (module_prefix | regex_search('^[a-z][a-z0-9_]+$')) %}Use lowercase snake_case{% endif %}"
-  when: "{{ use_agent_layer }}"
 
 ticket_prefix:
   type: str
-  help: Ticket key prefix (e.g. PROJ for PROJ-123), for commit/PR conventions and the task keys the pipeline takes into its block (with extra_ticket_prefixes, and KB for a kb task when use_kb, the only ones)
+  help: Ticket key prefix (e.g. PROJ for PROJ-123), for commit/PR conventions and the task keys the pipeline takes into its block (with extra_ticket_prefixes, and KB for a kb task, the only ones)
   default: "TASK"
-  when: "{{ use_agent_layer }}"
 
 readme_gen_source:
   type: str
   help: pip source of OCA maintainer-tools (oca-gen-addon-readme, used by the documenter agent; point at your own fork/ref for supply-chain control)
   default: "git+https://github.com/OCA/maintainer-tools@master"
-  when: "{{ use_agent_layer }}"
 
 status_mcp:
   type: str
@@ -188,22 +167,18 @@ status_mcp:
   choices:
     - none
     - teams
-  when: "{{ use_agent_layer }}"
 
-tickets_mcp:
-  type: str
-  help: Ticket tracking in production Odoo (adds the odoo-tickets skill; ticket keys/links in statuses and the pipeline). Odoo is reached through the claude.ai Odoo connector each developer connects in claude.ai settings with their own account, or through a local Odoo MCP server (odoo_mcp_server) - nothing is installed in the project
-  default: none
-  choices:
-    - none
-    - odoo
-  when: "{{ use_agent_layer }}"
-
+# Tickets and decision records live in the project's production Odoo, which runs the
+# okolovmark/nixodoo-addons modules addons.yaml lists (project_ai_driven with task keys,
+# project_member_access, project_support_request, release_notes) and project_decision_record.
+# Claude reaches it through the claude.ai Odoo connector each developer connects in claude.ai
+# settings with their own account, or through a local Odoo MCP server (odoo_mcp_server) -
+# nothing is installed in the project.
 odoo_prod_url:
   type: str
-  help: Production Odoo base URL (ticket links; without kb, the standup's ODOO_*_PROD lines in .env)
+  help: Production Odoo base URL, e.g. https://odoo.example.com (ticket links, a task opened by its key at /tasks/<key>)
   default: ""
-  when: "{{ tickets_mcp == 'odoo' }}"
+  validator: "{% if not odoo_prod_url %}Tickets live in the production Odoo: give its base URL{% endif %}"
 
 # A machine can hold two projects whose production Odoos belong to different companies, and
 # every Claude Code session carries the claude.ai Odoo connector, signed in to one of them.
@@ -219,9 +194,7 @@ odoo_mcp_server:
     odoo_prod_url, attach files through its begin_upload, and a guard hook refuses an Odoo write
     through any other MCP server
   default: ""
-  when: "{{ tickets_mcp == 'odoo' }}"
-  # --data sets a skipped question too
-  validator: "{% if odoo_mcp_server and tickets_mcp != 'odoo' %}odoo_mcp_server needs tickets_mcp odoo{% elif odoo_mcp_server and not (odoo_mcp_server | regex_search('^[A-Za-z0-9_-]+$')) %}Letters, digits, '_' and '-' only: the server name in its tools' mcp__<server>__<tool>{% endif %}"
+  validator: "{% if odoo_mcp_server and not (odoo_mcp_server | regex_search('^[A-Za-z0-9_-]+$')) %}Letters, digits, '_' and '-' only: the server name in its tools' mcp__<server>__<tool>{% endif %}"
 
 odoo_mcp_profile:
   type: str
@@ -235,131 +208,38 @@ odoo_mcp_profile:
   when: "{{ odoo_mcp_server != '' }}"
   validator: "{% if not (odoo_mcp_profile | regex_search('^[A-Za-z0-9_]+$')) %}Letters, digits and '_' only{% endif %}"
 
-task_keys:
-  type: bool
-  help: Does the production Odoo give every task a key like PROJ-123 (field `key`), from project_ai_driven 16.0.2.17.0 or later (16.0 branch; 20.0 with its port) or from OCA project_key? Without it a task's reference is <ticket_prefix>-<id>, its record id behind the prefix, and the ticket skills never read `key`
-  default: false
-  when: "{{ tickets_mcp == 'odoo' }}"
-
-# The default reads task_software_fields, the name this answer had before: an
-# update carries the recorded answer over, and the answers file then keeps
-# task_ai_driven alone. A fresh project has no such answer and gets false.
-task_ai_driven:
-  type: bool
-  help: Does the production Odoo run project_ai_driven (project.task fields task_type, tshirt_estimate, priority_level, solution, resolution, pull_request_ids; models project.task.question, project.task.testcase, project.task.checklist.item, project.task.session and project.pull.request)? It comes from okolovmark/nixodoo-addons through addons.yaml (branches 16.0 and 20.0; a project on another version needs its own port). With it a pull request is a record - the pipeline writes its link to the task when it opens the pull request, the deploy stamps the record merged and deployed, a task without a pull request closes with a resolution - and task_pr_uri changes nothing; tshirt_estimate (Size) is computed from the hours, task_type has no default, and a project flagged AI-driven can mark stages a task enters only with a task_type and hours above zero; a test case's result is its state (not_run, passed, failed, waiting, not_applicable) with who verified it, when and how, which needs project_ai_driven 16.0.2.5.0 or later; the checklist is project.task.checklist.item (task field checklist_item_ids), which needs 16.0.2.6.0 or later; clarifying questions are project.task.question rows (task field question_ids), which need 16.0.2.7.0 or later; an internal note opening with a bold category carries it in mail.message note_category, which needs 16.0.2.8.0 or later; the installed modules a task touches are its module_ids, filled from its pull requests' files on tasks of the one project flagged develops_this_odoo, which need 16.0.2.10.0 or later; the agent sessions that worked on a task are project.task.session rows (task field session_ids), which need 16.0.2.12.0 or later; pasted images of task texts become attachments of the task with 16.0.2.13.0 or later; the task's Markdown brief (project.task brief, one read) needs 16.0.2.14.0 or later; 16.0.2.15.0 or later has no test case passed flag and refuses the old state values (on the 20.0 branch the test case results, the checklist item, the question rows and note_category need 20.0.2.8.1 or later, module_ids 20.0.2.10.0, session_ids 20.0.2.12.0, the images 20.0.2.13.0 (there an image belongs to the record holding the text), the brief 20.0.2.14.0, and 20.0.2.15.0 has no passed flag); the UAT users of a task (uat_user_ids) need 16.0.2.16.0 or 20.0.2.16.0 or later. On 16.0 a task's Actual Hours (actual_hours, required to enter the stages a project lists under Stages Requiring Actual Hours) and the Estimate Coefficient its estimate applied (estimate_coefficient, measured on similar closed tasks by project.task get_estimate_coefficient) keep the estimate's calibration in Odoo and need 16.0.2.31.0 or later (an empty coefficient for an estimate not priced from the anchors, and both in the task brief, 16.0.2.32.0); on 20.0, not ported yet, the estimate keeps its calibration table. Without it the ticket skills never read them; clarifying Q&A, the technical solution and test cases go to internal notes, and there is no checklist
-  default: "{{ task_software_fields | default(false) }}"
-  when: "{{ tickets_mcp == 'odoo' }}"
-
-project_member_access:
-  type: bool
-  help: Does the production Odoo run project_member_access from okolovmark/nixodoo-addons (a project's Access mode Standard, Public or Private, and members with a role Reader, Contributor, Editor or Admin that decide who reads and changes a Public or Private project and its tasks)? With it addons.yaml lists the module next to project_ai_driven, on 16.0 and 20.0. It needs project_ai_driven 16.0.2.16.0 or 20.0.2.16.0 or later
-  default: false
-  when: "{{ tickets_mcp == 'odoo' and task_ai_driven }}"
-
 # Asked before task_timeline, which it answers: the module declares the planned dates.
 use_team_dashboard:
   type: bool
-  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 and 20.0, the only versions this is asked for)? Project > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, on 20.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
+  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 and 20.0)? Project > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, on 20.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
   default: false
-  when: "{{ tickets_mcp == 'odoo' and task_ai_driven and odoo_version in ['16.0', '20.0'] }}"
-  # --data sets a skipped question too
-  validator: "{% if use_team_dashboard and not (tickets_mcp == 'odoo' and task_ai_driven and odoo_version in ['16.0', '20.0']) %}use_team_dashboard needs tickets_mcp odoo, task_ai_driven and Odoo 16.0 or 20.0{% endif %}"
-
-use_support_request:
-  type: bool
-  help: The Support item in the Odoo header (project_support_request from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven; branches 16.0 and 20.0, the only versions this is asked for)? Every internal user files a request about this Odoo from it, a title and a task type, as a task of the project flagged develops_this_odoo (Develops This Odoo), in its first unfolded stage, with the user as its UAT user, no assignee and no estimate; the item lists the user's open requests and is hidden until an active project carries the flag. That first stage stays out of the project's Stages Requiring a Type and an Estimate, or a request is refused. To the ticket skills a request is a task like any other - the start of work gives it its owner and estimate
-  default: false
-  when: "{{ tickets_mcp == 'odoo' and task_ai_driven and odoo_version in ['16.0', '20.0'] }}"
-  # --data sets a skipped question too
-  validator: "{% if use_support_request and not (tickets_mcp == 'odoo' and task_ai_driven and odoo_version in ['16.0', '20.0']) %}use_support_request needs tickets_mcp odoo, task_ai_driven and Odoo 16.0 or 20.0{% endif %}"
 
 use_timesheet_systray:
   type: bool
   help: The Timelog item in the Odoo header (project_timesheet_systray from okolovmark/nixodoo-addons, on top of project_ai_driven and OCA project_timesheet_time_control; branch 16.0, the only version this is asked for)? It starts and stops the timesheet timer of project_timesheet_time_control on the user's open tasks, one running at a time. addons.yaml lists both, project_timesheet_time_control under the OCA project repo on its 16.0 branch in a document of its own, so a project that already lists that repo keeps its entry; a new project's odools.toml gets src/project, an existing one adds it by hand. A user needs an employee in the task's company and Timesheets rights to see the item and start a timer
   default: false
-  when: "{{ tickets_mcp == 'odoo' and task_ai_driven and odoo_version == '16.0' }}"
-  validator: "{% if use_timesheet_systray and not (tickets_mcp == 'odoo' and task_ai_driven and odoo_version == '16.0') %}use_timesheet_systray needs tickets_mcp odoo, task_ai_driven and Odoo 16.0{% endif %}"
+  when: "{{ odoo_version == '16.0' }}"
+  # --data sets a skipped question too
+  validator: "{% if use_timesheet_systray and odoo_version != '16.0' %}use_timesheet_systray needs Odoo 16.0{% endif %}"
 
 task_timeline:
   type: bool
   help: Does the production Odoo run OCA project_timeline (project.task planned_date_start / planned_date_end)? Without it the ticket skills schedule a task by date_deadline alone. Not asked with use_team_dashboard, whose module declares the same two fields - the answer is yes then, whether project_timeline runs or not
   default: "{{ use_team_dashboard }}"
-  when: "{{ tickets_mcp == 'odoo' and not use_team_dashboard }}"
+  when: "{{ not use_team_dashboard }}"
   # --data sets a skipped question too: keep the skills on the dashboard's planned dates
   validator: "{% if use_team_dashboard and not task_timeline %}use_team_dashboard gives every task planned dates: task_timeline is yes with it{% endif %}"
-
-task_pr_uri:
-  type: bool
-  help: Does the production Odoo run OCA project_task_pull_request (project.task pr_uri, a text field required before the done stage)? Without it a task closes by its stage move and the PR link goes to a Progress note. With task_ai_driven this answer changes nothing - pull requests are records there, and pr_uri takes a pull request link only
-  default: false
-  when: "{{ tickets_mcp == 'odoo' }}"
-
-use_pipeline:
-  type: bool
-  help: Include the pipeline skill (task -> dev -> QC gate -> docs -> demo video -> PR orchestrator; runs in isolated worktree envs)?
-  default: true
-  when: "{{ use_agent_layer and custom_repo_pattern != '' }}"
 
 extra_ticket_prefixes:
   type: str
   help: Other ticket key prefixes the pipeline takes as task keys besides ticket_prefix, space or comma separated (e.g. AI for a second project's AI-12); empty for none
   default: ""
   validator: "{% if extra_ticket_prefixes | regex_search('[^A-Za-z0-9 ,]') %}Letters and digits only, separated by spaces or commas{% endif %}"
-  when: "{{ use_pipeline }}"
-
-task_key_route:
-  type: bool
-  help: Does the production Odoo open a task by its key at /tasks/<key> (the controller of project_ai_driven 16.0.2.17.0 or later on the 16.0 branch, 20.0 with its port, or of OCA project_key)? The pipeline pane then links every block task to Odoo by its key, with no record URL needed.
-  default: false
-  when: "{{ use_pipeline and tickets_mcp == 'odoo' and odoo_prod_url != '' and task_keys }}"
-
-use_release_notes:
-  type: bool
-  help: Release notes in Odoo (model release.note, a user-facing note per task, loaded unpublished from the notes/<key>.html file its PR adds and published by its Deployed by user)? The project pulls the release_notes engine from okolovmark/nixodoo-addons through addons.yaml (branches 16.0 and 20.0, the only versions this is asked for) and keeps its note files in a holder module <module_prefix>_release_notes of its own addons repo. The pipeline then writes the note after Documentation, the deploy stamps the deployer on it, a note file never voids a QC pass, and the release-note skill says how to write one
-  default: false
-  when: "{{ use_pipeline and tickets_mcp == 'odoo' and odoo_version in ['16.0', '20.0'] }}"
-
-use_kb:
-  type: bool
-  help: SessionStart hook printing the kb knowledge-base index and standup into every Claude Code session (needs `kb` from okolovmark/kb installed; silent otherwise), and the pipeline taking a kb task as KB-<id>?
-  default: false
-  when: "{{ use_agent_layer }}"
 
 use_entire:
   type: bool
   help: Sessions recorded by the Entire CLI (entire.io)? Documents it as a prerequisite; the hooks that call it skip silently when it is not installed.
   default: false
-  when: "{{ use_agent_layer }}"
-
-adr_mode:
-  type: str
-  help: >-
-    Where the project's decision records (ADRs) live. git - docs/adr/NNNN-slug.md files with a YAML
-    front matter on the default branch, numbered by adr-number.sh; with kb, kb reads them from there
-    (kb sync git). odoo - records of project.decision.record in production Odoo
-    (project_decision_record from okolovmark/nixodoo-addons through addons.yaml; 16.0, 20.0 with its
-    port), keys <project key>-ADR-<n> issued by Odoo; kb pulls them with the tasks (kb sync odoo).
-    kb - in kb alone (kb add --kind adr). Agents read them through kb in every mode, git without kb
-    excepted, which reads the files; odoo needs use_kb and tickets_mcp odoo, kb needs use_kb
-  default: git
-  choices:
-    - git
-    - odoo
-    - kb
-  when: "{{ use_agent_layer }}"
-  # --data sets a skipped question too
-  validator: "{% if adr_mode == 'odoo' and not (use_kb and tickets_mcp == 'odoo') %}adr_mode odoo needs use_kb and tickets_mcp odoo{% elif adr_mode == 'kb' and not use_kb %}adr_mode kb needs use_kb{% endif %}"
-
-adr_key_prefix:
-  type: str
-  help: >-
-    Key prefix of the project's decision records in kb, <prefix>-ADR-<n> (git and kb modes; in odoo
-    mode Odoo issues the key). nix run .#kb-setup writes it into the kb config (kb scope adr). Upper
-    case letters and digits, a letter first, and one no other project on the machine holds: kb keeps
-    every project's records
-  default: "{{ ticket_prefix | upper }}"
-  when: "{{ use_kb and adr_mode in ['git', 'kb'] }}"
-  validator: "{% if use_kb and adr_mode in ['git', 'kb'] and not (adr_key_prefix | regex_search('^[A-Z][A-Z0-9]*$')) %}Upper case letters and digits, a letter first (KB, SHOP2){% endif %}"
 
 backup_s3_bucket:
   type: str
@@ -397,32 +277,32 @@ prod_web_url:
 
 # Where THIS project lives on the prod/test box — the same generated env, checked
 # out there, which is what the deploy and prod-ops skills pull, update, restart
-# and run shell scripts against. Asked only when those skills ship; the questions
+# and run shell scripts against. Asked only with a prod box; the questions
 # exist because a box that predates the project (or serves several) can lay
 # things out differently.
 prod_remote_project_dir:
   type: str
   help: Path of this project's checkout on the prod/test box
   default: "~/{{ project_name }}"
-  when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+  when: "{{ prod_ssh_host != '' }}"
 
 prod_remote_odoo_conf:
   type: str
   help: Odoo config file on the prod/test box
   default: "{{ prod_remote_project_dir }}/odoo.conf"
-  when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+  when: "{{ prod_ssh_host != '' }}"
 
 prod_db_name:
   type: str
   help: Database name on the prod box
   default: odoo
-  when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+  when: "{{ prod_ssh_host != '' }}"
 
 prod_link_addons_cmd:
   type: str
   help: Command run from the box's project dir to re-link addon symlinks (deploy --link-addons)
   default: "nix run .#update-repos"
-  when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+  when: "{{ prod_ssh_host != '' }}"
 
 prod_backup_timer:
   type: bool
@@ -443,7 +323,7 @@ deploy_status_file:
     phase, eta; never who deploys) for a reverse proxy's maintenance page. Empty:
     nothing is published. A box whose directory for it is missing is skipped.
   default: ""
-  when: "{{ prod_ssh_host != '' and use_agent_layer and custom_repo_name }}"
+  when: "{{ prod_ssh_host != '' }}"
   validator: "{% if deploy_status_file and not (deploy_status_file | regex_search('^/[A-Za-z0-9._/-]+$')) %}An absolute path of letters, digits and . _ - /{% endif %}"
 
 # Test boxes: one SSH alias per entry, all sharing the user and port below. A
@@ -479,7 +359,7 @@ test_db_name:
   type: str
   help: "Database name on a test box, used when the deploy / prod-ops scripts get a test alias as host; `{alias}` stands for the box's alias, `{short}` for the alias up to its first dot (e.g. {short}: odoo1.example.lan -> odoo1)"
   default: "{{ prod_db_name }}"
-  when: "{% if test_ssh_hosts and use_agent_layer and custom_repo_name %}true{% else %}false{% endif %}"
+  when: "{% if test_ssh_hosts %}true{% else %}false{% endif %}"
 
 project_dir_var:
   type: str
@@ -489,13 +369,13 @@ project_dir_var:
 
 service_suffix:
   type: str
-  help: "Suffix for the systemd unit names and the nix profile on a TEST or PRODUCTION server (test-server, prod-server), so two generated projects can coexist on one box. Empty keeps the classic names there (odoo.service, nginx.service, odoo-logrotate.*) and the user's default ~/.nix-profile. Set e.g. '-19' for odoo-19.service etc.; the project then also gets its own nix profile at ~/.local/state/nix/profiles/<project_name> (never on PATH: generated commands call odoo through it). A developer machine always uses dev_service_suffix"
+  help: "Suffix for the systemd unit names and the nix profile on a TEST or PRODUCTION server (test-server, prod-server), so two generated projects can coexist on one box. Empty keeps the classic names there (odoo.service, nginx.service, odoo-logrotate.*) and the user's default ~/.nix-profile. Set e.g. '-20' for odoo-20.service etc.; the project then also gets its own nix profile at ~/.local/state/nix/profiles/<project_name> (never on PATH: generated commands call odoo through it). A developer machine always uses dev_service_suffix"
   default: ""
-  validator: "{% if service_suffix and not (service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -19{% endif %}"
+  validator: "{% if service_suffix and not (service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -20{% endif %}"
 
 dev_service_suffix:
   type: str
-  help: "Suffix for the systemd unit names on a DEVELOPER machine (postgres<suffix>.service, the session envs' odoo<suffix>-wt@.service, the main odoo<suffix>.service where there are no session envs), never empty: every project on a developer machine has its own units and its own nix profile at ~/.local/state/nix/profiles/<project_name>, so projects never share postgres.service or ~/.nix-profile. Two projects with the same first word (acme-odoo-16, acme-odoo-19) need different answers: setup refuses a suffix another project's units already hold"
+  help: "Suffix for the systemd unit names on a DEVELOPER machine (postgres<suffix>.service, the session envs' odoo<suffix>-wt@.service), never empty: every project on a developer machine has its own units and its own nix profile at ~/.local/state/nix/profiles/<project_name>, so projects never share postgres.service or ~/.nix-profile. Two projects with the same first word (acme-odoo-16, acme-odoo-20) need different answers: setup refuses a suffix another project's units already hold"
   default: "{% if service_suffix %}{{ service_suffix }}{% else %}-{{ project_name.split('-')[0] }}{% endif %}"
   validator: "{% if not (dev_service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -acme (it cannot be empty){% endif %}"
 
@@ -539,14 +419,6 @@ dev_odoo_cmd:
   when: false
   default: "~/{{ dev_nix_profile_rel }}/bin/odoo"
 
-# Development runs in worktree envs only: no main Odoo, no reverse proxy, no main
-# database. True wherever the worktree-env skill is generated (Claude Code and a
-# custom addons repo); a project without it keeps the main dev env it has to have.
-dev_in_worktrees:
-  type: bool
-  when: false
-  default: "{{ use_agent_layer and custom_repo_name != '' }}"
-
 # True where project_team_dashboard makes the Deadline follow the planned end in a project
 # flagged AI-driven: wherever it is installed (16.0 and 20.0).
 team_dashboard_deadline:
@@ -555,20 +427,20 @@ team_dashboard_deadline:
   default: "{{ use_team_dashboard }}"
 
 # The words after the planned end that date_deadline is kept in sync with: its date part on
-# 16.0 (a Date), all of it from 17.0 on (a Datetime).
+# 16.0 (a Date), all of it on 20.0 (a Datetime).
 deadline_of_end:
   type: str
   when: false
   default: "{% if odoo_version == '16.0' %}its date part{% else %}the same date and time{% endif %}"
 
-# The record holding the developer's Odoo identity (login, uid, partner, default project, stage
+# The kb record holding the developer's Odoo identity (login, uid, partner, default project, stage
 # ids, chats), which the Odoo and Teams skills read. kb is user-level and a slug is unique across
-# the machine, so with kb each project keeps its own record, in its own scope: a second project
-# on the machine never reads another company's identity. Without kb the memory node keeps its name.
+# the machine, so each project keeps its own record, in its own scope: a second project on the
+# machine never reads another company's identity.
 identity_slug:
   type: str
   when: false
-  default: "{% if use_kb %}user_identity_{{ project_name | replace('-', '_') }}{% else %}user_identity{% endif %}"
+  default: "user_identity_{{ project_name | replace('-', '_') }}"
 
 # How the skills name the way to production Odoo: the claude.ai connector, or odoo_mcp_server.
 # odoo_channel follows an article ("the Odoo connector"), odoo_channel_noun stands alone ("the
@@ -599,7 +471,7 @@ odoo_mcp_first_call:
   default: >-
     {% if odoo_mcp_server %}`{{ odoo_mcp }}connect(env_profile="{{ odoo_mcp_profile }}")`, whose
     result must name
-    {% if odoo_prod_url %}the host of {{ odoo_prod_url }} (its `host` and `web_url`){% else %}this project's production Odoo (its `host` and `web_url`){% endif %}
+    the host of {{ odoo_prod_url }} (its `host` and `web_url`)
     before any write; another host, or a failed connect: stop, write nothing and tell the user{% endif %}
 
 # With odoo_mcp_server, why the claude.ai connector stays out of this project's work.
@@ -621,13 +493,6 @@ odoo_mcp_missing:
     so tell the user to register it there and restart the session; never ask for an Odoo password or
     API key, the server reads them from its own environment{% endif %}
 
-
-# Where an agent reads the project's decision records, as words of a sentence: through kb in
-# every mode, git without kb excepted, which reads the files.
-adr_where:
-  type: str
-  when: false
-  default: "{% if use_kb %}the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one){% else %}`${{ project_dir_var }}/docs/adr/`{% endif %}"
 
 odoo_major:
   type: str

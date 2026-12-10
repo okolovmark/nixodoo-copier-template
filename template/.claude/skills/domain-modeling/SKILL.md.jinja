@@ -1,0 +1,79 @@
+---
+name: domain-modeling
+description: "Maintain the project domain model: CONTEXT.md glossary (canonical business terms mapped to Odoo models) and the decision records in production Odoo (project.decision.record). Use when pinning down terminology, recording a hard-to-reverse decision, or when the grill/pipeline skills resolve terms or decisions."
+---
+
+# Domain Modeling
+
+The project's shared language and decision history. *Reading* the glossary is a one-line habit any agent does before work (through kb, below); invoke this skill when the model *changes* — a term crystallizes or a decision locks.
+
+## Files
+
+| Where | Content |
+|------|---------|
+| `${{ project_dir_var }}/CONTEXT.md` | glossary — pure vocabulary; no implementation details, no spec, no scratch notes; the truth, which kb reads term by term |
+| `project.decision.record` in production Odoo | one decision each; key `<project key>-ADR-<n>`, issued by Odoo ([Writing a record](#writing-a-record)) |
+
+`CONTEXT.md` is created lazily, on the first resolved term. The glossary and the records are written in English.
+
+**Read a decision record through kb**: `kb search --kind adr <words>`, `kb show <KEY>`; `kb context <id>` lists the records of a task's areas. A superseded or retired record is archived: `kb search --kind adr --all <words>` finds it.
+
+**Read the glossary through kb**: `kb context <id>` lists the terms of a task's areas with its other records; `kb search --kind term <words>` finds a term. `kb sync git` (the session start hook runs it) makes one read-only record per term from `CONTEXT.md` on the default branch: a term is in kb once its pull request is merged, so a term this session adds is read from the file. Edit a term in `CONTEXT.md`, never in kb.
+
+## CONTEXT.md format
+
+```md
+# {Project} Domain Language
+
+{One or two sentences: what business this system runs.}
+
+## Language
+
+**Term**:
+One or two sentences: what it IS (not what it does).
+_Model_: `model.technical.name` or `model.field_name` — omit if none
+_Avoid_: overloaded synonyms
+_Areas_: area tags from `.kb/tags.toml`, comma separated — omit when the term already names its module
+```
+
+Rules:
+
+- **Opinionated.** One canonical word per concept; the losing synonyms go under `_Avoid_`.
+- **`_Model_` maps the business term to its Odoo model/field** — the fastest jargon decoder in a multi-module codebase. When the term is NOT the model a reader would guess, say so explicitly ("NOT `sale.order`").
+- **Tight definitions.** One or two sentences max.
+- **Only project-specific concepts.** Generic Odoo/programming vocabulary (picking, quant, cron) enters only if this project redefines it.
+- Group terms under subheadings when natural clusters emerge; a flat list is fine.
+- **`_Areas_` puts the term into a task's `kb context`.** kb tags a term with every area of `.kb/tags.toml` its block names (a module in `_Model_`) plus the names on `_Areas_`; a term with neither reaches only `kb search`. A name that is no area is reported by `kb sync git`: add the area to `.kb/tags.toml` (a PR) or fix the name.
+
+## During any design discussion
+
+- **Challenge against the glossary.** A term used contrary to `CONTEXT.md` → call it out immediately: "the glossary says X means A; you seem to mean B — which is it?"
+- **Sharpen fuzzy language.** Vague or overloaded word → propose a canonical term and record the losers under `_Avoid_`.
+- **Stress-test with concrete scenarios.** Invent edge cases that force precise boundaries between neighboring concepts.
+- **Cross-reference with code.** When someone states how something works, verify against the code (`find-code` skill, grep) or read-only DB/MCP queries. Surface contradictions instead of absorbing them.
+- **Update `CONTEXT.md` inline** the moment a term resolves — never batch to the end of the session.
+- **Offer ADRs sparingly** — the three-part test below.
+
+## Writing a record
+
+States: **Draft** (`draft`), **Accepted** (`accepted`), **Superseded** (`superseded`, its replacement named), **Retired** (`retired`, dropped with no replacement). A record that changes part of another one amends it: a link, not a state.
+
+The text is often a single paragraph: context, the decision, why — name the rejected alternative and the reason it lost. Considered Options and Consequences only when genuinely valuable.
+
+Write it in production Odoo, over the {{ odoo_channel }} with the quiet context the `odoo-tickets` skill uses:
+
+- **Create**: `{{ odoo_mcp }}create` `project.decision.record` `{"project_id": <the task's project>, "name": "<the decision as a short title>", "body": "<p>...</p>", "task_ids": [[6, 0, [<task ids>]]], "module_ids": [[6, 0, [<installed module ids>]]]}`: a Draft; its `key` is in the record.
+- **Accept**: `{{ odoo_mcp }}write` `{"state": "accepted"}`, which stamps `date_accepted`. Accepting, retiring, superseding and editing an Accepted record take Project Administrator rights or the Editor or Admin role of the record's project; ask the user when yours do not.
+- **Supersede**: on the old record `{"state": "superseded", "superseded_by_id": <new id>}`; **amend**: on the new one `{"amends_ids": [[4, <old id>]]}`; **retire**: `{"state": "retired"}`.
+- An Accepted record stays editable, and each change of its text posts the Markdown diff to its chatter. Superseded and Retired are read-only. Only a Draft can be deleted, and its key is never issued again.
+- `kb sync odoo` brings it into kb with the tasks; run it once after a write to read the record back.
+
+**Offer an ADR only when ALL three hold:**
+
+1. **Hard to reverse** — changing the decision later costs real work
+2. **Surprising without context** — a future reader would ask "why on earth?"
+3. **A real trade-off** — genuine alternatives existed; one won for specific reasons
+
+Qualifies: architectural shape, integration patterns between modules/companies, technology choices with lock-in, boundary and scope no-s, deliberate deviations from the obvious Odoo path, constraints invisible in the code, rejections that would otherwise be re-proposed in six months.
+
+Division of labor: `readme/*.puml` diagrams state what the system IS (pure facts, no decision history); decision records are where the WHY lives.

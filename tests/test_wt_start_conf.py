@@ -42,15 +42,15 @@ import time
 import jinja2
 
 SRC = pathlib.Path(
-    "template/{% if use_agent_layer %}.claude{% endif %}/skills"
-    "/{% if custom_repo_name %}worktree-env{% endif %}/scripts/wt-start.sh.jinja"
+    "template/.claude/skills"
+    "/worktree-env/scripts/wt-start.sh.jinja"
 )
 TEST_SRC = SRC.with_name("wt-test.sh.jinja")
 STOP_SRC = SRC.with_name("wt-stop.sh.jinja")
 COMMON_SRC = SRC.with_name("wt-common.sh.jinja")
 
 BASE = dict(
-    odoo_version="16.0", odoo_major="16", use_queue_job=True, db_user="odoo", db_password="odoo",
+    odoo_version="16.0", odoo_major="16", db_user="odoo", db_password="odoo",
     postgres_port=16432, service_suffix="", dev_service_suffix="", backup_s3_bucket="bucket", queue_job_channels="root:3",
 )
 
@@ -99,15 +99,13 @@ def case(fn):
 
 
 @case
-def queue_job_follows_the_answer():
-    assert conf(render(use_queue_job=True))["server_wide_modules"] == "base,web,queue_job"
-    assert conf(render(use_queue_job=False))["server_wide_modules"] == "base,web"
+def queue_job_is_a_server_wide_module():
+    assert conf(render())["server_wide_modules"] == "base,web,queue_job"
 
 
 @case
 def port_name_follows_the_major():
     for major, key, other in (("16", "longpolling_port", "gevent_port"),
-                              ("17", "gevent_port", "longpolling_port"),
                               ("20", "gevent_port", "longpolling_port")):
         c = conf(render(odoo_version=f"{major}.0", odoo_major=major))
         assert c.get(key) == "$((PORT + 1000))", (major, c)
@@ -293,9 +291,8 @@ def no_attachment_seed_from_a_main_database():
 def the_queue_job_runner_reaches_the_session():
     # the runner's job URL is http://<host>:<port>/queue_job/runjob: left to http_interface
     # the host is ::1 (an invalid URL host), and only the DB-named host passes ^%d$
-    c = sections(render(use_queue_job=True))["queue_job"]
+    c = sections(render())["queue_job"]
     assert c == {"channels": "root:3", "host": "$HOST", "port": "$PORT"}, c
-    assert "queue_job" not in sections(render(use_queue_job=False))
 
 
 @case
@@ -1267,7 +1264,7 @@ def a_test_file_run_loads_the_browser_origin_shim_and_stays_uncounted():
 
 @case
 def the_browser_origin_shim_is_generated_for_odoo_16_alone():
-    for version in ("16.0", "17.0", "18.0", "19.0", "20.0"):
+    for version in ("16.0", "20.0"):
         text = render_script(TEST_SRC, odoo_version=version, odoo_major=version.removesuffix(".0"))
         is_16 = version == "16.0"
         assert ("wt_test_browser_origin" in text, "test-addons" in text) == (is_16,) * 2, version
@@ -1379,7 +1376,7 @@ def a_test_run_skips_the_xml_dev_mode_and_any_other_run_keeps_it():
 
 @case
 def every_line_of_the_block_is_one_option_or_a_section():
-    for answers in ({}, {"use_queue_job": False}, {"odoo_version": "20.0", "odoo_major": "20"}):
+    for answers in ({}, {"odoo_version": "20.0", "odoo_major": "20"}):
         block = re.search(r'<<EOF\n(.*?)\nEOF\n', render(**answers), re.S).group(1).splitlines()
         assert block[0] == "[options]", block[0]
         assert all(re.fullmatch(r"[a-z_]+ = \S.*|\[[a-z_]+\]|", line) for line in block[1:]), (answers, block)
@@ -2567,10 +2564,9 @@ def a_new_vanilla_db_gets_base_then_the_country_then_the_modules_then_neutralize
 
 
 @case
-def odoo_19_takes_the_bare_without_demo_flag():
+def odoo_20_takes_the_bare_without_demo_flag():
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    for major, flag in (("16", "--without-demo=all"), ("18", "--without-demo=all"),
-                        ("19", "--without-demo"), ("20", "--without-demo")):
+    for major, flag in (("16", "--without-demo=all"), ("20", "--without-demo")):
         text = env.from_string(INIT_SRC.read_text()).render(**{
             **BASE, "odoo_version": f"{major}.0", "odoo_major": major, "project_dir_var": "P", "project_name": "p",
             "custom_repo_name": "acme-addons", "nix_profile_rel": ".nix-profile", "dev_nix_profile_rel": ".nix-profile"})

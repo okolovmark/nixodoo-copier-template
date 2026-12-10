@@ -90,7 +90,7 @@ http {
             proxy_read_timeout 30000;
             proxy_redirect off;
         }
-{% if odoo_major | int < 17 %}
+{% if odoo_version == '16.0' %}
 
         location /longpolling {
             proxy_pass http://odoo-gevent;

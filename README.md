@@ -18,23 +18,21 @@ nix run .#create-env          # .env: ports, database credentials
 nix run .#update-repos        # clone Odoo and the addon repos, build the symlink farm
 nix run .#bootstrap-deps      # import Odoo's requirements.txt into uv.lock
 nix profile add .#dev-server  # odoo, psql, ruff and friends into your profile
-nix run .#setup-dev           # postgres cluster (+ odoo.conf, nginx and systemd units without worktree envs)
-systemctl --user enable --now postgres.service
+nix run .#setup-dev           # .env, addon repos, the postgres cluster (+ S3, ssh, editor settings)
+systemctl --user enable --now postgres<dev_service_suffix>.service   # e.g. postgres-acme.service
 ```
 
-With Claude Code and a custom addons repo, every pipeline run then gets its own worktree env
-(`wt-start.sh <slug>`): its own Odoo on its own port and its own restore of the prod dump; there
-is no main Odoo, nginx or database. Without them, `setup-dev` builds the classic single env
-(`odoo.service`, `nginx.service`, `odoo-logrotate.timer`) on the ports derived from your version. The generated `README.md` walks through the test and production
-flows the same way.
+Every pipeline run then gets its own worktree env (`wt-start.sh <slug>`): its own Odoo on its own
+port and its own restore of the prod dump; a developer machine runs no main Odoo, nginx or
+database. The generated `README.md` walks through the test and production flows the same way.
 
 You need [Nix](https://nixos.org/download) with flakes enabled, git 2.31 or later and a systemd
 user session. The developer tools come from this repository's own flake: `nixodoo-tools` is one
 profile for every generated project on the machine, with copier and the uv its first task locks
 with, node, gh, pre-commit, ccze and entire. Each is also a package of its own, for keeping a
-copy of a tool you already have (the generated README, Tools). With worktree envs, the browser
-their `wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it,
-with Mailpit, the mailbox every session env on the machine sends its mail to.
+copy of a tool you already have (the generated README, Tools). The browser the worktree envs'
+`wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it, with
+Mailpit, the mailbox every session env on the machine sends its mail to.
 Claude Code, which keeps itself current, comes from
 [Anthropic's installer](https://code.claude.com/docs/en/setup).
 Starting from nothing:
@@ -47,23 +45,31 @@ sudo systemctl restart nix-daemon
 
 ## What it generates
 
-- **Odoo 16.0 to 20.0** on Python 3.10 to 3.14 and PostgreSQL 13 to 18, chosen at generation time
-  and verified end to end for every version.
+- **Odoo 16.0 or 20.0**, the two branches of
+  [okolovmark/nixodoo-addons](https://github.com/okolovmark/nixodoo-addons) where the task, release
+  note and support modules come from, on Python 3.10 to 3.14 and PostgreSQL 13 to 18, chosen at
+  generation time and verified end to end for both.
 - **Three toolchains** as flake packages: `dev-server`, `test-server`, `prod-server`, the first two
   wrapping `odoo` and the Postgres client tools against this project's cluster; `prod-server`
   carries Odoo alone - no proxy, no database client.
 - **Pinned sources**: `repos.yaml` for Odoo, `addons.yaml` for OCA and custom addon repos, pinned by
   branch or commit, with a symlink farm builder.
 - **Generated configuration**: `.env`, `odoo.conf` with a random master password, systemd user
-  units, a log-rotation timer, and an nginx reverse proxy for test (and dev without worktree envs) -
-  production is left to whatever already fronts it.
+  units, a log-rotation timer, and an nginx reverse proxy for test - development runs in worktree
+  envs, and production is left to whatever already fronts it.
 - **Python dependencies straight from Odoo's own `requirements.txt`**, locked with uv and built with
   uv2nix, so the flake and your shell agree.
-- **Claude Code integration**, optional: `CLAUDE.md`, guard hooks, Odoo skills including semantic
-  code navigation over the official language server, a requirements interview, a development
-  pipeline, deploy and production-operations runbooks, and a persistent memory.
-- **Optional extras**, each behind a question: a custom addons repo, S3 backup restore with native
-  neutralization, SSH helpers for the prod and test boxes, OCA `queue_job`.
+- **The full setup, the same in every project**
+  ([ADR 0006](docs/adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)): Claude Code
+  integration (`CLAUDE.md`, guard hooks, Odoo skills including semantic code navigation over the
+  official language server, a requirements interview, deploy and production-operations runbooks),
+  memory in [kb](https://github.com/okolovmark/kb), an addons repo of the project's own developed
+  in worktree envs by the development pipeline, tickets in the project's production Odoo on the
+  AI-driven task stack with task keys, release notes, the Support item, project member access,
+  decision records in Odoo, and OCA `queue_job`.
+- **Optional extras**, each behind a question: the Team Dashboard (or OCA `project_timeline`), the
+  Timelog timer on 16.0, status posting to Teams, Entire session recording, a local Odoo MCP
+  server, S3 backup restore with native neutralization, SSH helpers for the prod and test boxes.
 
 The full inventory, including every skill and agent, is in [docs/features.md](docs/features.md).
 
@@ -74,14 +80,14 @@ These are the ones worth a thought:
 
 | Question | Default | Why you might change it |
 | --- | --- | --- |
-| `odoo_version` | `20.0` | everything else follows from it |
-| `custom_repo_pattern` / `custom_repo_name` | empty | your own addons repo; unlocks the development pipeline |
-| `use_claude_code` | `true` | the whole `.claude/` layer |
-| `use_kb` | `false` | memory in [kb](https://github.com/okolovmark/kb) instead of markdown files |
+| `odoo_version` | `20.0` | `16.0` or `20.0`; everything else follows from it |
+| `custom_repo_pattern` / `custom_repo_name` | required / `<project_name>-addons` | your own addons repo, which every project has |
+| `odoo_prod_url` | required | the production Odoo the tickets and decision records live in |
 | `service_suffix` | empty | set it to run two generated projects on one test or production server |
 | `dev_service_suffix` | `service_suffix`, else `-` and the first word of `project_name` | never empty: a developer machine runs each project's own units and nix profile |
 | `project_dir_var` | `ODOO<major>_PROJECT_DIR` | same reason, for the project-root variable |
-| `status_mcp` / `tickets_mcp` | `none` | wire status posting and ticket tracking to Teams and Odoo |
+| `status_mcp` | `none` | post work status to Teams |
+| `use_team_dashboard` / `task_timeline` | `false` | the Team Dashboard, or OCA `project_timeline`, for planned dates |
 | `odoo_mcp_server` | empty | production Odoo through a local MCP server, when the claude.ai connector on the machine serves another company's Odoo |
 | `backup_s3_bucket` | empty | restore production dumps locally |
 | `prod_ssh_host` / `test_ssh_hosts` | empty | the deploy and prod-ops runbooks |
