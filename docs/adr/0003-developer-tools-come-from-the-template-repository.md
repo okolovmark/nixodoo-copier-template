@@ -1,7 +1,8 @@
 # Developer tools come from the template repository, the project's flake carries Odoo
 
 Status: accepted (the maintainer, 2026-12-09, in the review of #207); Claude Code left out of the
-profile later in the same review, 2026-12-10
+profile later in the same review, 2026-12-10; the session browser moved out of the project's flake
+into a package of this one, the maintainer, 2026-12-10
 
 A developer runs tools beside a generated project that Odoo itself never needs: uv and uvx,
 copier, node, npm and npx, gh, pre-commit, ccze, Claude Code and entire. The README had them
@@ -19,7 +20,12 @@ own flake:
   puts that command right after the Nix installation, so whoever clones a project later never
   needs the template itself. Each tool is also a package of its own.
 - **The project's flake carries Odoo** and what runs it: `odoo`, python, the Postgres client,
-  the session-env browser, and `ruff`, which the project's own hooks run from that profile.
+  and `ruff`, which the project's own hooks run from that profile.
+- **The session browser is a second package of this flake**, `session-browser`, outside
+  `nixodoo-tools`: the pinned playwright-cli, its node, Playwright's recording ffmpeg and an
+  ffmpeg for the mp4, which worktree-env's `wt-browser.sh` drives. Only a project with worktree
+  envs uses it, so the tools profile does not carry it; installed once per machine, it serves
+  every such project instead of being built into each one's `dev-server`.
 - **git stays on the system** (2.31 or later): it clones the template and the project before
   any profile exists. `update-repos` brings its own.
 - **`bootstrap-deps` and copier's first task lock with the uv on PATH**, the profile's; the
@@ -44,6 +50,11 @@ default `nodejs` (24).
   that releases most days. It also brought a third-party flake and a second nixpkgs into the lock.
 - **entire built from source** (`buildGoModule` over nixos-26.05's 0.6.2 recipe). Rejected:
   it ships `entire` alone, and the release archive is the artifact the README verified.
+- **The session browser in each project's `dev-server`**, pinned by the project's own
+  `nix/playwright-cli/package-lock.json` (how it shipped until v0.128.0). Dropped by the
+  maintainer: every project on the machine built and installed it again.
+- **The session browser inside `nixodoo-tools`.** Rejected: every developer would install it,
+  and only projects with worktree envs drive it.
 
 ## Consequences
 
@@ -60,3 +71,9 @@ default `nodejs` (24).
   profile. Upgrade that profile (`nix profile upgrade dev-server`, after `copier update`) before
   adding `nixodoo-tools`, or the two clash on `bin/uv` in the same profile; then clear the copies
   in `~/.local/bin`. The generated README lists the steps (Updating From The Template).
+- `wt-browser.sh` comes with the template version a project is on, the session browser with
+  this repository's `main` when it was installed or upgraded. A pin move that changes a command
+  the script calls has to keep the old call working until the projects have updated. The script
+  looks in the default profile first, then in a dev profile built before v0.128.0.
+- A project's `dev-server` built before v0.128.0 still carries the browser. Upgrade it before
+  adding `session-browser` to the same profile, or the two clash on `bin/playwright-cli`.
