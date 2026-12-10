@@ -86,8 +86,10 @@ machine that has none of these tools yet, the whole profile is the simpler choic
 {% if dev_in_worktrees %}
 
 **The session browser** that `wt-browser.sh` drives (the pinned playwright-cli and the ffmpeg it
-records with; Chrome is the system's) is a package of its own from the same flake, outside the
-tools profile, installed once for every project on the machine:
+records with; Chrome is the system's), with Mailpit, the mailbox session envs send their mail
+to (`wt-start.sh` runs it as the user unit `mailpit.service`, UI at http://127.0.0.1:8025), is a
+package of its own from the same flake, outside the tools profile, installed once for every
+project on the machine:
 
 ```bash
 nix profile add github:okolovmark/nixodoo-copier-template#session-browser
@@ -419,9 +421,10 @@ systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
 bash .claude/skills/worktree-env/scripts/wt-test.sh <slug> -u module_name --test-enable --test-tags /module_name
 
 # A session's UI in its own headless Chrome (playwright-cli commands; the session-browser
-# package, Prerequisites), and a demo video of it:
+# package, Prerequisites), and a demo video of it: a recorded scenario test, one user or two
+# side by side (--with <label>); the mail a session sends is in Mailpit, http://127.0.0.1:8025
 bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> open
-bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY>
+bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY> [--with <label>]
 {% if prod_ssh_host %}
 
 # Connect to remote servers:

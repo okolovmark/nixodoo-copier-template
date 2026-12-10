@@ -348,6 +348,7 @@ def wt_test_project(root, odoo_body, missing="", psql_rc=0, psql_body="", python
     (root / ".worktrees/_env/x/odoo.conf").write_text("[options]\n")
     for src in (TEST_SRC, STOP_SRC, COMMON_SRC):
         (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
+    (scripts / "wt-mail.sh").write_text(f'echo "wt-mail.sh $*" >> {root / "mail.log"}\n')
     (bin_dir / "psql").write_text(stub(root / "psql.argv", f"{psql_body}cat > /dev/null\n"
                                                            f"printf '%s' {shlex.quote(missing)}\nexit {psql_rc}\n"))
     (odoo_bin / "odoo").write_text(stub(root / "odoo.argv", odoo_body).replace(
@@ -1446,6 +1447,8 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
             (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
         for name in ("wt-bootstrap.sh", "wt-link.sh", "wt-restore.sh", "wt-init.sh"):
             (scripts / name).write_text(f'echo "{name} $*${{WT_VANILLA:+ (WT_VANILLA)}}" >> {root / "stubs.log"}\n')
+        # its own log: the stubs.log cases read which of the others ran last
+        (scripts / "wt-mail.sh").write_text(f'echo "wt-mail.sh $*" >> {root / "mail.log"}\n')
         stubs = {"git": f'case "$*" in "-C {root}/src/acme-addons "*) echo "git $*" >> {root / "stubs.log"} ;;'
                         f' *) exec {shlex.quote(shutil.which("git"))} "$@" ;; esac\n'
                         f'case "$*" in *"worktree list"*) echo "worktree {root}/.worktrees/x" ;; esac\n',
@@ -2644,6 +2647,9 @@ def bootstrap_project(root, with_pre_commit=True, with_config=True):
         d.mkdir(parents=True)
     for src in (BOOTSTRAP_SRC, COMMON_SRC):
         (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
+    main_crons = root / ".claude/skills/worktree-env/scripts/wt-crons.sh"
+    main_crons.parent.mkdir(parents=True)
+    main_crons.write_text("")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     (repo / ".git/hooks/commit-msg").write_text("#!/bin/sh\n# entire\n")
     if with_config:
@@ -2761,17 +2767,33 @@ elif command == "run-code":
     text = pathlib.Path(next(a.split("=", 1)[1] for a in argv if a.startswith("--filename="))).read_text()
     (root / "run.js").write_text(text)
     rc = int(os.environ.get("STUB_RUN_RC", "0"))
-    if rc == 0 and not os.environ.get("STUB_NO_VIDEO"):
-        pathlib.Path(json.loads(re.search(r"\)\(page, (\{.*\})\);", text).group(1))["video"]).write_bytes(b"webm")
+    if (rc == 0 or os.environ.get("STUB_VIDEO_ON_FAIL")) and not os.environ.get("STUB_NO_VIDEO"):
+        for pane in json.loads(re.search(r"\)\(page, (\{.*\})\);", text).group(1))["panes"]:
+            pathlib.Path(pane["video"]).write_bytes(b"webm")
+    if rc:
+        print("Error: DEMO CHECK FAILED: step 1", file=sys.stderr)
+    else:
+        print(os.environ.get("STUB_STATE", '{"program": null, "results": []}'))
     sys.exit(rc)
+elif command == "state-save":
+    pathlib.Path(argv[-1]).write_text(json.dumps({"cookies": [{"name": "session_id", "value": session}], "origins": []}))
 '''
-# ffmpeg: logs its argv and writes its last argument, the output; ffprobe prints a duration.
+# ffmpeg: logs its argv and writes its last argument, the output, which starts with the frame
+# size it made (1920x1080 when its filters say so); ffprobe reads that back, or prints a duration.
 FFMPEG_STUB = r'''
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ["WT_STUB_ROOT"])
 with open(root / "ffmpeg.calls", "a") as fh:
     fh.write(json.dumps(sys.argv[1:]) + "\n")
-pathlib.Path(sys.argv[-1]).write_bytes(b"x" * 524288)
+size = b"1920x1080" if any("hstack" in a or "1920:1080" in a for a in sys.argv) else b"1280x720"
+pathlib.Path(sys.argv[-1]).write_bytes(size.ljust(524288, b"x"))
+'''
+FFPROBE_STUB = r'''
+import pathlib, sys
+if "stream=width,height" in sys.argv:
+    print(pathlib.Path(sys.argv[-1]).read_bytes()[:9].decode().rstrip("x"))
+else:
+    print("{duration}")
 '''
 
 
@@ -2812,7 +2834,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
         stubs[profile / "share/ms-playwright/ffmpeg-1013/ffmpeg-linux"] = "#!/usr/bin/env bash\n"
     if converter:
         stubs[profile / "libexec/wt-browser/ffmpeg"] = python + FFMPEG_STUB
-        stubs[profile / "libexec/wt-browser/ffprobe"] = f"#!/usr/bin/env bash\necho {duration}\n"
+        stubs[profile / "libexec/wt-browser/ffprobe"] = python + FFPROBE_STUB.replace("{duration}", duration)
     if nix is not None:
         stubs[tools / "nix"] = (f'#!/usr/bin/env bash\n[ "$*" = "profile list --json" ] || exit 1\n'
                                 f"echo {shlex.quote(nix)}\n")
@@ -2859,7 +2881,7 @@ def a_browser_command_runs_in_the_envs_session_and_browser_dir():
         assert config["browser"]["launchOptions"] == {"channel": "chrome", "headless": True}, config
         # the env, its labelled hosts, and Google Fonts, which the website editor's stylesheet imports
         assert config["network"]["allowedOrigins"] == [
-            BROWSER_URL, "http://wt_x_110526.*.localhost:2701",
+            BROWSER_URL, "http://wt_x_110526.*.localhost:2701", "http://127.0.0.1:8025",
             "https://fonts.googleapis.com", "https://fonts.gstatic.com",
         ], config
 
@@ -3067,16 +3089,23 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert pw_calls(root)[-1]["argv"] == ["-s=x", "--raw", "run-code", "--filename=PROJ-1_demo.run.js"], pw_calls(root)
         ran = (root / "run.js").read_text()
-        assert ran == (browser_dir / "PROJ-1_demo.run.js").read_text()
-        # one function of the page: the helpers called with the key, the env's URL and the WebM,
-        # then the scenario with them, the recording stopped whatever it did
+        # one function of the page: the helpers awaited with the key, the env's URL, the frame and
+        # its one pane, the origins a second pane is held to, no mail and no earlier part; then
+        # the scenario with them, the recording stopped whatever it did, the program and checks
+        # returned for a part that follows
         given = json.loads(re.search(r"\)\(page, (\{.*\})\);", ran).group(1))
-        assert given == {"key": "PROJ-1", "url": BROWSER_URL, "video": str(browser_dir / "PROJ-1_demo.webm")}, given
-        assert ran.startswith("async page => {\nconst demo = (\n") and DEMO_HELPERS.read_text().rstrip() in ran, ran[:200]
+        assert given == {
+            "key": "PROJ-1", "url": BROWSER_URL, "frame": {"width": 1280, "height": 720},
+            "panes": [{"width": 1280, "height": 720, "video": str(browser_dir / "PROJ-1_demo.webm")}],
+            "allowedOrigins": [BROWSER_URL, "http://wt_x_110526.*.localhost:2701", "http://127.0.0.1:8025",
+                               "https://fonts.googleapis.com", "https://fonts.gstatic.com"],
+            "mail": None, "state": None,
+        }, given
+        assert ran.startswith("async page => {\nconst demo = await (\n") and DEMO_HELPERS.read_text().rstrip() in ran, ran[:200]
         body = ran[ran.index("try {"):]
         # the scenario's trailing semicolon is dropped: it is an argument here
-        assert "return await (\nasync (page, demo) => {\n  await demo.start();\n}\n)(page, demo);" in body, body
-        assert body.rstrip().endswith("} finally {\nawait demo.stop();\n}\n}"), body
+        assert "await (\nasync (page, demo) => {\n  await demo.start();\n}\n)(page, demo);" in body, body
+        assert body.rstrip().endswith("} finally {\nawait demo.stop();\n}\nreturn demo.state();\n}"), body
         convert, sheet = ffmpeg_calls(root)
         assert convert[convert.index("-i") + 1] == "PROJ-1_demo.webm" and convert[-1] == "PROJ-1_demo.part.mp4", convert
         for words in (["-c:v", "libx264"], ["-movflags", "+faststart"], ["-an"]):
@@ -3087,27 +3116,30 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
         assert sheet[-1] == "PROJ-1_demo.png" and "tile=3x3" in sheet[sheet.index("-vf") + 1], sheet
         mp4 = browser_dir / "PROJ-1_demo.mp4"
         assert mp4.stat().st_size == 524288 and not (browser_dir / "PROJ-1_demo.part.mp4").exists()
-        assert proc.stdout.splitlines() == [f"VIDEO: {mp4}", "DURATION: 23 s", "SIZE: 0.50 MB",
+        assert proc.stdout.splitlines() == [f"VIDEO: {mp4}", "FRAME: 1280x720", "DURATION: 23 s", "SIZE: 0.50 MB",
                                             f"SHEET: {browser_dir / 'PROJ-1_demo.png'}"], proc.stdout
         assert "WARNING" not in proc.stderr, proc.stderr
+        # a take that worked keeps what it checked and drops the file it ran
+        assert json.loads((browser_dir / "PROJ-1_demo.state.json").read_text()) == {"program": None, "results": []}
+        assert not (browser_dir / "PROJ-1_demo.run.js").exists()
 
 
 @case
-def a_demo_over_90_seconds_is_kept_with_a_warning():
+def a_demo_over_3_minutes_is_kept_with_a_warning():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        cmd, env = browser_project(root, duration="97.3")
+        cmd, env = browser_project(root, duration="187.3")
         proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
-        assert proc.returncode == 0 and "DURATION: 97 s" in proc.stdout, proc.stdout + proc.stderr
-        assert "WARNING: 97 s is over the 90 s target" in proc.stderr, proc.stderr
+        assert proc.returncode == 0 and "DURATION: 187 s" in proc.stdout, proc.stdout + proc.stderr
+        assert "WARNING: 187 s is over the 3 min target" in proc.stderr, proc.stderr
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        cmd, env = browser_project(root, duration="90.4")
+        cmd, env = browser_project(root, duration="180.4")
         assert "WARNING" not in record(root, env, cmd, "x", "record", "s.js", "PROJ-1").stderr
 
 
 @case
-def a_scenario_that_throws_or_records_nothing_exits_1_and_keeps_the_video_there():
+def a_scenario_that_records_nothing_exits_1_and_keeps_the_video_there():
     for stub in ({"STUB_RUN_RC": "1"}, {"STUB_NO_VIDEO": "1"}):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -3120,6 +3152,70 @@ def a_scenario_that_throws_or_records_nothing_exits_1_and_keeps_the_video_there(
             # no conversion of a WebM an earlier take left, and that take's mp4 stands
             assert len(ffmpeg_calls(root)) == 2 and (browser_dir / "PROJ-1_demo.mp4").exists(), ffmpeg_calls(root)
             assert not (browser_dir / "PROJ-1_demo.webm").exists() or stub == {"STUB_RUN_RC": "1"}
+            assert (browser_dir / "PROJ-1_demo.run.js").exists() and not (browser_dir / "PROJ-1_demo.failed.mp4").exists()
+
+
+@case
+def a_take_that_stops_on_a_failed_check_is_kept_as_the_failed_video_and_goes_nowhere():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        browser_dir = root / ".worktrees/_env/x/browser"
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        proc = record(root, {**env, "STUB_RUN_RC": "1", "STUB_VIDEO_ON_FAIL": "1"}, cmd, "x", "record", "s.js", "PROJ-1")
+        out = proc.stdout + proc.stderr
+        assert proc.returncode == 1 and "DEMO CHECK FAILED" in proc.stderr, out
+        failed = browser_dir / "PROJ-1_demo.failed.mp4"
+        assert f"FAILED_VIDEO: {failed}" in proc.stdout and failed.exists(), out
+        assert ffmpeg_calls(root)[-1][-1] == "PROJ-1_demo.failed.mp4", ffmpeg_calls(root)
+        # the take before it stands, the scenario as it ran stays for its line numbers, no VIDEO line
+        assert (browser_dir / "PROJ-1_demo.mp4").exists() and (browser_dir / "PROJ-1_demo.run.js").exists()
+        assert "VIDEO: " not in proc.stdout.replace("FAILED_VIDEO: ", ""), proc.stdout
+        # the next take starts clean
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        assert not failed.exists()
+
+
+@case
+def with_records_the_second_users_session_beside_the_first_at_1920x1080():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        browser_dir = root / ".worktrees/_env/x/browser"
+        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        saves = [c["argv"] for c in pw_calls(root) if "state-save" in c["argv"]]
+        assert saves == [["-s=x-buyer", "state-save", "PROJ-1_demo.with.json"]], saves
+        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
+        assert given["frame"] == {"width": 1920, "height": 1080}, given
+        first, second = given["panes"]
+        assert first == {"width": 960, "height": 1080, "video": str(browser_dir / "PROJ-1_demo.webm")}, first
+        # the second user's login, as their session saved it: no password anywhere
+        assert second["video"] == str(browser_dir / "PROJ-1_demo.b.webm") and (second["width"], second["height"]) == (960, 1080)
+        assert second["storageState"]["cookies"][0]["value"] == "x-buyer", second
+        convert = ffmpeg_calls(root)[0]
+        inputs = [convert[i + 1] for i, a in enumerate(convert) if a == "-i"]
+        assert inputs == ["PROJ-1_demo.webm", "PROJ-1_demo.b.webm"], convert
+        graph = convert[convert.index("-filter_complex") + 1]
+        assert "hstack=inputs=2" in graph and "pad=960:1080" in graph and "format=yuv420p" in graph, graph
+        assert "FRAME: 1920x1080" in proc.stdout, proc.stdout
+        # the saved login and the file that held it are gone
+        assert not (browser_dir / "PROJ-1_demo.with.json").exists() and not (browser_dir / "PROJ-1_demo.run.js").exists()
+
+
+@case
+def with_names_an_open_session_of_another_user():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        for args, word in ((["--with"], "--with takes the label"), (["--with", "Buyer"], "--with takes the label"),
+                           (["--with", "buyer"], "session x-buyer is not open")):
+            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", *args)
+            assert proc.returncode == 2 and word in proc.stderr, (args, proc.stderr)
+            assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
+        proc = record(root, env, cmd, "x", "--as", "buyer", "record", "s.js", "PROJ-1", "--with", "buyer")
+        assert proc.returncode == 2 and "names the other session" in proc.stderr, proc.stderr
 
 
 @case
@@ -3131,15 +3227,34 @@ def append_adds_another_sessions_part_to_the_video_there():
         refused = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append")
         assert refused.returncode == 2 and "record the first part without it" in refused.stderr, refused.stderr
         assert not pw_calls(root), pw_calls(root)
-        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        state = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": []}]}'
+        assert record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
         proc = record(root, env, cmd, "x", "--as", "approver", "record", "s.js", "PROJ-1", "--append")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert pw_calls(root)[-1]["argv"][0] == "-s=x-approver", pw_calls(root)
+        # the part carries on the program and the checks of the part before
+        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
+        assert given["state"] == json.loads(state), given["state"]
         join = ffmpeg_calls(root)[-2]
         assert join[join.index("-f") + 1] == "concat" and join[join.index("-c") + 1] == "copy" \
             and join[-1] == "PROJ-1_demo.joined.mp4", join
         assert not list(browser_dir.glob("PROJ-1_demo.part*")) and not (browser_dir / "PROJ-1_demo.joined.mp4").exists()
         assert f"VIDEO: {browser_dir / 'PROJ-1_demo.mp4'}" in proc.stdout, proc.stdout
+
+
+@case
+def a_side_by_side_part_after_a_one_pane_one_makes_the_file_1920x1080():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer", "--append")
+        assert proc.returncode == 0 and "FRAME: 1920x1080" in proc.stdout, proc.stdout + proc.stderr
+        join = ffmpeg_calls(root)[-2]
+        graph = join[join.index("-filter_complex") + 1]
+        assert [join[i + 1] for i, a in enumerate(join) if a == "-i"] == ["PROJ-1_demo.mp4", "PROJ-1_demo.part.mp4"], join
+        assert graph.count("scale=1920:1080") == 2 and "concat=n=2:v=1:a=0" in graph and "-c" not in join, join
 
 
 @case
@@ -3181,19 +3296,112 @@ def record_without_its_recorder_or_converter_exits_5():
             assert subprocess.run([*cmd, "x", "snapshot"], capture_output=True, env=env).returncode == 0
 
 
+MAILBOX_SCENARIO = "async (page, demo) => {\n  await demo.start();\n  await demo.mailbox({ to: 'a@example.com' });\n};\n"
+
+
+class FakeMailpit:
+    """An HTTP server on a free loopback port that answers Mailpit's /api/v1/info and logs
+    every request line (method and path) to `requests`."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        requests = self.requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _answer(self):
+                requests.append(f"{self.command} {self.path}")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"Version": "test"}')
+
+            do_GET = do_DELETE = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@case
+def a_scenario_that_opens_the_mailbox_needs_the_envs_mail_in_mailpit():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        tag_file = root / ".worktrees/_env/x/mail_tag"
+        # wt-start did not point the env's mail at Mailpit
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", scenario=MAILBOX_SCENARIO)
+        assert proc.returncode == 5 and "does not go to Mailpit" in proc.stderr, proc.stderr
+        # it did, and Mailpit does not answer
+        tag_file.write_text("wt_x_110526")
+        dead = socket_free_port()
+        proc = record(root, {**env, "WT_MAILPIT_URL": f"http://127.0.0.1:{dead}"}, cmd, "x", "record", "s.js", "PROJ-1",
+                      scenario=MAILBOX_SCENARIO)
+        assert proc.returncode == 5 and "Mailpit does not answer" in proc.stderr, proc.stderr
+        assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
+        # it answers: the scenario gets the mailbox and the env's tag
+        mailpit = FakeMailpit()
+        try:
+            proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
+                          scenario=MAILBOX_SCENARIO)
+        finally:
+            mailpit.close()
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
+        assert given["mail"] == {"url": mailpit.url, "api": mailpit.url, "tag": "wt_x_110526"}, given["mail"]
+        assert mailpit.url in given["allowedOrigins"], given["allowedOrigins"]
+        # untagged mail (a Mailpit without SMTP AUTH) is mail all the same
+        tag_file.write_text("")
+        mailpit = FakeMailpit()
+        try:
+            proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
+                          scenario=MAILBOX_SCENARIO)
+        finally:
+            mailpit.close()
+        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
+        assert proc.returncode == 0 and given["mail"]["tag"] == "", (proc.stderr, given["mail"])
+
+
+def socket_free_port():
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@case
+def the_mailpit_ui_is_a_url_of_the_env():
+    for url, rc in (("http://127.0.0.1:8025/view/abc", 0), ("http://127.0.0.1:8026/", 2),
+                    ("http://127.0.0.1:8025.evil.example/", 2)):
+        code, _out, err, calls = run_browser(["x", "goto", url])
+        assert code == rc, (url, code, err)
+        assert bool(calls) == (rc == 0), (url, calls)
+
+
 @case
 def the_demo_helpers_and_the_reference_scenario_fit_what_record_composes():
     helpers, scenario = DEMO_HELPERS.read_text(), DEMO_SCENARIO.read_text()
     code = lambda text: "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
     # one function expression each, no statement after it
-    assert code(helpers).lstrip().startswith("(page, env) => {") and code(helpers).rstrip().endswith("}"), helpers[:200]
+    assert code(helpers).lstrip().startswith("async (page, env) => {") and code(helpers).rstrip().endswith("}"), helpers[:200]
     assert code(scenario).lstrip().startswith("async (page, demo) => {") and code(scenario).rstrip().endswith("}")
-    # the demo format, and the title card's three parts
-    assert "path: env.video, size: { width: 1280, height: 720 }, fps: 25" in helpers
-    assert "`${env.key} ${title}`" in helpers and "`Shown as: ${role} (test copy)`" in helpers
-    for name in ("start", "stop", "title", "caption", "callout", "step"):
+    # each pane recorded at its size, 25 fps, from the env record composes
+    assert "path: p.video, size: { width: p.width, height: p.height }, fps: 25" in helpers
+    for name in ("start", "stop", "title", "program", "begin", "caption", "callout", "step", "expect", "mailbox", "summary"):
         assert f"async {name}(" in helpers, name
-        assert name in ("stop", "caption") or f"demo.{name}(" in scenario, name
+        assert name in ("stop", "caption", "callout", "mailbox") or f"demo.{name}(" in scenario, name
+    # a style="..." holds no double quote: the font list once cut every style after it
+    assert '"Segoe' not in helpers and "'Segoe UI'" in helpers
+    # stop() removes every overlay the take left: the page keeps them across navigations
+    stop = helpers[helpers.index("async stop() {"):helpers.index("async title(")]
+    assert "live" in stop and "hideActions" in stop, stop
     # the scenario starts on the env and never logs in
     assert "demo.url + '/web'" in scenario and "password" not in code(scenario) and "screencast" not in code(scenario)
 
@@ -3214,6 +3422,347 @@ def wt_stop_closes_the_envs_browser_sessions_before_it_removes_the_env():
         assert proc.returncode == 0 and "STATUS: removed (x)" in proc.stdout, proc.stdout + proc.stderr
         assert pw_calls(root)[-1]["argv"] == ["-s=x", "close-all"], pw_calls(root)
         assert not (root / ".worktrees/_env/x").exists()
+
+
+
+
+@case
+def a_mailbox_call_in_a_comment_needs_no_mailpit():
+    # the reference scenario carries two, and every scenario starts as a copy of it
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        scenario = "async (page, demo) => {\n  await demo.start();\n  //   await demo.mailbox({ to: 'a@example.com' });\n};\n"
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", scenario=scenario)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", scenario=MAILBOX_SCENARIO)
+        assert proc.returncode == 5, proc.stderr
+
+
+@case
+def what_a_take_writes_is_its_owners_alone():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        browser_dir = root / ".worktrees/_env/x/browser"
+        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
+        # a run file an earlier take left, readable by others: written anew, not over it
+        browser_dir.mkdir(parents=True)
+        (browser_dir / "PROJ-1_demo.run.js").write_text("old")
+        (browser_dir / "PROJ-1_demo.run.js").chmod(0o664)
+        proc = record(root, {**env, "STUB_RUN_RC": "1", "STUB_VIDEO_ON_FAIL": "1"}, cmd, "x", "record", "s.js", "PROJ-1",
+                      "--with", "buyer")
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        # the failed take keeps the file it ran, which holds the second login: 0600; the saved login is gone
+        assert (browser_dir / "PROJ-1_demo.run.js").stat().st_mode & 0o077 == 0
+        assert not (browser_dir / "PROJ-1_demo.with.json").exists()
+        # a composer that fails (a broken state of an earlier part) leaves no saved login either
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer").returncode == 0
+        (browser_dir / "PROJ-1_demo.state.json").write_text("not json")
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer", "--append")
+        assert proc.returncode != 0 and not (browser_dir / "PROJ-1_demo.with.json").exists(), proc.stderr
+
+
+@case
+def a_part_that_fails_to_join_leaves_the_checks_as_they_were():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        browser_dir = root / ".worktrees/_env/x/browser"
+        first = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": [{"ok": true}]}]}'
+        assert record(root, {**env, "STUB_STATE": first}, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        ffmpeg = root / ".nix-profile/libexec/wt-browser/ffmpeg"
+        ffmpeg.write_text(ffmpeg.read_text() + 'if "concat" in sys.argv:\n    sys.exit(1)\n')
+        second = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": [{"ok": true}, {"ok": true}]}]}'
+        proc = record(root, {**env, "STUB_STATE": second}, cmd, "x", "record", "s.js", "PROJ-1", "--append")
+        assert proc.returncode == 1 and "could not append" in proc.stderr, proc.stderr
+        assert json.loads((browser_dir / "PROJ-1_demo.state.json").read_text()) == json.loads(first)
+
+
+# --- session mail: Mailpit (wt-mail.sh) and the cron allow-list (wt-crons.sh) ---
+
+MAIL_SRC = SRC.with_name("wt-mail.sh")
+CRONS_SRC = SRC.with_name("wt-crons.sh")
+
+
+@case
+def a_session_runs_one_cron_thread_and_falls_back_to_mailpits_smtp():
+    options = conf(render())
+    assert options["max_cron_threads"] == "1", options
+    assert options["smtp_server"] == "${WT_MAILPIT_SMTP%:*}" and options["smtp_port"] == "${WT_MAILPIT_SMTP##*:}", options
+
+
+@case
+def wt_start_points_the_mail_at_mailpit_after_the_restore_and_before_the_restart():
+    text = render()
+    call = text.index('bash "$WT_SCRIPT_DIR/wt-mail.sh" "$SLUG"')
+    assert text.index('bash "$WT_SCRIPT_DIR/wt-restore.sh"') < call < text.index("systemctl --user restart"), \
+        "the mail server is set on the restored DB, before the service starts on it"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and (root / "mail.log").read_text() == "wt-mail.sh x\n", out
+        rc, out, _conf = run_wt_start(root, argv=("y", "--vanilla"))
+        assert rc == 0 and (root / "mail.log").read_text().splitlines()[-1] == "wt-mail.sh y", out
+
+
+@case
+def wt_stop_deletes_the_envs_mail_with_the_env_and_keeps_it_with_a_dirty_one():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env, _events = env_repo_stop_project(root)
+        (root / ".worktrees/_envrepo/x/wip.txt").write_text("not committed\n")
+        run = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+        assert run.returncode == 0 and "DIRTY-kept" in run.stdout and not (root / "mail.log").exists(), run.stdout
+        (root / ".worktrees/_envrepo/x/wip.txt").unlink()
+        run = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+        assert run.returncode == 0 and "STATUS: removed (x)" in run.stdout, run.stdout + run.stderr
+        assert (root / "mail.log").read_text() == "wt-mail.sh x --clean\n"
+
+
+@case
+def the_session_unit_keeps_the_crons_to_the_allow_list_before_every_start():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env, _repo, _events = bootstrap_project(root)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        unit = (root / ".config/systemd/user/odoo-wt@.service").read_text().splitlines()
+        # the main checkout's script, run by the system's bash: the unit's PATH is the profile's,
+        # and a bash of a nix store path would go with a garbage collection
+        main = root / ".claude/skills/worktree-env/scripts/wt-crons.sh"
+        bash = next(b for b in ("/usr/bin/bash", "/bin/bash", "/run/current-system/sw/bin/bash") if os.access(b, os.X_OK))
+        pre = f"ExecStartPre={bash} {main} %i"
+        assert pre in unit and unit.index(pre) < next(i for i, l in enumerate(unit) if l.startswith("ExecStart=")), unit
+        # never a worktree's script: the unit serves every session and outlives a worktree
+        main.unlink()
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        assert proc.returncode == 1 and f"ERROR: {main} is missing" in proc.stderr, proc.stderr
+        assert pre in (root / ".config/systemd/user/odoo-wt@.service").read_text().splitlines()
+
+
+class FakeSmtp:
+    """An SMTP server on a free loopback port that greets, answers EHLO (with AUTH when `auth`)
+    and QUIT, and nothing else."""
+
+    def __init__(self, auth):
+        import socketserver
+        import threading
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b"220 fake ESMTP\r\n")
+                for line in self.rfile:
+                    verb = line.split(b" ")[0].strip().upper()
+                    if verb == b"EHLO":
+                        self.wfile.write(b"250-fake\r\n" + (b"250-AUTH LOGIN PLAIN\r\n" if auth else b"") + b"250 HELP\r\n")
+                    elif verb == b"QUIT":
+                        self.wfile.write(b"221 bye\r\n")
+                        return
+                    else:
+                        self.wfile.write(b"502 no\r\n")
+
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.address = f"127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def mail_project(root, binary=False, unit=False, active=True, nix=None):
+    """Lay out a project at `root` with the rendered wt-common.sh and wt-mail.sh and an env `x`
+    (DB wt_x_110526). psql and systemctl are stubs logging to root/events (psql its -v values and
+    the SQL it reads); a mailpit binary sits in the default profile's libexec when `binary`, the
+    user unit exists when `unit`; `systemctl is-active` answers `active`; `nix profile list`
+    prints `nix`. Returns the command and its environment."""
+    scripts, bin_dir, env_dir = root / "scripts", root / "bin", root / ".worktrees/_env/x"
+    for d in (scripts, bin_dir, env_dir):
+        d.mkdir(parents=True)
+    (env_dir / "db").write_text("wt_x_110526\n")
+    (scripts / "wt-common.sh").write_text(render_script(COMMON_SRC))
+    shutil.copy(MAIL_SRC, scripts / "wt-mail.sh")
+    events = root / "events"
+    stubs = {
+        "psql": f'printf "psql %s\\n" "$*" >> {events}\ncat >> {events}\n',
+        "systemctl": f'echo "systemctl $*" >> {events}\n'
+                     f'[ "$2" != is-active ] || exit {0 if active else 3}\n',
+        "nix": f"echo {shlex.quote(nix or '[]')}\n",
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{body}")
+        (bin_dir / name).chmod(0o755)
+    if binary:
+        libexec = root / ".nix-profile/libexec/wt-browser"
+        libexec.mkdir(parents=True)
+        (libexec / "mailpit").write_text("#!/usr/bin/env bash\n")
+        (libexec / "mailpit").chmod(0o755)
+    if unit:
+        (root / ".config/systemd/user").mkdir(parents=True)
+        (root / ".config/systemd/user/mailpit.service").write_text("[Service]\nExecStart=/old/mailpit\n")
+    env = {"HOME": str(root), "WT_TEST_PROJECT_DIR": str(root), "PATH": f"{bin_dir}:/usr/bin:/bin"}
+    return ["bash", str(scripts / "wt-mail.sh"), "x"], env
+
+
+def run_mail(root, *args, extra_env=None, **project):
+    cmd, env = mail_project(root, **project)
+    proc = subprocess.run([*cmd, *args], capture_output=True, text=True, env={**env, **(extra_env or {})}, timeout=60)
+    events = (root / "events").read_text() if (root / "events").exists() else ""
+    return proc, events
+
+
+@case
+def without_mailpit_installed_the_envs_mail_stays_blocked_and_the_install_is_named():
+    for nix, install in (('{"elements":{"session-browser":{}}}', "nix profile upgrade --refresh session-browser"),
+                         ("{}", "nix profile add github:okolovmark/nixodoo-copier-template#session-browser")):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            proc, events = run_mail(root, nix=nix)
+            assert proc.returncode == 0 and "Mailpit is not installed" in proc.stderr and install in proc.stderr, proc.stderr
+            assert "stays blocked" in proc.stderr and "psql" not in events and "systemctl" not in events, events
+            assert not (root / ".worktrees/_env/x/mail_tag").exists()
+            assert not (root / ".config/systemd/user/mailpit.service").exists()
+
+
+@case
+def the_first_start_writes_the_machines_mailpit_unit_and_a_later_one_leaves_it():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        # nothing answers on 127.0.0.1:1025 here: the unit is written, the mail stays blocked
+        proc, events = run_mail(root, binary=True)
+        unit = (root / ".config/systemd/user/mailpit.service").read_text()
+        assert ("ExecStart=%h/.nix-profile/libexec/wt-browser/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 "
+                "--database %S/mailpit/mailpit.db --smtp-auth-accept-any --smtp-auth-allow-insecure --tags-username") in unit, unit
+        assert "StateDirectory=mailpit" in unit and "WantedBy=default.target" in unit, unit
+        assert events.splitlines()[:3] == ["systemctl --user daemon-reload", "systemctl --user enable -q mailpit.service",
+                                           "systemctl --user is-active -q mailpit.service"], events
+        assert proc.returncode == 0 and "does not answer on 127.0.0.1:1025" in proc.stderr and "psql" not in events
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        # another project wrote it already: kept as it is, started when it is not running
+        proc, events = run_mail(root, binary=True, unit=True, active=False)
+        assert (root / ".config/systemd/user/mailpit.service").read_text() == "[Service]\nExecStart=/old/mailpit\n"
+        assert "daemon-reload" not in events and "systemctl --user start mailpit.service" in events, events
+
+
+@case
+def a_mailpit_with_smtp_auth_tags_the_envs_mail_with_its_db():
+    for auth, login, line in ((True, "wt_x_110526", 'tag:"wt_x_110526"'), (False, "", "untagged")):
+        smtp = FakeSmtp(auth)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                # a shared test server's own Mailpit: no unit here
+                proc, events = run_mail(root, extra_env={"WT_MAILPIT_SMTP": smtp.address,
+                                                         "WT_MAILPIT_URL": "http://mail.example.lan:8025"})
+                assert proc.returncode == 0, proc.stdout + proc.stderr
+                host, port = smtp.address.split(":")
+                assert f"-v host={host} -v port={port} -v login={login}" in events, events
+                assert "WHERE active AND name <> 'Mailpit (session)'" in events and "INSERT INTO ir_mail_server" in events
+                assert "systemctl" not in events and not (root / ".config/systemd/user/mailpit.service").exists()
+                assert (root / ".worktrees/_env/x/mail_tag").read_text() == login
+                assert f"MAIL: http://mail.example.lan:8025 ({line}" in proc.stdout, proc.stdout
+        finally:
+            smtp.close()
+
+
+@case
+def clean_deletes_the_envs_tagged_mail_and_nothing_else():
+    mailpit = FakeMailpit()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = mail_project(root)
+            env["WT_MAILPIT_URL"] = mailpit.url
+            # no tag recorded (blocked or untagged mail): nothing to delete
+            assert subprocess.run([*cmd, "--clean"], env=env, capture_output=True).returncode == 0
+            (root / ".worktrees/_env/x/mail_tag").write_text("")
+            assert subprocess.run([*cmd, "--clean"], env=env, capture_output=True).returncode == 0
+            assert mailpit.requests == [], mailpit.requests
+            (root / ".worktrees/_env/x/mail_tag").write_text("wt_x_110526")
+            assert subprocess.run([*cmd, "--clean"], env=env, capture_output=True).returncode == 0
+            assert mailpit.requests == ["DELETE /api/v1/search?query=tag%3A%22wt_x_110526%22"], mailpit.requests
+    finally:
+        mailpit.close()
+    # Mailpit gone: the stop goes on
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = mail_project(root)
+        (root / ".worktrees/_env/x/mail_tag").write_text("wt_x_110526")
+        proc = subprocess.run([*cmd, "--clean"], capture_output=True, text=True,
+                              env={**env, "WT_MAILPIT_URL": f"http://127.0.0.1:{socket_free_port()}"})
+        assert proc.returncode == 0 and "stays in Mailpit" in proc.stderr, proc.stderr
+
+
+CRON_FIXTURE = """
+CREATE TEMP TABLE ir_cron (id int PRIMARY KEY, active bool, interval_number int, interval_type varchar,
+                           nextcall timestamp);
+CREATE TEMP TABLE ir_model_data (model varchar, module varchar, name varchar, res_id int);
+INSERT INTO ir_cron VALUES (1, true, 1, 'days', '2026-01-01'), (2, false, 1, 'hours', '2030-01-01'),
+                           (3, true, 1, 'hours', '2026-01-01'), (4, false, 5, 'minutes', '2026-01-01');
+INSERT INTO ir_model_data VALUES ('ir.cron', 'base', 'autovacuum_job', 1),
+                                 ('ir.cron', 'mail', 'ir_cron_mail_scheduler_action', 2),
+                                 ('ir.cron', 'acme', 'sync_api', 3), ('ir.cron', 'acme', 'digest', 4);
+"""
+
+
+@case
+def the_cron_allow_list_creates_every_new_cron_inactive():
+    sql = re.search(r"<<'SQL'\n(.*?\n)SQL\n", CRONS_SRC.read_text(), re.S).group(1)
+    psql = ["psql", "-X", "-h", "localhost", "-p", str(BASE["postgres_port"]), "-U", BASE["db_user"], "-d", "postgres"]
+    env = {**os.environ, "PGPASSWORD": BASE["db_password"], "PGCONNECT_TIMEOUT": "3"}
+    probe = shutil.which("psql") and subprocess.run([*psql, "-c", "SELECT 1"], capture_output=True, text=True, env=env)
+    if not probe or probe.returncode:
+        raise Skip(f"no PostgreSQL on localhost:{BASE['postgres_port']}")
+    # one transaction rolled back: temp tables in place of the session's, and the function and
+    # trigger the script makes, gone with it
+    checks = """
+SELECT 'after', string_agg(id || ':' || active || ':' || interval_number || interval_type, ' ' ORDER BY id) FROM ir_cron;
+SELECT 'mail_next_soon', nextcall <= (now() AT TIME ZONE 'UTC') + interval '1 minute' FROM ir_cron WHERE id = 2;
+UPDATE ir_cron SET active = true WHERE id IN (3, 4);
+INSERT INTO ir_cron VALUES (5, true, 1, 'days', '2026-01-01');
+SELECT 'reactivated', string_agg(id || ':' || active, ' ' ORDER BY id) FROM ir_cron;
+UPDATE ir_cron SET active = false WHERE id = 1;
+UPDATE ir_cron SET active = true WHERE id = 1;
+SELECT 'allowed_back', active FROM ir_cron WHERE id = 1;
+"""
+    proc = subprocess.run([*psql, "-tA", "-F", " ", "-v", "ON_ERROR_STOP=1"],
+                          input="BEGIN;\n" + CRON_FIXTURE + sql + checks + "ROLLBACK;\n",
+                          capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    rows = dict(line.split(" ", 1) for line in proc.stdout.splitlines() if " " in line)
+    assert rows["after"] == "1:true:1days 2:true:1minutes 3:false:1hours 4:false:5minutes", rows
+    assert rows["mail_next_soon"] == "t", rows
+    # a module's new cron comes in off; one switched on afterwards (Settings, a test) stays on
+    assert rows["reactivated"] == "1:true 2:true 3:true 4:true 5:false", rows
+    assert rows["allowed_back"] == "t", rows
+
+
+@case
+def wt_crons_runs_from_the_units_bare_path_and_skips_a_db_not_there_yet():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        scripts, bin_dir = root / "scripts", root / "bin"
+        for d in (scripts, bin_dir, root / ".worktrees/_env/x"):
+            d.mkdir(parents=True)
+        (root / ".worktrees/_env/x/db").write_text("wt_x_110526\n")
+        (scripts / "wt-common.sh").write_text(render_script(COMMON_SRC))
+        shutil.copy(CRONS_SRC, scripts / "wt-crons.sh")
+        sql = root / "sql"
+        (bin_dir / "psql").write_text(f'#!/bin/sh\ncase "$*" in *pg_database*) [ -e {root}/db_there ] && echo 1 ;; '
+                                      f'*) cat > {sql} ;; esac\n')
+        (bin_dir / "psql").chmod(0o755)
+        # the unit's environment: its profile on PATH, followed by a literal $PATH
+        env = {"HOME": str(root), "WT_TEST_PROJECT_DIR": str(root), "PATH": f"{bin_dir}:$PATH"}
+        bash = shutil.which("bash")
+        proc = subprocess.run([bash, str(scripts / "wt-crons.sh"), "x"], capture_output=True, text=True, env=env)
+        assert proc.returncode == 0 and "no database wt_x_110526 yet" in proc.stdout and not sql.exists(), proc
+        (root / "db_there").touch()
+        proc = subprocess.run([bash, str(scripts / "wt-crons.sh"), "x"], capture_output=True, text=True, env=env)
+        assert proc.returncode == 0 and "wt_x_110526 runs autovacuum and the mail queue" in proc.stdout, proc
+        assert "CREATE TRIGGER wt_session_cron_guard" in sql.read_text()
 
 
 if __name__ == "__main__":

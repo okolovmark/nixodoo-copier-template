@@ -1154,20 +1154,24 @@ question, recommend yes for a UI-visible change, no for a backend-only one). On
 record it in this session's env. **Do NOT delegate**: the scenario is written from the
 path this session validated.
 
-The demo is a second, scripted pass: a scenario replays the validated path with the
-recording on. Tool and commands: worktree-env skill, "The session browser" and
-"Recording a demo".
+The demo is a recorded scenario test, a second, scripted pass after the gate: the task's
+UI test cases played as a user does them, each expected result checked where the user
+sees it (black box: the screen and the mailbox, never RPC or the database). Tool and
+commands: worktree-env skill, "The session browser", "Recording a demo" and "Mail".
 
 | | |
 |---|---|
-| Shows | the task's UI test cases, in the order a user meets them |
+| Shows | the task's UI test cases, in the order a user meets them; a case the UI cannot show (backend, access rules through `with_user`, automated tests) is left out of the video |
+| Opening | the title card: task key and title, "Recorded on a test copy" (`demo.title`); then the program card (`demo.program`): why, in one line (the task's goal); who (each role · the user in frame); the steps, one per UI test case (its name), each with its expected result (its `expected_results`), in plain English |
+| Steps | `demo.begin(n)` for each: "Step n/N · role" in the corner |
+| Checks | every step's expected result checked on screen (`demo.expect`) or in the recipient's mailbox (`demo.mailbox`): "Expected: … · On screen: … ✓" |
+| Closing | the summary card: each step with its checks, expected against what was on screen, ✓, and "N of N expectations met" (`demo.summary`); a failed take ends on it too, "Stopped at step n" |
 | User in frame | a user who holds the role the test case names: the task's requester when they hold it, else an active user who does. A test case about admin settings runs as admin. Role not named in the test case: ask the user, never guess |
-| Two roles | each part under its own user, in that user's session; every part opens with the title card |
-| Opening | the title card: task key and title, the role, "test copy" (`demo.title`) |
+| Two roles | side by side, both live (`record --with <label>`): 1920x1080, the acting pane framed. A third role: a part of its own on the end (`--append`) |
 | Captions | English, non-technical, at the bottom of the frame (`demo.step`, `demo.caption`); a callout on the element a step is about (`demo.callout`); the cursor shows by itself |
 | Left in frame | the "This database is neutralized." banner, placeholder app icons |
-| Format | `<TASK-KEY>_demo.mp4`: H.264, 1280x720, 25 fps; target under 90 s |
-| Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, sheet, snapshots): they go with the env |
+| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 (1920x1080 side by side); target under 3 min |
+| Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, sheet, snapshots, a failed take): they go with the env |
 
 **Step 1: The user in frame**
 
@@ -1181,12 +1185,19 @@ other file{% if tickets_mcp == 'odoo' %}, the ticket{% endif %}{% if status_mcp 
 **Step 2: Write the scenario**
 
 Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` to
-`.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and replace its steps with the
-validated path, using the locators that worked in Check 2.
+`.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and replace its program and steps with
+the validated path, using the locators that worked in Check 2.
 
+- The program comes from the task's UI test cases (Check 6 read them):
+  one step per case, its expected result rewritten in plain English, the role from its
+  steps. A case that names no role: ask the user, never guess.
+- Each step ends in a check of its expected result: what the user sees, never RPC or the
+  database. Mail a step sends is checked in the recipient's mailbox (`demo.mailbox`), "no
+  mail goes out" too (`none: true`).
 - The scenario prepares its own starting data before `demo.start()` (through the UI, or
   `page.request.post` to the session's RPC as the logged-in user), so a second take needs
-  nothing an earlier one left.
+  nothing an earlier one left; what a check reads (a recipient's address, a name) is new
+  to the take.
 - Steps, captions, callouts and pauses: one caption per thing the viewer should notice,
   in the words of the people who asked for the change.
 
@@ -1195,23 +1206,36 @@ validated path, using the locators that worked in Check 2.
 ```bash
 B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
 bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY>
-# a second role's part, in that user's session, added to the same file:
+# two roles side by side: the second one logged in its own session (--as <label>)
+bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY> --with <label>
+# a third role's part, in that user's session, added to the same file:
 bash "$B" <slug> --as <label> record <part2.js> <TASK-KEY> --append
 ```
 
-Read the `SHEET:` image it prints (nine frames across the video): the title card, every
-step and its caption are there, and nothing the task is not about. A scenario that fails
-is fixed and recorded again; past 90 s, cut steps or pauses.
+Read the `SHEET:` image it prints (nine frames across the video): the title card, the
+program, every step with its check and caption, the summary, and nothing the task is not
+about. Past 3 min, cut steps or pauses.
 
-**The tool cannot run** (exit 5 from `open` or `record`), or the recording still fails
-after the scenario was fixed twice: report "Demo video: skipped (<reason>)" and go to Phase 6.
+**A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
+Read the failed take's last frames, then decide which side is wrong. The change: mark the
+case `failed` with the take's finding in `comments`{% if tickets_mcp == 'odoo' %} (per `odoo-tickets`){% endif %}, run a fix round as the QC
+gate does (a fresh `dev` agent, then the whole gate again), and record again after it. The
+scenario (a locator, a wait, a wrong reading of the case): fix it and record again. The
+failed take goes nowhere. A scenario that breaks off for another reason is fixed and
+recorded again.
+
+**The tool cannot run** (exit 5 from `open` or `record`, Mailpit not answering a scenario
+that opens the mailbox included), or the recording still fails after the scenario was
+fixed twice: report "Demo video: skipped (<reason>)" and go to Phase 6.
 No GIF and no recording in another browser replaces it.
 
 {% if tickets_mcp == 'odoo' %}
 **Step 4: Attach the video to the task over the {{ odoo_channel }}**
 
 Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the task, then
-`message_post` an internal note describing the demo with `attachment_ids` pointing at it.
+`message_post` an internal note describing the demo with `attachment_ids` pointing at it:
+who takes part, and each step with its expected result and ✓, as the summary card has
+them.
 
 {% if odoo_mcp_server %}
 - **The upload fails**: report it with the file's path; the file stays in the env folder
@@ -1239,15 +1263,16 @@ Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the 
 - **Teams**: a message about the demo carries the link to the task, never the file.
 {% endif %}
 
-Report: "Demo video: attached" · "Demo video: skipped (<reason>)" · "Demo video: not
-attached (<why>), file at <path>".
+Report: "Demo video: attached (N of N expectations met)" · "Demo video: skipped (<reason>)" ·
+"Demo video: not attached (<why>), file at <path>".
 {% else %}
 **Step 4: Hand the video over**
 
 Tell the user where `<TASK-KEY>_demo.mp4` is so they can attach it wherever the work is
 tracked. Never on the GitHub PR: the frames show data of the production copy.
 
-Report: "Demo video: recorded, at <path>" · "Demo video: skipped (<reason>)".
+Report: "Demo video: recorded (N of N expectations met), at <path>" · "Demo video: skipped
+(<reason>)".
 {% endif %}
 
 ---

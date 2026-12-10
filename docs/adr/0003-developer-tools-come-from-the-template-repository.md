@@ -23,7 +23,8 @@ own flake:
   and `ruff`, which the project's own hooks run from that profile.
 - **The session browser is a second package of this flake**, `session-browser`, outside
   `nixodoo-tools`: the pinned playwright-cli, its node, Playwright's recording ffmpeg and an
-  ffmpeg for the mp4, which worktree-env's `wt-browser.sh` drives. Only a project with worktree
+  ffmpeg for the mp4, which worktree-env's `wt-browser.sh` drives, and Mailpit, the mailbox
+  `wt-mail.sh` runs once per machine for every session env's mail. Only a project with worktree
   envs uses it, so the tools profile does not carry it; installed once per machine, it serves
   every such project instead of being built into each one's `dev-server`.
 - **git stays on the system** (2.31 or later): it clones the template and the project before

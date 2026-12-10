@@ -52,18 +52,25 @@ PORT_MAX={{ (odoo_major | int + 11) * 100 + 99 }}
 # test server sets e.g.
 #   WT_DB_HOST=10.0.0.5  WT_DB_PORT=5432  WT_DB_PASSWORD=...
 #   WT_HTTP_INTERFACE=0.0.0.0  WT_HOST_SUFFIX=odoo1.example.lan
-# so sessions use that postgres and are browsed from the LAN. WT_HOST_SUFFIX must
-# resolve at any depth (a wildcard record) to this host, as *.localhost does locally.
+#   WT_MAILPIT_SMTP=10.0.0.7:1025  WT_MAILPIT_URL=http://mail.example.lan:8025
+# so sessions use that postgres, are browsed from the LAN and send their mail to that host's
+# Mailpit (wt-mail.sh). WT_HOST_SUFFIX must resolve at any depth (a wildcard record) to this
+# host, as *.localhost does locally.
 if [ -f "$PROJ/.env" ]; then
     while IFS='=' read -r key value; do
         printf -v "$key" '%s' "$value"
-    done < <(grep -E '^WT_(DB_HOST|DB_PORT|DB_PASSWORD|HTTP_INTERFACE|HOST_SUFFIX)=' "$PROJ/.env" || true)
+    done < <(grep -E '^WT_(DB_HOST|DB_PORT|DB_PASSWORD|HTTP_INTERFACE|HOST_SUFFIX|MAILPIT_SMTP|MAILPIT_URL)=' "$PROJ/.env" || true)
 fi
 WT_DB_HOST="${WT_DB_HOST:-localhost}"
 WT_DB_PORT="${WT_DB_PORT:-{{ postgres_port }}}"
 WT_DB_PASSWORD="${WT_DB_PASSWORD:-{{ db_password }}}"
 WT_HTTP_INTERFACE="${WT_HTTP_INTERFACE:-::1}"
 WT_HOST_SUFFIX="${WT_HOST_SUFFIX:-localhost}"
+# The machine's Mailpit, the user unit mailpit.service wt-mail.sh runs: its SMTP host:port and
+# its web UI and API.
+WT_MAILPIT_SMTP_DEFAULT=127.0.0.1:1025
+WT_MAILPIT_SMTP="${WT_MAILPIT_SMTP:-$WT_MAILPIT_SMTP_DEFAULT}"
+WT_MAILPIT_URL="${WT_MAILPIT_URL:-http://127.0.0.1:8025}"
 
 # Postgres (local default: localhost:{{ postgres_port }}, the shared cluster already up via
 # postgres{{ dev_service_suffix }}.service) — we never pg_ctl it, only create/drop DBs.

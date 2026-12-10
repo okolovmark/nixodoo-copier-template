@@ -33,7 +33,8 @@ user session. The developer tools come from this repository's own flake: `nixodo
 profile for every generated project on the machine, with copier and the uv its first task locks
 with, node, gh, pre-commit, ccze and entire. Each is also a package of its own, for keeping a
 copy of a tool you already have (the generated README, Tools). With worktree envs, the browser
-their `wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it.
+their `wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it,
+with Mailpit, the mailbox every session env on the machine sends its mail to.
 Claude Code, which keeps itself current, comes from
 [Anthropic's installer](https://code.claude.com/docs/en/setup).
 Starting from nothing:

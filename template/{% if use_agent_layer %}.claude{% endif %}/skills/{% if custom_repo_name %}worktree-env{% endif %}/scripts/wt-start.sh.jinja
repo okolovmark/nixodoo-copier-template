@@ -200,8 +200,10 @@ limit_time_cpu = 1200
 limit_time_real = 2400
 limit_time_real_cron = -1
 {% if odoo_major | int >= 17 %}gevent_port{% else %}longpolling_port{% endif %} = $((PORT + 1000))
-max_cron_threads = 0
+max_cron_threads = 1
 proxy_mode = False
+smtp_port = ${WT_MAILPIT_SMTP##*:}
+smtp_server = ${WT_MAILPIT_SMTP%:*}
 server_wide_modules = base,web{% if use_queue_job %},queue_job{% endif +%}
 workers = 0
 {% if use_queue_job %}
@@ -245,6 +247,9 @@ take_test_lock "$SLUG" "restarting the session service" || LOCK_RC=$?
 # reused-DB path too (wt-restore early-exits there), and before the restart so no
 # ormcache holds the old value.
 $PSQL -q -d "$DB" -c "INSERT INTO ir_config_parameter (key, value) VALUES ('report.url', 'http://$HOST:$PORT') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;" >/dev/null
+# Its mail goes to the machine's Mailpit (wt-mail.sh); its one cron thread runs the mail queue
+# and autovacuum alone (wt-crons.sh, the unit's ExecStartPre).
+bash "$WT_SCRIPT_DIR/wt-mail.sh" "$SLUG"
 
 systemctl --user restart "odoo{{ dev_service_suffix }}-wt@$SLUG.service"
 

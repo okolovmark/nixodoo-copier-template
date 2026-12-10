@@ -1,6 +1,6 @@
 ---
 name: worktree-env
-description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
+description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video, a recorded scenario test of the task's UI test cases (one user or two side by side, each expected result checked on screen); the env's outgoing mail lands in the machine's Mailpit. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, read the mail a session env sent, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
 argument-hint: "[start|stop|list] [slug]"
 ---
 
@@ -128,7 +128,7 @@ browser, `wt-list` row and `wt-stop` like any other, and differs in what it hold
 - **`<DB>` is `wt_<slug>`, made by `wt-init.sh`:** `odoo -i base` without demo data, then the
   company's country (`--country=<code>`, an ISO code such as `PH`), then the comma-separated
   `<modules>` with their dependencies, then `odoo neutralize` (outgoing mail to a dead server,
-  crons off, the banner). Each module named must come out installed: a misspelt one, or one
+  crons off, the banner); `wt-start` then points its mail at Mailpit, as for any env. Each module named must come out installed: a misspelt one, or one
   that is no standard module, fails the start and drops the new DB.
 - **Accounting needs `--country`.** With no country, Odoo installs no chart of accounts with
   `account` (Invoicing): no journals, so no invoice or vendor bill can be made. With
@@ -225,8 +225,10 @@ bash "$B" <slug> close
   a snapshot is `.playwright-cli/page-<time>.yml` there, a `screenshot --filename=x.png`
   lands there. The folder goes with the env (`wt-stop.sh` also closes its sessions).
 - **Held to the env.** A URL argument on another host is refused (exit 2); the allowed
-  hosts are `<DB>.localhost:<PORT>` and `<DB>.<label>.localhost:<PORT>`. The browser itself
-  requests nothing else but Google Fonts (the CLI's `allowedOrigins`; the website editor's
+  hosts are `<DB>.localhost:<PORT>`, `<DB>.<label>.localhost:<PORT>` and the machine's
+  Mailpit (`http://127.0.0.1:8025`, below, "Mail"). The browser itself requests nothing
+  else but Google Fonts (the CLI's `allowedOrigins`, read when a session opens: a session
+  opened before Mailpit was allowed is closed and opened again; the website editor's
   stylesheet imports them and fails to load without): analytics and other outside resources
   of the prod copy's pages show in `console` as
   `net::ERR_BLOCKED_BY_CLIENT` and are no defect, nor is a `500` on `/web/image/...`
@@ -256,31 +258,96 @@ bash "$B" <slug> close
 - **Versions.** The browser is the `session-browser` package of the template repository's
   flake, installed once per machine into the default profile (README, Prerequisites):
   `playwright-cli` as the template's `nix/playwright-cli/package-lock.json` pins it, with
-  its node, Playwright's recording ffmpeg and an ffmpeg for the mp4; Chrome is the
-  system's. The script looks there first, then in a dev profile built before v0.128.0,
+  its node, Playwright's recording ffmpeg, an ffmpeg for the mp4 and Mailpit; Chrome is
+  the system's. The script looks there first, then in a dev profile built before v0.128.0,
   which carried it. A new pin comes through the template and reaches a machine with
   `nix profile upgrade --refresh session-browser`.
 
 ### Recording a demo
 
-`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]` runs a
-scenario in the session, which is open and logged in, and writes
-`.worktrees/_env/<slug>/browser/<KEY>_demo.mp4`: H.264, 1280x720, 25 fps. It prints
-`VIDEO:`, `DURATION:`, `SIZE:` and `SHEET:` (`<KEY>_demo.png`, nine frames across the
-video in one image: Read it to check the take), and a `WARNING:` past 90 s.
+A demo is a recorded scenario test: a scripted black-box run of the task's UI test cases,
+each step's expected result checked where the user sees it.
+
+`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--with <label>] [--append]`
+runs a scenario in the session, which is open and logged in, and writes
+`.worktrees/_env/<slug>/browser/<KEY>_demo.mp4`: H.264, 25 fps, 1280x720, or 1920x1080 with
+`--with`. It prints `VIDEO:`, `FRAME:`, `DURATION:`, `SIZE:` and `SHEET:` (`<KEY>_demo.png`,
+nine frames across the video in one image: Read it to check the take), and a `WARNING:`
+past 180 s.
 
 - A scenario is one function `async (page, demo) => { ... }`; `scripts/demo-scenario.js`
-  is the reference, `scripts/demo-helpers.js` the `demo` it gets: `demo.url`,
-  `demo.start()`, `demo.title(title, role)` (the title card), `demo.caption(text)`,
-  `demo.callout(locator, text)`, `demo.step(text, action)`. `page` is Playwright's
+  is the reference, `scripts/demo-helpers.js` the `demo` it gets. `page` is Playwright's
   ([`page.screencast`](https://playwright.dev/docs/api/class-screencast) draws the overlays).
+
+  | Call | What the video shows |
+  |---|---|
+  | `demo.start()` | recording starts, the cursor and a mark where it clicks |
+  | `demo.title(title)` | the title card: the key, the title, "Recorded on a test copy" |
+  | `demo.program({ why, participants, steps })` | the program card: why, who (`{ role, name }`), the steps (`{ title, expected, role }`) |
+  | `demo.begin(n)` | step n under way: "Step n/N · role" in the top corner, that role's pane framed |
+  | `demo.step(text, action)` | a caption while the action runs |
+  | `demo.expect(locator, expected, { label })` | the check on the element: "Expected: … · On screen: … ✓"; expected is a text (`{ contains: true }` for a part), a RegExp, `{ count: n }` or `{ visible: true }` |
+  | `demo.mailbox({ to, subject })` | the recipient's mailbox in Mailpit with the message; `none: true` checks that no mail went out |
+  | `demo.caption(text)`, `demo.callout(locator, text)` | a caption; a frame and a label on an element |
+  | `demo.summary()` | the closing card: each step with its checks, expected against what was on screen, ✓ or ✗, and "N of N expectations met" |
+
+- **Checks read what the user sees**, the screen or the mailbox, never RPC or the database.
+  The data a take starts from is prepared before `demo.start()`, off camera, through the UI
+  or `page.request` to the session's RPC; what a check reads (a recipient's address, a
+  name) is new to the take. Every program step carries a check: `demo.summary()` fails a
+  take whose step has none.
+- **A check that fails stops the take**: ✗ on the element, then the closing card ("Stopped
+  at step n", the steps not reached), exit 1, the error names the step (`DEMO CHECK
+  FAILED`), and the take is kept as `<KEY>_demo.failed.mp4` (`FAILED_VIDEO:`) for a look;
+  it goes nowhere. A scenario that throws keeps its take the same way; one that records
+  nothing exits 1 with the error. The scenario as it ran is `<KEY>_demo.run.js`, whose
+  lines the error names; a take that worked removes it. It holds the second session's
+  cookies, so it is readable by its owner alone, as is every file the take writes.
+- **Two users side by side** (`--with <label>`): the second user's session (`--as <label>`)
+  is open and logged in too; its login goes into a second browser context, no password
+  into any file. `demo.panes[1].page` is that user's page, recorded at the same time as
+  the first: two 960x1080 panes, "role · name" over each, the acting one framed and the
+  other dimmed; a card or a caption spans both. Roles go to the panes in the order the
+  program lists its participants (`demo.cast(roleA, roleB)` to choose).
+- **More than two users**: two at a time. A further part goes on the end with `--append`
+  (`--as <label> record part2.js <KEY> [--with <other>] --append`): it carries on the
+  program and the checks so far (`<KEY>_demo.state.json`), so it does not call
+  `demo.program` again with another program. A file with a side-by-side part is
+  1920x1080, its one-pane parts scaled up.
+- **Mail**: `demo.mailbox` needs the env's mail in Mailpit (below, "Mail"); a scenario
+  that opens the mailbox while Mailpit does not answer exits 5. Only mail sent since the
+  take started counts. A message the mail queue sends arrives within a minute or two (the
+  step waits, with a caption).
 - The scenario never logs in and holds no password: the session it runs in is logged in.
-- `--append` adds the recording to the end of the `<KEY>_demo.mp4` already there. A flow
-  across two users records each part in that user's session:
-  `record part1.js <KEY>`, then `--as <label> record part2.js <KEY> --append`.
-- A scenario that throws, or records nothing, exits 1 with the error; the scenario as it
-  ran is `<KEY>_demo.run.js`, whose lines the error names. Exit 5 here also covers a
-  missing ffmpeg.
+- Exit 5 here also covers a missing ffmpeg.
+
+### Mail
+
+A session env's outgoing mail goes to **Mailpit**, a mailbox that keeps every message and
+sends none on: a demo or a test case reads the mail a change sends as its recipient
+would. `wt-start` runs `scripts/wt-mail.sh` on every start:
+
+- One Mailpit serves every session env of every project on the machine: the user unit
+  `mailpit.service`, SMTP `127.0.0.1:1025`, web UI and API `http://127.0.0.1:8025`, its
+  messages under `~/.local/state/mailpit` (the newest 500 kept). The first `wt-start`
+  that finds no unit writes it and starts it; its binary comes with the session browser
+  package. Missing: the env's mail stays blocked (neutralized) and a `WARNING:` names the
+  install.
+- The session DB's mail server is "Mailpit (session)", every other one deactivated (the
+  neutralization stub included). It logs in as the DB name, which Mailpit makes the
+  message's tag: `tag:"<DB>"` in Mailpit's search is this env's mail. The `MAIL:` line of
+  `wt-start` says where it goes. `wt-stop` deletes the env's messages.
+- **Crons**: a session runs one cron thread, and only two crons in it: autovacuum and the
+  mail queue, every minute, so a queued message reaches Mailpit too. The session unit
+  enforces it before every start (`scripts/wt-crons.sh`): every other cron is deactivated,
+  and a trigger on `ir_cron` creates every new cron inactive, so a module a `wt-test -i/-u`
+  installs beside the running service brings none that fires. A cron switched on by hand
+  or by a test stays on until the next start; a cron is tried in a session by running it
+  (Run Manually, or its method in `odoo shell`).
+- **A shared test server** whose `.env` sets `WT_MAILPIT_SMTP` (`host:port`) and
+  `WT_MAILPIT_URL` sends its sessions' mail to its own Mailpit; no unit is written there.
+  Its mail is tagged when that Mailpit takes SMTP AUTH (`--smtp-auth-accept-any
+  --tags-username`), untagged otherwise (`MAIL:` says which).
 
 ## How it works / gotchas
 
@@ -321,8 +388,9 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
   `get_neutralization_queries` for exactly the modules the update installed, through
   `odoo shell`), which `odoo neutralize` ran too early to see. Only those modules'
   own queries run: a cron or mail server the new module's data creates stays active,
-  as base's deactivation of both ran before it existed (its crons never fire, sessions
-  run `max_cron_threads = 0`, but such a mail server could send). The attachments the update writes move with the DB to its final name. The `STATUS:`
+  as base's deactivation of both ran before it existed (its crons never fire, the
+  session's cron allow-list keeps them off, and `wt-mail.sh` deactivates such a mail
+  server at the end of the start). The attachments the update writes move with the DB to its final name. The `STATUS:`
   line names the modules; with nothing changed there is no update. Any failure drops
   the copy and fails the start, so `<DB>` never exists half-updated: read
   `.worktrees/_env/<slug>/update.log`. A reused DB (re-run of `wt-start`) is not
@@ -371,7 +439,8 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
   `wt-restore.sh` takes it too: a second `wt-start` of the slug waits for the first, and
   `wt-stop.sh` waits before it drops anything (a stop mid-restore used to drop
   `<DB>_restoring` and the env dir under it).
-- **Runtime:** sessions run `workers = 0`, `max_cron_threads = 0`. In this threaded
+- **Runtime:** sessions run `workers = 0`, `max_cron_threads = 1` (two crons only, above,
+  "Mail"). In this threaded
   mode Odoo serves the bus websocket (`/websocket`) on the session's own HTTP port,
   so live updates, chat and notifications work with no nginx and no evented port;
   only the prod layout (workers + evented port behind a proxy) cannot be reproduced

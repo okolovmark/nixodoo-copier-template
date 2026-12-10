@@ -67,6 +67,8 @@ if db_exists "$DB"; then
 fi
 # A restore killed mid-way leaves its raw staging copy behind.
 drop_db "${DB}_restoring" 2>/dev/null || true
+# Its mail in the machine's Mailpit goes with it.
+bash "$WT_SCRIPT_DIR/wt-mail.sh" "$SLUG" --clean || true
 # The env's browser sessions (wt-browser.sh) would idle for an hour beside a removed env.
 if [ -d "$ENV_DIR/browser" ]; then
     bash "$WT_SCRIPT_DIR/wt-browser.sh" "$SLUG" close-all >/dev/null 2>&1 || true

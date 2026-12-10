@@ -4,8 +4,9 @@
 #     the phone session);
 #   - the cwd .worktrees/_env/<slug>/browser/, where the CLI keeps its page snapshots and
 #     console logs (.playwright-cli/) and a demo's files land; removed with the env;
-#   - requests held to the env's own origin and Google Fonts (the CLI's network.allowedOrigins):
-#     the website editor's stylesheet imports Google Fonts and fails to load without them.
+#   - requests held to the env's own origin, the machine's Mailpit (WT_MAILPIT_URL, the mailbox
+#     a demo shows) and Google Fonts (the CLI's network.allowedOrigins): the website editor's
+#     stylesheet imports Google Fonts and fails to load without them.
 # Commands go to playwright-cli as given (`playwright-cli --help`), except:
 #   - open: Chrome, headless, this env's config; without a URL it opens <URL>/web. A session
 #     that is open already is kept (playwright-cli would restart it, and the login is in
@@ -13,34 +14,38 @@
 #   - open, goto, tab-new: a URL starting with / is one on this env;
 #   - a URL argument on another host is refused (exit 2): the env is
 #     http://<DB>.<WT_HOST_SUFFIX>:<PORT>, one extra label after the DB allowed
-#     (http://<DB>.<label>.<WT_HOST_SUFFIX>:<PORT>, worktree-env skill). Neither this
+#     (http://<DB>.<label>.<WT_HOST_SUFFIX>:<PORT>, worktree-env skill), and Mailpit is
+#     WT_MAILPIT_URL. Neither this
 #     check nor the allowlist is a sandbox: code given to run-code navigates where it likes;
 #   - -s/--session, attach, install-browser, kill-all and open's --browser, --config and
 #     --headed are refused (exit 2): they leave the env's browser or reach other envs';
 #   - record, below.
 #
 # Usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...>
-#        wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]
+#        wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--with <label>] [--append]
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x open
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x snapshot
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x --as phone open --mobile
 #
 # record runs a demo scenario (demo-scenario.js beside this script is the reference) in the
 # session, which must be open and logged in, and converts what it recorded to
-# <KEY>_demo.mp4 (H.264, 1280x720, 25 fps, yuv420p, faststart) in the browser dir. It prints
-# VIDEO / DURATION / SIZE, and SHEET, nine frames across the video in one image
-# (<KEY>_demo.png), and warns past 90 s. --append adds the recording to the end of the
-# <KEY>_demo.mp4 already there: a flow across two users records each part in that user's
-# session.
+# <KEY>_demo.mp4 (H.264, 25 fps, yuv420p, faststart) in the browser dir: 1280x720, or
+# 1920x1080 with --with <label>, the second user's session (open and logged in too) beside
+# the first, both recorded at once. It prints VIDEO / DURATION / SIZE, and SHEET, nine frames
+# across the video in one image (<KEY>_demo.png), and warns past 180 s. A take whose check
+# failed, or that broke off, is kept as <KEY>_demo.failed.mp4 (FAILED_VIDEO). --append adds
+# the recording to the end of the <KEY>_demo.mp4 already there, the program and the checks
+# carried on (<KEY>_demo.state.json): a third user is a part of their own; parts of the two
+# sizes make a 1920x1080 file.
 #
 # Exit codes: 1 no such env, or a recording that failed; 2 usage, or a refused URL, command
 # or option; 5 the tool cannot run here (playwright-cli or Chrome missing, the browser did
-# not start; for record also Playwright's ffmpeg, ffmpeg or ffprobe missing); else
-# playwright-cli's own.
+# not start; for record also Playwright's ffmpeg, ffmpeg or ffprobe missing, or Mailpit not
+# answering a scenario that opens the mailbox); else playwright-cli's own.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 
-USAGE="usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...> | record <scenario.js> <KEY> [--append]"
+USAGE="usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...> | record <scenario.js> <KEY> [--with <label>] [--append]"
 refuse() { echo "ERROR: $*" >&2; exit 2; }
 unavailable() {
     echo "ERROR: $1" >&2
@@ -68,14 +73,15 @@ URL="http://$(session_host "$DB"):$PORT"
 SESSION="$SLUG${LABEL:+-$LABEL}"
 BROWSER_DIR="$ENV_DIR/browser"
 
-# Whether $1 is a URL on this env: its origin is <URL>, or <URL> with one label after the DB.
-# The origin is compared as text up to the first / ? or #, so no userinfo (@) or backslash
-# moves the host a browser would read.
+# Whether $1 is a URL on this env: its origin is <URL>, or <URL> with one label after the DB,
+# or the machine's Mailpit. The origin is compared as text up to the first / ? or #, so no
+# userinfo (@) or backslash moves the host a browser would read.
 url_on_env() {
     local authority label
     case "$1" in http://*) authority="${1#http://}" ;; *) return 1 ;; esac
     authority="${authority%%[/?#]*}"
     [ "$authority" != "$DB.$WT_HOST_SUFFIX:$PORT" ] || return 0
+    [ "http://$authority" != "$WT_MAILPIT_URL" ] || return 0
     case "$authority" in
         "$DB."*".$WT_HOST_SUFFIX:$PORT") ;;
         *) return 1 ;;
@@ -85,7 +91,7 @@ url_on_env() {
     [[ "$label" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]
 }
 refuse_url() {
-    refuse "$1 is outside this session env ($URL, or http://$DB.<label>.$WT_HOST_SUFFIX:$PORT):" \
+    refuse "$1 is outside this session env ($URL, http://$DB.<label>.$WT_HOST_SUFFIX:$PORT, or Mailpit $WT_MAILPIT_URL):" \
            "wt-browser.sh drives the session env only; production, tickets and other sites go through the built-in browser"
 }
 
@@ -163,7 +169,7 @@ cat > "$CONFIG" <<EOF
   },
   "network": {
     "allowedOrigins": [
-      "$URL", "http://$DB.*.$WT_HOST_SUFFIX:$PORT",
+      "$URL", "http://$DB.*.$WT_HOST_SUFFIX:$PORT", "$WT_MAILPIT_URL",
       "https://fonts.googleapis.com", "https://fonts.gstatic.com"
     ]
   }
@@ -228,17 +234,22 @@ case "$COMMAND" in
     *)  exec "$PW_CLI" -s="$SESSION" "$@" ;;
 esac
 
-# --- record <scenario.js> <KEY> [--append] ---
-RECORD_USAGE="usage: wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]"
-SCENARIO="" KEY="" APPEND=""
-for arg in ${REST[@]+"${REST[@]}"}; do
-    case "$arg" in
+# --- record <scenario.js> <KEY> [--with <label>] [--append] ---
+RECORD_USAGE="usage: wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--with <label>] [--append]"
+SCENARIO="" KEY="" APPEND="" WITH=""
+set -- ${REST[@]+"${REST[@]}"}
+while [ $# -gt 0 ]; do
+    case "$1" in
         --append) APPEND=1 ;;
-        -*) refuse "unknown option $arg; $RECORD_USAGE" ;;
-        *)  if [ -z "$SCENARIO" ]; then SCENARIO="$arg"
-            elif [ -z "$KEY" ]; then KEY="$arg"
+        --with) WITH="${2:-}"; shift
+            [[ "$WITH" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || refuse "--with takes the label of the second user's session (--as <label>); $RECORD_USAGE"
+            [ "$WITH" != "$LABEL" ] || refuse "--with names the other session, not this one; $RECORD_USAGE" ;;
+        -*) refuse "unknown option $1; $RECORD_USAGE" ;;
+        *)  if [ -z "$SCENARIO" ]; then SCENARIO="$1"
+            elif [ -z "$KEY" ]; then KEY="$1"
             else refuse "one scenario and one key; $RECORD_USAGE"; fi ;;
     esac
+    shift
 done
 [ -n "$SCENARIO" ] && [ -n "$KEY" ] || refuse "$RECORD_USAGE"
 [[ "$KEY" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || refuse "the key names the files (<KEY>_demo.mp4): letters, digits, - and _ only"
@@ -253,63 +264,144 @@ PW_FFMPEG="$(find "$PLAYWRIGHT_BROWSERS_PATH"/ffmpeg-* -maxdepth 1 -name 'ffmpeg
 
 NAME="${KEY}_demo"
 MP4="$BROWSER_DIR/$NAME.mp4"
+STATE="$BROWSER_DIR/$NAME.state.json"
 [ -z "$APPEND" ] || [ -s "$MP4" ] || refuse "--append adds to $MP4, which is not there: record the first part without it"
-rm -f "$NAME.webm" "$NAME.part.mp4" "$NAME.joined.mp4"
+rm -f "$NAME.webm" "$NAME.b.webm" "$NAME.part.mp4" "$NAME.joined.mp4" "$NAME.with.json" "$NAME.run.js"
+[ -n "$APPEND" ] || rm -f "$STATE" "$NAME.failed.mp4"
+
+# The mailbox a scenario opens is the machine's Mailpit (wt-mail.sh): the env's mail goes there
+# when wt-start recorded its tag, and Mailpit must answer. A call in a comment (the reference
+# scenario has two) opens nothing.
+MAIL_TAG_FILE="$ENV_DIR/mail_tag"
+if awk '!/^[[:space:]]*\/\// && /demo\.mailbox\(/ { found = 1 } END { exit !found }' "$SCENARIO"; then
+    [ -f "$MAIL_TAG_FILE" ] || unavailable "the scenario opens the mailbox, and this env's mail does not go to Mailpit (wt-start.sh $SLUG says why)"
+    python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1] + "/api/v1/info", timeout=5)' "$WT_MAILPIT_URL" 2>/dev/null \
+        || unavailable "Mailpit does not answer at $WT_MAILPIT_URL (systemctl --user status mailpit.service; it comes with the session browser: $(browser_install))"
+fi
+
+# The second user's login, taken from their session: no password goes into a file. The saved
+# login and the composed file that carries it are the user's alone, and the saved login goes
+# whatever happens next.
+umask 077
+trap 'rm -f "$BROWSER_DIR/$NAME.with.json"' EXIT
+if [ -n "$WITH" ]; then
+    WITH_SESSION="$SLUG-$WITH"
+    SESSION="$WITH_SESSION" session_open \
+        || refuse "--with $WITH: session $WITH_SESSION is not open: wt-browser.sh $SLUG --as $WITH open, and log in"
+    "$PW_CLI" -s="$WITH_SESSION" state-save "$NAME.with.json" >/dev/null \
+        || { echo "ERROR: could not read the login of session $WITH_SESSION" >&2; exit 1; }
+fi
 
 # The scenario is called with the page and the demo helpers; the recording is stopped
-# whatever the scenario does. The composed file stays: an error names its lines.
-python3 - "$WT_SCRIPT_DIR/demo-helpers.js" "$SCENARIO" "$NAME.run.js" "$KEY" "$URL" "$BROWSER_DIR/$NAME.webm" <<'PY'
+# whatever the scenario does. The composed file stays when the take fails: an error names its
+# lines. It holds the second session's cookies, so a take that worked removes it.
+python3 - "$WT_SCRIPT_DIR/demo-helpers.js" "$SCENARIO" "$NAME.run.js" "$KEY" "$URL" "$BROWSER_DIR" "$NAME" \
+    "$( [ -n "$WITH" ] && echo "$NAME.with.json" )" "$( [ -n "$APPEND" ] && [ -s "$STATE" ] && echo "$STATE" )" \
+    "$( [ -f "$MAIL_TAG_FILE" ] && cat "$MAIL_TAG_FILE" || echo - )" "$( [ -f "$MAIL_TAG_FILE" ] && echo "$WT_MAILPIT_URL" )" \
+    "$URL" "http://$DB.*.$WT_HOST_SUFFIX:$PORT" "$WT_MAILPIT_URL" https://fonts.googleapis.com https://fonts.gstatic.com <<'PY'
 import json
 import pathlib
 import sys
 
-helpers, scenario, run, key, url, video = sys.argv[1:]
+helpers, scenario, run, key, url, browser_dir, name, with_state, state, mail_tag, mail_url, *origins = sys.argv[1:]
 
 
 def expression(path):
     return pathlib.Path(path).read_text().rstrip().rstrip(";")
 
 
+if with_state:
+    size = {"width": 960, "height": 1080}
+    panes = [dict(size, video=f"{browser_dir}/{name}.webm"),
+             dict(size, video=f"{browser_dir}/{name}.b.webm",
+                  storageState=json.loads(pathlib.Path(with_state).read_text()))]
+    frame = {"width": 1920, "height": 1080}
+else:
+    frame = {"width": 1280, "height": 720}
+    panes = [dict(frame, video=f"{browser_dir}/{name}.webm")]
+env = {
+    "key": key, "url": url, "frame": frame, "panes": panes, "allowedOrigins": origins,
+    "mail": {"url": mail_url, "api": mail_url, "tag": mail_tag} if mail_url else None,
+    "state": json.loads(pathlib.Path(state).read_text()) if state else None,
+}
 pathlib.Path(run).write_text(
     "async page => {\n"
-    f"const demo = (\n{expression(helpers)}\n)(page, {json.dumps({'key': key, 'url': url, 'video': video})});\n"
+    f"const demo = await (\n{expression(helpers)}\n)(page, {json.dumps(env)});\n"
     "try {\n"
-    f"return await (\n{expression(scenario)}\n)(page, demo);\n"
+    f"await (\n{expression(scenario)}\n)(page, demo);\n"
     "} finally {\n"
     "await demo.stop();\n"
     "}\n"
+    "return demo.state();\n"
     "}\n"
 )
 PY
+rm -f "$NAME.with.json"
 
-# --raw: the CLI would print the composed file back otherwise; an error still shows.
+# 1280x720 for one pane; two 960x1080 panes side by side for --with.
+convert() {
+    local out="$1"
+    if [ -n "$WITH" ]; then
+        local pane="scale=960:1080:force_original_aspect_ratio=decrease,pad=960:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.webm" -i "$NAME.b.webm" -an \
+            -filter_complex "[0:v]${pane}[a];[1:v]${pane}[b];[a][b]hstack=inputs=2:shortest=1,fps=25,format=yuv420p[v]" \
+            -map "[v]" -c:v libx264 -preset medium -crf 23 -movflags +faststart "$out"
+    else
+        "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.webm" -an \
+            -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=25,format=yuv420p" \
+            -c:v libx264 -preset medium -crf 23 -movflags +faststart "$out"
+    fi
+}
+recorded() { [ -s "$NAME.webm" ] && { [ -z "$WITH" ] || [ -s "$NAME.b.webm" ]; }; }
+
+# --raw: the value alone, which is the program and the checks so far; an error still shows.
 RC=0
-"$PW_CLI" -s="$SESSION" --raw run-code --filename="$NAME.run.js" || RC=$?
-if [ "$RC" -ne 0 ] || [ ! -s "$NAME.webm" ]; then
-    echo "ERROR: the scenario did not record $BROWSER_DIR/$NAME.webm (exit $RC). The session must be open" \
-         "and logged in (wt-browser.sh $SLUG${LABEL:+ --as $LABEL} open) and the scenario must call" \
-         "demo.start(); an error above names lines of $BROWSER_DIR/$NAME.run.js, the scenario as it ran" >&2
+OUTPUT="$("$PW_CLI" -s="$SESSION" --raw run-code --filename="$NAME.run.js" 2>&1)" || RC=$?
+if [ "$RC" -ne 0 ] || ! recorded; then
+    [ -z "$OUTPUT" ] || echo "$OUTPUT" >&2
+    if recorded && convert "$NAME.failed.mp4"; then
+        echo "FAILED_VIDEO: $BROWSER_DIR/$NAME.failed.mp4"
+        echo "ERROR: the take stopped (exit $RC): a failed check (DEMO CHECK FAILED above) is the change's" \
+             "or the scenario's to fix; it is not attached anywhere. The scenario as it ran is" \
+             "$BROWSER_DIR/$NAME.run.js, whose lines an error names" >&2
+    else
+        echo "ERROR: the scenario did not record $BROWSER_DIR/$NAME.webm (exit $RC). The session must be open" \
+             "and logged in (wt-browser.sh $SLUG${LABEL:+ --as $LABEL} open${WITH:+, and --as $WITH open}) and" \
+             "the scenario must call demo.start(); an error above names lines of $BROWSER_DIR/$NAME.run.js," \
+             "the scenario as it ran" >&2
+    fi
     exit 1
 fi
+rm -f "$NAME.run.js"
 
-"$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.webm" -an \
-    -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=25,format=yuv420p" \
-    -c:v libx264 -preset medium -crf 23 -movflags +faststart "$NAME.part.mp4" || {
-    echo "ERROR: ffmpeg could not convert $BROWSER_DIR/$NAME.webm" >&2; exit 1; }
+convert "$NAME.part.mp4" || { echo "ERROR: ffmpeg could not convert $BROWSER_DIR/$NAME.webm" >&2; exit 1; }
+size_of() { "$FFPROBE" -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$1"; }
 if [ -n "$APPEND" ]; then
-    printf "file '%s'\n" "$NAME.mp4" "$NAME.part.mp4" > "$NAME.parts.txt"
-    "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$NAME.parts.txt" -c copy \
-        -movflags +faststart "$NAME.joined.mp4" || {
+    if [ "$(size_of "$NAME.mp4")" = "$(size_of "$NAME.part.mp4")" ]; then
+        printf "file '%s'\n" "$NAME.mp4" "$NAME.part.mp4" > "$NAME.parts.txt"
+        "$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$NAME.parts.txt" -c copy \
+            -movflags +faststart "$NAME.joined.mp4"
+    else
+        # A one-pane part and a side-by-side one: both at 1920x1080.
+        fit="scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p"
+        "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.mp4" -i "$NAME.part.mp4" -an \
+            -filter_complex "[0:v]${fit}[a];[1:v]${fit}[b];[a][b]concat=n=2:v=1:a=0[v]" -map "[v]" \
+            -c:v libx264 -preset medium -crf 23 -movflags +faststart "$NAME.joined.mp4"
+    fi || {
         echo "ERROR: ffmpeg could not append to $MP4, left as it was; the new part is $BROWSER_DIR/$NAME.part.mp4" >&2; exit 1; }
     mv "$NAME.joined.mp4" "$NAME.mp4"
     rm -f "$NAME.part.mp4" "$NAME.parts.txt"
 else
     mv "$NAME.part.mp4" "$NAME.mp4"
 fi
+# The checks this part ran, once its video is in the file: a part that failed to join is
+# recorded again without its checks counted twice.
+printf '%s\n' "$OUTPUT" > "$STATE"
 
 DURATION="$("$FFPROBE" -v error -show_entries format=duration -of default=nw=1:nk=1 "$NAME.mp4")"
 SECONDS_LONG="$(LC_ALL=C printf '%.0f' "${DURATION:-0}")"
 echo "VIDEO: $MP4"
+echo "FRAME: $(size_of "$NAME.mp4")"
 echo "DURATION: $SECONDS_LONG s"
 echo "SIZE: $(LC_ALL=C awk -v bytes="$(stat -c %s "$NAME.mp4")" 'BEGIN { printf "%.2f", bytes / 1048576 }') MB"
 # Nine frames across the whole video in one image: how the take is checked without playing it.
@@ -317,4 +409,4 @@ if [ "$SECONDS_LONG" -gt 0 ] && "$FFMPEG" -hide_banner -loglevel error -y -i "$N
         -vf "fps=9/$DURATION,scale=640:-1,tile=3x3" "$NAME.png"; then
     echo "SHEET: $BROWSER_DIR/$NAME.png"
 fi
-[ "$SECONDS_LONG" -le 90 ] || echo "WARNING: $SECONDS_LONG s is over the 90 s target: cut steps or pauses and record again" >&2
+[ "$SECONDS_LONG" -le 180 ] || echo "WARNING: $SECONDS_LONG s is over the 3 min target: cut steps or pauses and record again" >&2
