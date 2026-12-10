@@ -36,9 +36,10 @@
                     # SSL_CERT_DIR: under NODE_USE_SYSTEM_CA=1 npm prints "Cannot open directory
                     # <openssl>/etc/ssl/certs" on every run, a directory not in the store.
                     # NO_UPDATE_NOTIFIER: npm's version is this pin's.
-                    node = wrapped "node-${pkgs.nodejs.version}" ''
+                    # nodejs_26, the LTS line since 2026-10-28; the release's default nodejs stays 24.
+                    node = wrapped "node-${pkgs.nodejs_26.version}" ''
                         for tool in node npm npx; do
-                            makeWrapper ${pkgs.nodejs}/bin/$tool $out/bin/$tool \
+                            makeWrapper ${pkgs.nodejs_26}/bin/$tool $out/bin/$tool \
                                 --set-default SSL_CERT_DIR ${pkgs.cacert}/etc/ssl/certs \
                                 --set-default NO_UPDATE_NOTIFIER 1
                         done
