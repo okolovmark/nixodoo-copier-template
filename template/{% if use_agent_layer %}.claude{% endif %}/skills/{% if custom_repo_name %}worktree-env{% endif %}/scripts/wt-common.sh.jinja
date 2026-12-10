@@ -121,45 +121,52 @@ session_host() { echo "$1.$WT_HOST_SUFFIX"; }                          # DB -> h
 db_exists()   { $PSQL -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$1'" | grep -q 1; }
 tree_dirty()  { [ -n "$(git -C "$1" status --porcelain 2>/dev/null)" ]; }  # uncommitted or untracked files in a worktree
 
-# "<repo> <revision>" per repo of addons.yaml pinned to a commit; a repo that tracks its branch
-# (no revision) and one pinned by a name are left out. awk: yq is on update-repos' PATH only.
+# "<name> <dir> <revision> <file>" per repo pinned to a commit: the repos of addons.yaml (name the
+# key, dir src/<key>) and of repos.yaml, Odoo itself among them (name and dir the key's path, e.g.
+# src/odoo). A repo that tracks its branch (no revision) and one pinned by a name are left out.
+# awk: yq is on update-repos' PATH only.
 pinned_repos() {
-    [ -f "$PROJ/addons.yaml" ] || return 0
-    # A top-level line names the repo its indented lines belong to: "key:", with a trailing comment
-    # or an anchor; any other top-level line (a document break, a key with an inline value) ends it.
-    awk '
-        /^[^ \t#]/ {
-            repo = ""; line = $0; sub(/[ \t]+#.*$/, "", line)
-            if (line ~ /^[^ \t:-][^:]*:[ \t]*(&[^ \t]+)?[ \t]*$/) {
-                repo = line; sub(/:.*$/, "", repo); gsub(/["\047]/, "", repo)
+    local file
+    for file in addons.yaml repos.yaml; do
+        [ -f "$PROJ/$file" ] || continue
+        # A top-level line names the repo its indented lines belong to: "key:", with a trailing comment
+        # or an anchor; any other top-level line (a document break, a key with an inline value) ends it.
+        awk -v file="$file" '
+            /^[^ \t#]/ {
+                repo = ""; line = $0; sub(/[ \t]+#.*$/, "", line)
+                if (line ~ /^[^ \t:-][^:]*:[ \t]*(&[^ \t]+)?[ \t]*$/) {
+                    repo = line; sub(/:.*$/, "", repo); gsub(/["\047]/, "", repo)
+                }
+                next
             }
-            next
-        }
-        repo != "" && repo != "ENV" && /^[ \t]+revision:/ {
-            rev = $0; sub(/^[ \t]+revision:[ \t]*/, "", rev); sub(/[ \t]*(#.*)?$/, "", rev); gsub(/["\047]/, "", rev)
-            if (rev ~ /^[0-9a-f]+$/ && length(rev) >= 7 && length(rev) <= 40) print repo, rev
-        }' "$PROJ/addons.yaml"
+            repo != "" && repo != "ENV" && /^[ \t]+revision:/ {
+                rev = $0; sub(/^[ \t]+revision:[ \t]*/, "", rev); sub(/[ \t]*(#.*)?$/, "", rev); gsub(/["\047]/, "", rev)
+                if (rev !~ /^[0-9a-f]+$/ || length(rev) < 7 || length(rev) > 40) next
+                if (file == "addons.yaml") print repo, "src/" repo, rev, file
+                else { dir = repo; sub(/^\.\//, "", dir); print dir, dir, rev, file }
+            }' "$PROJ/$file"
+    done
 }
 
-# One line per pinned repo whose checkout under src/ is not at its pin: "<repo>: checkout <head>,
-# addons.yaml pins <revision>". update-repos checks a pinned repo out at its pin, and nothing
-# keeps it there: a pin bump merged since leaves the checkout behind, and every env links it
-# (the OCA/CE side of the farm).
+# One line per pinned repo whose checkout is not at its pin: "<name>: checkout <head>, <file> pins
+# <revision>". update-repos checks a pinned repo out at its pin, and nothing keeps it there: a pin
+# bump merged since leaves the checkout behind, and every env links it (the OCA/CE side of the
+# farm, and Odoo itself).
 off_pin_repos() {
-    local repo rev head
-    while read -r repo rev; do
-        [ -e "$PROJ/src/$repo/.git" ] || continue
-        head="$(git -C "$PROJ/src/$repo" rev-parse -q --verify HEAD 2>/dev/null)" || head="none"
-        [[ "$head" == "$rev"* ]] || echo "$repo: checkout ${head:0:12}, addons.yaml pins ${rev:0:12}"
+    local repo dir rev file head
+    while read -r repo dir rev file; do
+        [ -e "$PROJ/$dir/.git" ] || continue
+        head="$(git -C "$PROJ/$dir" rev-parse -q --verify HEAD 2>/dev/null)" || head="none"
+        [[ "$head" == "$rev"* ]] || echo "$repo: checkout ${head:0:12}, $file pins ${rev:0:12}"
     done < <(pinned_repos)
 }
 
-# One line per pinned repo with no git checkout at src/<repo> (update-repos has not run since it
-# was added): no env links its modules.
+# One line per pinned repo with no git checkout (update-repos has not run since it was added): no
+# env links its modules.
 uncloned_repos() {
-    local repo rev
-    while read -r repo rev; do
-        [ -e "$PROJ/src/$repo/.git" ] || echo "$repo: no checkout at src/$repo, addons.yaml pins ${rev:0:12}"
+    local repo dir rev file
+    while read -r repo dir rev file; do
+        [ -e "$PROJ/$dir/.git" ] || echo "$repo: no checkout at $dir, $file pins ${rev:0:12}"
     done < <(pinned_repos)
 }
 pin_drift() { off_pin_repos; uncloned_repos; }

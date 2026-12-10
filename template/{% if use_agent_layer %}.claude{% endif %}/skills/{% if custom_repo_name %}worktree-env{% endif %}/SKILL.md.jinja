@@ -51,7 +51,7 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
   session would get an env it cannot edit. Addons work runs in a session started in
   the base checkout (`use_worktree: false`); `WT_ALLOW_CLAUDE_WORKTREE=1` lets a
   read-only or test-only run through. A new env whose shared addons repos are off their
-  `addons.yaml` pins is refused with exit 3 (see the gotchas).
+  `addons.yaml` pins, or Odoo off its `repos.yaml` pin, is refused with exit 3 (see the gotchas).
 - **`wt-stop.sh <slug>`** — wait for a `wt-start.sh` or `wt-restore.sh` building the env,
   then for a `wt-test.sh` run on it (see the gotchas), stop the env's Odoo; if the worktree is clean, remove it,
   drop `<DB>`, delete the runtime dir (the branch stays on origin). A **dirty**
@@ -63,7 +63,7 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
 - **`wt-list.sh`** — table of all active envs: slug / port / DB / service, then the
   addons worktree and the env-repo worktree, each `clean`, `dirty` or `none` (`vanilla` for
   a vanilla env's worktree column); then, on stderr, a `WARNING:` naming the shared repos off
-  their `addons.yaml` pin while a listed env links them (see the gotchas).
+  their `addons.yaml` / `repos.yaml` pin while a listed env links them (see the gotchas).
 - `wt-bootstrap.sh` — one-time, light: installs the `odoo{{ dev_service_suffix }}-wt@.service` template unit
   and checks the seed dump is present. **No DB work.**
   `wt-start.sh` calls it automatically.
@@ -337,6 +337,8 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
 - **A shared checkout behind its pin stops the start.** The OCA/CE side of every farm is the
   shared checkouts under `src/`, which `nix run .#update-repos` puts at their
   `addons.yaml` pins and nothing keeps there: a pin bump merged since leaves them behind.
+  Odoo itself (`src/odoo`) is checked the same way against its `repos.yaml` pin, so a core
+  re-pin merged since is caught too.
   `wt-start.sh` compares each pinned repo's checkout with its pin before anything is made;
   for a new env one off its pin is exit 3, naming the repo, its checkout and its pin (an env
   keeping its DB, or a run with `WT_SKIP_PIN_CHECK=1`, gets a `WARNING:` instead). A pinned

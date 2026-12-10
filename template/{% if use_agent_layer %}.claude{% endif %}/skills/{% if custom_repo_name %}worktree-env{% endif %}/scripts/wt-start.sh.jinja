@@ -77,8 +77,8 @@ fi
 [ -n "$VANILLA" ] || [ -n "${WT_DUMP:-}" ] || ls "$BACKUP_DIR"/*.dump >/dev/null 2>&1 || {
     echo "ERROR: no prod seed dump in $BACKUP_DIR — {% if backup_s3_bucket %}run \`nix run .#download-backup\`{% else %}put a prod dump into backup/{% endif %}, then retry" >&2; exit 1; }
 
-# The shared repos the farm links at their addons.yaml pins, checked before anything is made: a
-# restore on a checkout behind its pin runs code older than the dump's, and one off its pin tests
+# The shared repos the farm links, and Odoo itself, at their addons.yaml / repos.yaml pins, checked
+# before anything is made: a restore on a checkout behind its pin runs code older than the dump's, and one off its pin tests
 # code production does not run. Aligning them is update-repos' job, not this env's: every env
 # links them. An env keeping its DB gets a warning, as does a run with WT_SKIP_PIN_CHECK=1, and
 # so does a pinned repo not cloned at all: it has no code to be older than the dump's.
@@ -87,7 +87,7 @@ if [ -z "$VANILLA" ]; then
     PIN_DRIFT="$(pin_drift | sed 's/^/  /')"
     if [ -n "$OFF_PIN" ] && [ -z "${WT_SKIP_PIN_CHECK:-}" ] && ! db_exists "$(db_name_for "$SLUG")"; then
         cat >&2 <<OFF_PIN_EOF
-ERROR: addons repos off their addons.yaml pin, which this env would link and restore the dump on:
+ERROR: repos off their addons.yaml or repos.yaml pin, which this env would link and restore the dump on:
 $PIN_DRIFT
 Code older than the dump's fails the restore, and code off the pin is not what production runs.
 $PIN_FIX
@@ -95,7 +95,7 @@ Or WT_SKIP_PIN_CHECK=1 starts the env on them as they are.
 OFF_PIN_EOF
         exit 3
     elif [ -n "$PIN_DRIFT" ]; then
-        printf 'WARNING: addons repos off their addons.yaml pin, shared by every env:\n%s\n%s\n' \
+        printf 'WARNING: repos off their addons.yaml or repos.yaml pin, shared by every env:\n%s\n%s\n' \
             "$PIN_DRIFT" "$PIN_FIX" >&2
     fi
 fi

@@ -1704,7 +1704,7 @@ def a_repo_off_its_addons_yaml_pin_stops_a_new_env_and_warns_otherwise():
         pin, head = pinned_repos(root)
         rc, out, _conf = run_wt_start(root)
         line = f"  oca-web: checkout {head[:12]}, addons.yaml pins {pin[:12]}"
-        assert rc == 3 and line in out and "ERROR: addons repos off their addons.yaml pin" in out, (rc, out)
+        assert rc == 3 and line in out and "ERROR: repos off their addons.yaml or repos.yaml pin" in out, (rc, out)
         assert "WT_SKIP_PIN_CHECK=1" in out and f"`nix run .#update-repos` in {root} " in out, out
         assert UNCLONED_LINE in out and out.count("addons.yaml pins") == 2, out  # shared at its pin, the rest left out
         log = (root / "stubs.log").read_text()
@@ -1712,7 +1712,7 @@ def a_repo_off_its_addons_yaml_pin_stops_a_new_env_and_warns_otherwise():
         assert not (root / ".worktrees/_env/x/db").exists(), "nothing recorded for the env"
 
         rc, out, _conf = run_wt_start(root, extra_env={"WT_SKIP_PIN_CHECK": "1"})
-        assert rc == 0 and "WARNING: addons repos off their addons.yaml pin" in out and line in out, (rc, out)
+        assert rc == 0 and "WARNING: repos off their addons.yaml or repos.yaml pin" in out and line in out, (rc, out)
         assert "nix run .#update-repos" in out and "ERROR" not in out, out
         assert "wt-restore.sh x" in (root / "stubs.log").read_text()
 
@@ -1730,13 +1730,38 @@ UNCLONED_LINE = "  missing: no checkout at src/missing, addons.yaml pins 0123456
 
 
 @case
+def odoo_off_its_repos_yaml_pin_stops_a_new_env_too():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        pin, _head = pinned_repos(root)
+        git(root / "src/oca-web", "checkout", "-q", pin)   # only Odoo off its pin
+        core = root / "src/odoo"
+        core.mkdir(parents=True)
+        git(core, "init", "-q")
+        commit(core, "2026-10-01", {"odoo/__init__.py": "\n"})
+        commit(core, "2026-10-02", {"odoo/release.py": "x\n"})
+        heads = subprocess.run(["git", "-C", str(core), "rev-list", "HEAD"], capture_output=True,
+                               text=True, check=True).stdout.split()
+        git(core, "checkout", "-q", heads[1])
+        (root / "repos.yaml").write_text(
+            "./src/odoo:\n  remotes:\n    github: https://github.com/odoo/odoo.git\n"
+            f"  target: github 16.0\n  revision: {heads[0]}\n")
+        rc, out, _conf = run_wt_start(root)
+        line = f"  src/odoo: checkout {heads[1][:12]}, repos.yaml pins {heads[0][:12]}"
+        assert rc == 3 and line in out and "ERROR: repos off their addons.yaml or repos.yaml pin" in out, (rc, out)
+        git(core, "checkout", "-q", heads[0])
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and "src/odoo" not in out, (rc, out)
+
+
+@case
 def a_pinned_repo_never_cloned_warns_and_the_env_starts():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         pin, _head = pinned_repos(root)
         git(root / "src/oca-web", "checkout", "-q", pin)
         rc, out, _conf = run_wt_start(root)
-        assert rc == 0 and "WARNING: addons repos off their addons.yaml pin" in out and UNCLONED_LINE in out, (rc, out)
+        assert rc == 0 and "WARNING: repos off their addons.yaml or repos.yaml pin" in out and UNCLONED_LINE in out, (rc, out)
         assert "nix run .#update-repos" in out and "ERROR" not in out, out
         assert "wt-restore.sh x" in (root / "stubs.log").read_text()
 
@@ -1770,7 +1795,7 @@ def wt_list_names_the_repos_off_their_pin_on_stderr_while_an_env_links_them():
             return run.stderr
 
         err = wt_list()
-        assert err.startswith("WARNING: addons repos off their addons.yaml pin, which the envs above link:\n"), err
+        assert err.startswith("WARNING: repos off their addons.yaml or repos.yaml pin, which the envs above link:\n"), err
         assert f"  oca-web: checkout {head[:12]}, addons.yaml pins {pin[:12]}\n" in err and UNCLONED_LINE in err, err
         assert f"`nix run .#update-repos` in {root} " in err, err
         (root / ".worktrees/_env/x/vanilla").write_text("")

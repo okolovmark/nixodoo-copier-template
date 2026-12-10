@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Show all active session envs (handy when several run in parallel), then, on stderr, the shared
-# addons repos off their addons.yaml pin when a listed env links them.
+# repos off their addons.yaml or repos.yaml pin when a listed env links them.
 # Usage: wt-list.sh
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
@@ -31,5 +31,5 @@ done
 
 [ -n "$LINKS_SRC" ] || exit 0
 PIN_DRIFT="$(pin_drift | sed 's/^/  /')"
-[ -z "$PIN_DRIFT" ] || printf 'WARNING: addons repos off their addons.yaml pin, which the envs above link:\n%s\n%s\n' \
+[ -z "$PIN_DRIFT" ] || printf 'WARNING: repos off their addons.yaml or repos.yaml pin, which the envs above link:\n%s\n%s\n' \
     "$PIN_DRIFT" "$PIN_FIX" >&2
