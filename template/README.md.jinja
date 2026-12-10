@@ -45,17 +45,33 @@ sudo systemctl restart nix-daemon
 ### Tools
 
 git 2.31 or later comes from your system (`git --version`){% if use_agent_layer and use_claude_code %}, Claude Code from its own installer
-(below){% endif %}. The other tools a developer runs here are one Nix profile, shared by every
-project generated from the template on this machine:
+(below){% endif %}. The other tools a developer runs here come from one Nix profile, shared by
+every project generated from the template on this machine: uv and uvx, copier, node, npm and npx,
+gh, pre-commit, ccze and entire, one pinned version each. Odoo, ruff and the Postgres client come
+with this project's own `dev-server` profile (Quick Setup below). The test and production servers
+need Nix and git alone.
+
+**Normally, install the whole profile:**
 
 ```bash
 nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
 ```
 
-It carries uv and uvx, copier, node, npm and npx, gh, pre-commit, ccze and entire, one pinned
-version each; `nix profile upgrade nixodoo-tools` moves them all to the versions
-the template pins now. Odoo, ruff and the Postgres client come with this project's own `dev-server`
-profile (Quick Setup below). The test and production servers need Nix and git alone.
+`nix profile upgrade nixodoo-tools` moves every tool in it to the versions the template pins now.
+
+**Optionally, install only the tools you lack.** The profile's bin usually comes first on PATH,
+so each of its tools takes over from a copy you already have, together with how that copy is set
+up: a `gh` wrapped to supply your login, a `node` version another project of yours needs, an
+`entire` or `pre-commit` you installed and configured yourself. To keep yours, skip the whole
+profile and install the other tools one by one. Each is a package of its own (`uv` brings uvx,
+`node` brings npm and npx); delete the names of the ones you keep:
+
+```bash
+nix profile add 'github:okolovmark/nixodoo-copier-template#'{uv,copier,node,gh,pre-commit,ccze,entire}
+```
+
+They upgrade by the same names, for example `nix profile upgrade uv copier node`. On a machine
+that has none of these tools yet, the whole profile is the simpler choice.
 
 `npm install -g` cannot write into the profile; give npm a prefix of your own first
 (`npm config set prefix ~/.local`).
