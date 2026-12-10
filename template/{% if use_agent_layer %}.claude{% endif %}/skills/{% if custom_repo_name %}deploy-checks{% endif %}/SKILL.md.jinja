@@ -92,15 +92,18 @@ on the remote side, the script on stdin).
   computes them.
 - **Listed**: the `ir_model_data` records without `noupdate` those modules own,
   or that their data files load under another module's xml id, last written by
-  a user other than the superuser (a deleted user's included), one line each:
-  `UI_EDIT <model> <xml id> on <write_date> by <name> (uid <n>)`. The update
-  rewrites them all as the superuser, so the next run lists only edits made after it.
+  a user other than the superuser (a deleted user's included), one line each,
+  sorted: `UI_EDIT <model> <xml id> on <write_date> by <name> (uid <n>)`. A
+  record with several xml ids is one line, named by the first the update does
+  not skip. The update rewrites them all as the superuser, so the next run
+  lists only edits made after it.
 - **Left out**: views whose stored arch equals the arch in their file (saved
   without a change; a changed priority or group on such a view is not caught);
   records the set's data files load only under `noupdate="1"` (in a `<record>`,
   `<template>` or `<asset>`: the loader skips those, while a `<menuitem>` is
   reloaded whatever its file says) although their row says otherwise, and their
-  `_inherits` parents (a cron's server action); attachments whose url is a
+  `_inherits` parents (a cron's server action) — a record with several xml ids
+  only when the update skips every one of them; attachments whose url is a
   module's static file, which the update regenerates; the models the registry
   keeps itself (`ir.model*`, modules); models without `write_uid`.
 - **Not seen**: what the incoming code adds, since data files, manifests and
@@ -116,9 +119,10 @@ on the remote side, the script on stdin).
   `noupdate="1"`.
 - Ends with `UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>`;
   without it the check did not finish. The transaction is read-only: a write fails.
-- A `UI_UNREADABLE <module/file | ir.ui.view <id>>` line names each data file or
-  view the check could not read. The view and the module's own records stay
-  listed; what the file loads over another module's xml id is not checked.
+- A `UI_UNREADABLE <module/file | ir.ui.view <xml id>>` line names each data file
+  or view the check could not read, sorted, a view by the xml id its `UI_EDIT`
+  line carries. The view and the module's own records stay listed; what the
+  file loads over another module's xml id is not checked.
 - A `res.groups` line is often members added on the group's form. Group data
   files link users and unlink none, so those members stay; a renamed group or
   changed implied groups may not.

@@ -87,6 +87,16 @@ RECORDS = [
     ("ir.attachment", "stock", "asset_styles", 81, False, OTHER, "2026-07-14 00:00:00"),  # generated
     ("ir.attachment", "stock", "static_image", 82, False, OTHER, "2026-07-14 00:00:00"),  # generated
     ("ir.attachment", "stock", "user_file", 83, False, OTHER, "2026-07-14 00:00:00"),
+    # a record with a second xml id (SECOND_XMLIDS): stock loads it updatable, custom's alias
+    # only under noupdate -- the alias row comes last, the order the old check was judged by
+    ("ir.actions.act_window", "stock", "action_two_ids", 40, False, PERSON, "2026-01-01 00:00:00"),
+    # both of its xml ids loaded only under noupdate: the update skips it
+    ("ir.actions.act_window", "mrp", "twice_noupdate", 42, False, PERSON, "2026-01-01 00:00:00"),
+]
+# More xml ids of records above: (model, module, name, res_id, noupdate)
+SECOND_XMLIDS = [
+    ("ir.actions.act_window", "custom", "action_two_ids_alias", 40, False),
+    ("ir.actions.act_window", "custom", "twice_noupdate_alias", 42, False),
 ]
 TABLES = {"ir.ui.view": "ir_ui_view", "ir.actions.act_window": "ir_act_window", "res.lang": "res_lang",
           "ir.model": "ir_model", "ir.cron.trigger": "ir_cron_trigger", "ir.attachment": "ir_attachment",
@@ -121,6 +131,7 @@ FILES = {
         </tree>
       </field></record>
       <record id="action_pooled" model="ir.actions.act_window"/>
+      <record id="action_two_ids" model="ir.actions.act_window"/>
       <data noupdate="1"><menuitem id="menu_moved" name="Moved"/></data>
     </odoo>""" % {"arch": FILE_ARCH},
     "stock/views/broken.xml": "<odoo><record id=",
@@ -128,6 +139,7 @@ FILES = {
       <data noupdate="1">
         <record id="noupdate_in_file" model="ir.actions.act_window"/>
         <record id="noupdate_cron" model="ir.cron"/>
+        <record id="twice_noupdate" model="ir.actions.act_window"/>
       </data>
       <record id="other" model="ir.cron"/>
       <record id="noupdate_in_file_ir_actions_act_window" model="ir.actions.act_window"/>
@@ -138,6 +150,8 @@ FILES = {
       <data noupdate="1">
         <record id="stock.action_pooled" model="ir.actions.act_window"/>
         <record id="purchase.purchase_form_action" model="ir.actions.act_window"/>
+        <record id="action_two_ids_alias" model="ir.actions.act_window"/>
+        <record id="twice_noupdate_alias" model="ir.actions.act_window"/>
       </data>
     </odoo>""",
 }
@@ -268,6 +282,9 @@ def fixture_sql():
             uid = "NULL" if write_uid is None else write_uid
             url = f"'{URLS[res_id]}'" if res_id in URLS else "NULL"
             sql.append(f"INSERT INTO {TABLES[model]} VALUES ({res_id}, {uid}, '{write_date}', {url})")
+    for model, module, name, res_id, noupdate in SECOND_XMLIDS:
+        sql.append("INSERT INTO ir_model_data (module, name, model, res_id, noupdate)"
+                   f" VALUES ('{module}', '{name}', '{model}', {res_id}, {str(noupdate).lower()})")
     return ";\n".join(sql) + ";"
 
 
@@ -335,16 +352,17 @@ def a_hand_edited_record_is_listed_with_who_and_when():
     assert listed(sh) == [
         "custom.custom_view", "mrp.noupdate_in_file_ir_actions_act_window", "mrp.other_ir_actions_act_window",
         "purchase.csv_loaded", "purchase.purchase_rfq",
-        "purchase_stock.stock_move_purchase", "stock.action_pooled", "stock.menu_moved",
+        "purchase_stock.stock_move_purchase", "stock.action_pooled", "stock.action_two_ids", "stock.menu_moved",
         "stock.module_category_x", "stock.stock_move_line_action", "stock.user_file", "stock.view_broken_file",
         "stock.view_file_gone", "stock.view_location_form", "stock.view_move_tree", "stock.view_not_in_file",
     ], listed(sh)
     assert "UI_EDIT ir.ui.view stock.view_move_tree on 2026-06-18 05:12:33 by Pat Doe (uid 7)" in sh.lines, sh.lines
     assert ("UI_EDIT ir.actions.act_window stock.stock_move_line_action on 2025-10-31 08:00:00"
             " by a deleted user (uid None)") in sh.lines
-    for unreadable in ("mrp_account/data/missing.xml", "ir.ui.view 17", "ir.ui.view 18"):
+    for unreadable in ("mrp_account/data/missing.xml", "ir.ui.view stock.view_file_gone",
+                       "ir.ui.view stock.view_broken_file"):
         assert "UI_UNREADABLE " + unreadable in sh.lines, unreadable
-    assert sh.lines[-1] == ("UI_EDITS_DONE modules=5 listed=16 unchanged_views=1 noupdate_in_file=2"
+    assert sh.lines[-1] == ("UI_EDITS_DONE modules=5 listed=17 unchanged_views=1 noupdate_in_file=3"
                             " unreadable=3"), sh.lines
 
 
@@ -384,6 +402,30 @@ def what_the_update_set_s_files_load_only_under_noupdate_is_left_out():
     assert "mrp.noupdate_in_file_ir_actions_act_window" in found, "a file loads it under its own id"
     assert "stock.action_pooled" in found, "one file of the set loads it updatable"
     assert "stock.menu_moved" in found, "a <menuitem> is reloaded whatever its file says"
+
+
+@case
+def a_record_is_skipped_only_when_the_update_skips_every_xml_id_it_has():
+    sh = run("stock")
+    found = listed(sh)
+    assert "stock.action_two_ids" in found, "stock's file loads it updatable; custom's alias only noupdate"
+    assert "custom.action_two_ids_alias" not in found, "one line per record, named by an id the update reaches"
+    assert "mrp.twice_noupdate" not in found and "custom.twice_noupdate_alias" not in found, found
+    assert "noupdate_in_file=3" in sh.lines[-1], sh.lines[-1]
+    by_id = sh.call("xmlids", ["stock", "custom", "mrp"], [])["ir.actions.act_window"]
+    assert by_id[40] == ["custom.action_two_ids_alias", "stock.action_two_ids"], by_id[40]
+
+
+@case
+def unreadable_views_are_named_by_xml_id_and_every_list_is_sorted():
+    sh = run("stock")
+    unreadable = [line for line in sh.lines if line.startswith("UI_UNREADABLE ")]
+    assert unreadable == ["UI_UNREADABLE ir.ui.view stock.view_broken_file",
+                          "UI_UNREADABLE ir.ui.view stock.view_file_gone",
+                          "UI_UNREADABLE mrp_account/data/missing.xml"], unreadable
+    edits = [line for line in sh.lines if line.startswith("UI_EDIT ")]
+    assert edits == sorted(edits, key=lambda line: line.split()[2]) and edits, edits
+    assert sh.lines == edits + unreadable + sh.lines[-1:], sh.lines
 
 
 @case
