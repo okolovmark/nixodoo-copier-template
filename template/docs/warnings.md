@@ -15,7 +15,8 @@ the place to catch it.
 - **`required-version` stops it.** A uv below `[tool.uv] required-version` refuses `uv lock`
   and `uv add` and leaves both files alone, even when the table holds a setting it does not
   know (checked with uv 0.11.21). A uv too old to read the table at all does not, so the uv
-  the flake ships (`bootstrap-deps`, the dev profile) has to meet it too.
+  `bootstrap-deps` locks with, the first one on PATH (README, Prerequisites, Tools), has to
+  meet it too.
 - **Raise it with every new setting.** A setting uv does not know only gets a warning, so a
   change that adds a `[tool.uv]` setting, or relies on a newer uv, raises `required-version`
   to the uv it was made with.

@@ -47,9 +47,15 @@ Pins: nixos-26.05 for everything but entire, which stays at 0.6.2 there: it come
 ## Consequences
 
 - A tool's version moves only when this repository's `flake.lock` moves and the developer runs
-  `nix profile upgrade nixodoo-tools`.
-- The profile's bin usually comes first on PATH, so its tools take over from copies a developer
-  already has, with how those are set up. The README offers the single packages for keeping them.
+  `nix profile upgrade --refresh nixodoo-tools`; without `--refresh` Nix may reuse the commit it
+  fetched last.
+- The profile's bin comes before the system's directories, so its tools take over from copies
+  installed there, with how those are set up. The README offers the single packages for keeping
+  them.
+- `~/.local/bin` comes before the profile (Ubuntu's default `~/.profile`, uv's installer). A uv or
+  entire there, where earlier READMEs installed both, keeps running instead of the profile's, and
+  `bootstrap-deps` locks with that uv, until it is removed.
 - A project generated before this decision has uv, git, ccze and pre-commit in its `dev-server`
   profile. Upgrade that profile (`nix profile upgrade dev-server`, after `copier update`) before
-  adding `nixodoo-tools`, or the two clash on `bin/uv` in the same profile.
+  adding `nixodoo-tools`, or the two clash on `bin/uv` in the same profile; then clear the copies
+  in `~/.local/bin`. The generated README lists the steps (Updating From The Template).

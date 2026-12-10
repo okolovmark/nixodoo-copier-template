@@ -98,7 +98,10 @@ an update: copier can add a second key with the same name, and JSON keeps only t
 The profile installed with `nix profile add .#dev-server` (or `test-server` / `prod-server`) stays
 at the commit it was installed from. What an update adds to it, a tool or a Python dependency,
 reaches it with `nix profile upgrade dev-server` from the updated checkout. The tools profile moves
-to what this repository pins now with `nix profile upgrade nixodoo-tools`.
+to what this repository pins now with `nix profile upgrade --refresh nixodoo-tools`: without
+`--refresh` Nix may reuse the commit it fetched last. A project updated from a release before
+v0.127.0 moves its tools to the profile in a few steps, on each developer machine (the generated
+README, Updating From The Template).
 
 ## More
 
