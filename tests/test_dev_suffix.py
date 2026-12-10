@@ -217,6 +217,37 @@ with tempfile.TemporaryDirectory() as tmp:
     check("only the sessions are renamed",
           {"odoo-acme-wt@one.service.active", "odoo-acme-wt@two.service.active"} == state, sorted(state))
 
+print("wt-seed-dump.sh")
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    home, proj = tmp / "home", tmp / "proj"
+    dev = home / ".local/state/nix/profiles/acme-odoo-16/bin"
+    write_exe(dev / "odoo", "#!/bin/sh\n")
+    write_exe(dev / "psql", '#!/bin/sh\necho 1\n')
+    write_exe(dev / "pg_dump", '#!/bin/sh\nfor a; do last="$a"; done\n'
+              'while [ $# -gt 0 ]; do [ "$1" = -f ] && out="$2"; shift; done\necho "$last" > "$out"\n')
+    scripts = proj / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("wt-common.sh", "wt-seed-dump.sh"):
+        (scripts / name).write_text(ENV.from_string((WT / f"{name}.jinja").read_text()).render(**answers()))
+    env = {**os.environ, "HOME": str(home), "ACME_DIR": str(proj)}
+
+    def seed(*args):
+        r = subprocess.run(["bash", str(scripts / "wt-seed-dump.sh"), *args], capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    (proj / ".worktrees/_env/plain").mkdir(parents=True)
+    check("an env that is not vanilla is refused", seed("plain")[0] == 1)
+    (proj / ".worktrees/_env/van").mkdir(parents=True)
+    (proj / ".worktrees/_env/van/vanilla").touch()
+    (proj / ".worktrees/_env/van/db").write_text("wt_van\n")
+    code, out = seed("van")
+    dumps = sorted((proj / "backup").glob("*.dump"))
+    check("a vanilla env's DB becomes backup/odoo_<timestamp>.dump",
+          code == 0 and len(dumps) == 1 and re.fullmatch(r"odoo_\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d\.dump", dumps[0].name)
+          and dumps[0].read_text().strip() == "wt_van", out)
+    check("a second seed is refused while backup/ holds a dump", seed("van")[0] == 3)
+
 if failures:
     print(f"\n{len(failures)} check(s) failed")
     sys.exit(1)
