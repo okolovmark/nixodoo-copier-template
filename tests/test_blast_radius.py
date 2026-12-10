@@ -140,6 +140,9 @@ def lock(self):
         (self.id,),
     )
     cr.execute(QUERY_HELD_ELSEWHERE, {"ids": ids})
+    cr.execute("EXPLAIN UPDATE t SET a = 1")
+    cr.execute("EXPLAIN (VERBOSE) SELECT 1")
+    cr.execute("SELECT 1; SELECT 2 FOR UPDATE")
 '''
 
 
@@ -163,6 +166,10 @@ def a_write_statement_is_a_raw_sql_write_on_one_line_or_several():
                                '            " WHERE id = %s"\n        ).format(table=t),\n        (1,),\n    )\n'),
         "data-modifying WITH": '    cr.execute("WITH gone AS (DELETE FROM t RETURNING id) SELECT count(*) FROM gone")\n',
         "an f-string": '    cr.execute(f"TRUNCATE {table}")\n',
+        "EXPLAIN ANALYZE runs it": '    cr.execute("EXPLAIN ANALYZE UPDATE t SET a = 1")\n',
+        "EXPLAIN (ANALYZE, BUFFERS) runs it": '    cr.execute("EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t")\n',
+        "SELECT INTO creates a table": '    cr.execute("SELECT id INTO TEMP kept FROM t")\n',
+        "a write after a read": '    cr.execute("SELECT 1 FROM t; UPDATE t SET a = 1")\n',
         "a statement built on the call": '    cr.execute(build("ALTER TABLE x ADD y int"))\n',
     }
     for label, body in writes.items():

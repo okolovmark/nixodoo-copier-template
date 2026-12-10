@@ -3,8 +3,9 @@
 
 Tags a change set by how much damage it can do on a live database:
   high   -- code that creates/mutates business documents (journal entries,
-            stock moves, payslips), raw SQL writes (a cr.execute whose statement
-            is not a read: SELECT ... FOR UPDATE locks rows, it writes nothing),
+            stock moves, payslips), raw SQL writes (a cr.execute with a statement
+            that is not a read: SELECT ... FOR UPDATE locks rows, it writes
+            nothing; SELECT ... INTO and EXPLAIN ANALYZE of a write do),
             stored-field definitions (schema change + recompute on update),
             migration scripts
   medium -- other server-side .py, security rules, data records, manifests
@@ -49,8 +50,13 @@ SQL_WRITE_KW_RE = re.compile(r"\b(INSERT|UPDATE|DELETE|ALTER|TRUNCATE)\b", re.I)
 ROW_LOCK_RE = re.compile(r"\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b", re.I)
 # The statement as a literal right after execute(, bare or inside SQL(...) / sql.SQL(...).
 SQL_LITERAL_RE = re.compile(r"""\s*(?:[\w.]*SQL\s*\(\s*)?[rRbBuUfF]{0,2}("{3}|'{3}|"|')""")
-# Statements that only read (a WITH is judged by what its parts do).
-SQL_READ_LEAD_RE = re.compile(r"[\s(]*(SELECT|SHOW|EXPLAIN|VALUES|TABLE)\b", re.I)
+# Statements that only read (a WITH is judged by what its parts do; a SELECT ... INTO
+# creates a table).
+SQL_READ_LEAD_RE = re.compile(r"[\s(]*(SELECT|SHOW|VALUES|TABLE)\b", re.I)
+SELECT_INTO_RE = re.compile(r"\bINTO\b", re.I)
+# EXPLAIN plans a statement; with ANALYZE it runs it.
+EXPLAIN_RE = re.compile(r"[\s(]*EXPLAIN\b(\s*\([^)]*\))?(\s+(ANALYZE|VERBOSE|COSTS|BUFFERS|SETTINGS|WAL|TIMING"
+                        r"|SUMMARY|FORMAT\s+\w+)\b)*", re.I)
 EXEC_LINES = 15  # how far a multi-line execute( call is followed
 STORED_FIELD_RE = re.compile(r"\bstore\s*=\s*True\b")
 
@@ -92,18 +98,31 @@ def execute_call(lines, index, start):
     return text
 
 
+def statement_writes(statement):
+    """Whether one SQL statement writes, judged by its first keyword: a read stays a read
+    whatever its row locks or string values say, but a SELECT ... INTO creates a table and
+    an EXPLAIN ANALYZE runs the statement it explains."""
+    explain = EXPLAIN_RE.match(statement)
+    if explain:
+        if not re.search(r"\bANALYZE\b", explain.group(0), re.I):
+            return False  # a plan only
+        statement = statement[explain.end():]
+    lead = SQL_READ_LEAD_RE.match(statement)
+    if lead:
+        return lead.group(1).upper() == "SELECT" and bool(SELECT_INTO_RE.search(statement))
+    return bool(SQL_WRITE_KW_RE.search(ROW_LOCK_RE.sub(" ", statement)))
+
+
 def is_sql_write(call):
-    """Whether an execute( call writes. A literal statement is judged by its first
-    keyword: a read stays a read whatever its row locks or string values say. A
-    statement held in a variable is judged by the write keywords on the call itself."""
+    """Whether an execute( call writes. A literal is judged statement by statement (it may
+    hold several, split on ";"). A statement held in a variable is judged by the write
+    keywords on the call itself."""
     literal = SQL_LITERAL_RE.match(call)
     if literal:
         quote = literal.group(1)
         end = call.find(quote, literal.end())
         statement = call[literal.end():end if end >= 0 else None]
-        if SQL_READ_LEAD_RE.match(statement):
-            return False
-        return bool(SQL_WRITE_KW_RE.search(ROW_LOCK_RE.sub(" ", statement)))
+        return any(statement_writes(part) for part in statement.split(";") if part.strip())
     return bool(SQL_WRITE_KW_RE.search(ROW_LOCK_RE.sub(" ", call)))
 
 
