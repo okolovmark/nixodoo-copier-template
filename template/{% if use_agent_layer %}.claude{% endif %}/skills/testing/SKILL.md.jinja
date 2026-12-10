@@ -336,11 +336,11 @@ bash ${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh <slug
 {% else %}
 ```bash
 # All tests for a module
-{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u {{ module_prefix }}_<module> \
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u {{ module_prefix }}_<module> \
     --workers 0 --test-enable --stop-after-init --logfile=
 
 # Specific test class
-{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u {{ module_prefix }}_<module> \
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u {{ module_prefix }}_<module> \
     --workers 0 --test-enable --test-tags=/{{ module_prefix }}_<module>:TestClassName \
     --stop-after-init --logfile=
 ```

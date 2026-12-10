@@ -246,7 +246,7 @@ take_test_lock "$SLUG" "restarting the session service" || LOCK_RC=$?
 # ormcache holds the old value.
 $PSQL -q -d "$DB" -c "INSERT INTO ir_config_parameter (key, value) VALUES ('report.url', 'http://$HOST:$PORT') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;" >/dev/null
 
-systemctl --user restart "odoo{{ service_suffix }}-wt@$SLUG.service"
+systemctl --user restart "odoo{{ dev_service_suffix }}-wt@$SLUG.service"
 
 if [ -n "$VANILLA" ]; then
     echo "VANILLA: Odoo's own addons only, no worktree"

@@ -36,7 +36,7 @@ CONF="$WT_ENVROOT/$SLUG/odoo.conf"
 WT_PATH="$WT_ROOT/$SLUG"
 FILESTORE="$WT_ENVROOT/$SLUG/data/filestore"   # <data_dir>/filestore/<db>, data_dir as wt-start writes it
 FARM="$WT_ENVROOT/$SLUG/data/addons/{{ odoo_version }}"   # the session's addons farm wt-start links
-ODOO_BIN="$HOME/{{ nix_profile_rel }}/bin/odoo"
+ODOO_BIN="$ODOO_PROFILE/bin/odoo"
 
 # The env's start lock for the whole run (wt-start holds it already around this one): a
 # wt-stop meanwhile would drop <DB>_restoring and remove the env under the restore.
@@ -169,7 +169,7 @@ trap on_exit EXIT
 echo "STATUS: restoring $STAGING_DB from $(basename "$DUMP") … ($RESTORE_JOBS jobs, errors: $RESTORE_LOG)"
 drop_staging
 $PSQL -d postgres -c "CREATE DATABASE $STAGING_DB OWNER {{ db_user }};" >/dev/null
-pg_restore --clean --no-acl --no-owner -j "$RESTORE_JOBS" -h "$WT_DB_HOST" -p "$WT_DB_PORT" -U {{ db_user }} -d "$STAGING_DB" "$DUMP" 2>"$RESTORE_LOG" || true
+"${PG_BIN}pg_restore" --clean --no-acl --no-owner -j "$RESTORE_JOBS" -h "$WT_DB_HOST" -p "$WT_DB_PORT" -U {{ db_user }} -d "$STAGING_DB" "$DUMP" 2>"$RESTORE_LOG" || true
 
 [ "$($PSQL -d "$STAGING_DB" -tAc "SELECT count(*) FROM res_users" 2>/dev/null)" -gt 0 ] 2>/dev/null \
     || abort_restore "restore incomplete (res_users empty) — see $RESTORE_LOG"

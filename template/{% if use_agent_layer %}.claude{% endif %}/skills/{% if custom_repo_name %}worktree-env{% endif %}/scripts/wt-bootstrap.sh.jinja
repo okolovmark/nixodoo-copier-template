@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time (idempotent) infra for per-session worktree envs. LIGHT — no DB work,
 # touches nothing but the worktree envs' own units:
-#   - installs the systemd TEMPLATE unit odoo{{ service_suffix }}-wt@.service
+#   - installs the systemd TEMPLATE unit odoo{{ dev_service_suffix }}-wt@.service
 #   - checks the prod seed dump is present (sessions restore from it)
 # wt-start.sh calls this; cheap no-op after the first run.
 set -euo pipefail
@@ -10,8 +10,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 mkdir -p "$WT_ROOT" "$WT_ENVROOT"
 
 # EnvironmentFile: the project's .odoo.env, the KEY=value lines only Odoo reads (an API key a module
-# takes from its environment), as odoo{{ service_suffix }}.service has it; the leading '-' starts a session without it.
-UNIT="$HOME/.config/systemd/user/odoo{{ service_suffix }}-wt@.service"
+# takes from its environment), as odoo{{ dev_service_suffix }}.service has it; the leading '-' starts a session without it.
+UNIT="$HOME/.config/systemd/user/odoo{{ dev_service_suffix }}-wt@.service"
 mkdir -p "$(dirname "$UNIT")"
 cat > "$UNIT" <<EOF
 [Unit]
@@ -20,10 +20,10 @@ After=network.target
 
 [Service]
 Type=simple
-Environment="PATH=%h/{{ nix_profile_rel }}/bin:\$PATH"
+Environment="PATH=$ODOO_PROFILE/bin:\$PATH"
 Environment={{ project_dir_var }}=$PROJ
 EnvironmentFile=-$PROJ/.odoo.env
-ExecStart=%h/{{ nix_profile_rel }}/bin/odoo -c $WT_ENVROOT/%i/odoo.conf
+ExecStart=$ODOO_PROFILE/bin/odoo -c $WT_ENVROOT/%i/odoo.conf
 Restart=always
 RestartSec=10
 StandardOutput=journal+console

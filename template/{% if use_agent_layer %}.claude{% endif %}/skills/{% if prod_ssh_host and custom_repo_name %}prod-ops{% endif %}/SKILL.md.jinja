@@ -111,7 +111,7 @@ print("SCRIPT_DONE mode=%s" % MODE)
 
 The ladder, in order, no skipping:
 
-1. **dry on a worktree env's DB** (a prod-dump restore: `{{ odoo_cmd }} shell -c .worktrees/_env/<slug>/odoo.conf`) — logic and counts{% if odoo_version == '16.0' %},
+1. **dry on a worktree env's DB** (a prod-dump restore: `{{ dev_odoo_cmd }} shell -c .worktrees/_env/<slug>/odoo.conf`) — logic and counts{% if odoo_version == '16.0' %},
    and once through `dry-run-side-effects.sh` for what else the run writes
    (see "Side effects" below){% endif %};
 2. **dry on prod** — same counts expected; a surprise here is a data drift
@@ -180,7 +180,7 @@ ids must equal PLAN), and the invariant it keeps>
 <journal: what goes to ir.logging and how a revert reads it>
 
 Dry run (rolls back):
-    {{ odoo_cmd }} shell -c .worktrees/_env/<slug>/odoo.conf --no-http < scripts/<TICKET>/<name>.py
+    {{ dev_odoo_cmd }} shell -c .worktrees/_env/<slug>/odoo.conf --no-http < scripts/<TICKET>/<name>.py
 Live: SCRIPT_MODE=commit (the prod-run-odoo-script.sh switch).
 Idempotent: <yes/no, and what a re-run prints>.
 """

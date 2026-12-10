@@ -37,7 +37,7 @@ DB="$(db_name_for "$SLUG")"
 CONF="$WT_ENVROOT/$SLUG/odoo.conf"
 [ -f "$CONF" ] || { echo "ERROR: no session conf at $CONF - run wt-start.sh $SLUG first" >&2; exit 1; }
 
-ODOO_BIN="$HOME/{{ nix_profile_rel }}/bin/odoo"
+ODOO_BIN="$ODOO_PROFILE/bin/odoo"
 
 # What the run installs and updates, and whether Odoo counts its tests (only --test-enable and
 # --test-tags set the test_enable its summary line needs), read the way Odoo reads them: optparse

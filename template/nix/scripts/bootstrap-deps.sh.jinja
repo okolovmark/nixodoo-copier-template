@@ -29,4 +29,5 @@ uv add --no-sync -r src/odoo/requirements.txt
 uv lock
 echo
 echo "Python dependencies locked. Commit pyproject.toml and uv.lock, then:"
-echo "  {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server    # or prod-server / test-server"
+echo "  mkdir -p ~/.local/state/nix/profiles && nix profile add {{ dev_nix_profile_flag }}.#dev-server    # a developer machine"
+echo "  {% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#test-server    # or prod-server, on a server"

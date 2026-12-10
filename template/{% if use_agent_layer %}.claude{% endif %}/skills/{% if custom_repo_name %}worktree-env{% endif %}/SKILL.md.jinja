@@ -10,13 +10,13 @@ Per-session isolated Odoo envs. Each pipeline run (one task, or a block of tasks
 is keyed by a `<slug>` and gets its own worktree + port + DB + data_dir + systemd unit. Many can run in parallel. This
 is the only place Odoo runs in development: there is no main Odoo, no reverse
 proxy and no main database, only the shared postgres cluster
-(`postgres{{ service_suffix }}.service`, :{{ postgres_port }}) that holds every session's DB.
+(`postgres{{ dev_service_suffix }}.service`, :{{ postgres_port }}) that holds every session's DB.
 
 | | Session `<slug>` |
 |---|---|
 | Code | `.worktrees/<slug>` (branch off `origin/{{ odoo_version }}` in `src/{{ custom_repo_name }}`) |
 | Runtime | `.worktrees/_env/<slug>/{odoo.conf,data,port,db,dump}` |
-| Service | `odoo{{ service_suffix }}-wt@<slug>.service` |
+| Service | `odoo{{ dev_service_suffix }}-wt@<slug>.service` |
 | DB | `wt_<slug>_<MMDDYY>`, written `<DB>` below: its own restore of the prod dump, `<MMDDYY>` the dump's day from its name (`odoo_2026-10-20-18-30-06.dump` -> `wt_{{ ticket_prefix | lower }}_1234_cash_in_cogs_102026`), recorded in `.worktrees/_env/<slug>/db`. An env restored before dated names keeps `wt_<slug>` |
 | Env repo | `.worktrees/_envrepo/<slug>`, only with `--env-repo`: this project's own repo on branch `<slug>`, off origin's default branch |
 | HTTP | `http://<DB>.localhost:<PORT>`, port auto-allocated in **{{ (odoo_major | int + 11) * 100 }}–{{ (odoo_major | int + 11) * 100 + 99 }}** (direct, no nginx) |
@@ -33,7 +33,7 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
   branch `<slug>`, allocate a free port, build the session addons farm, restore
   `<DB>` from the prod seed dump, the newest in `backup/` or the one `WT_DUMP=<path>` names (+ `odoo neutralize`, an update of the custom
   modules changed since the dump, dev fixups), start
-  `odoo{{ service_suffix }}-wt@<slug>.service`.
+  `odoo{{ dev_service_suffix }}-wt@<slug>.service`.
   **Idempotent — re-run to refresh** (e.g. after adding a new module dir). Prints
   `WORKTREE:` / `BRANCH:` / `URL:` / `CONF:` / `DB:` / `PORT:` — capture these.
   **`--env-repo`** also checks out this project's own repo at `.worktrees/_envrepo/<slug>`
@@ -64,7 +64,7 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
   addons worktree and the env-repo worktree, each `clean`, `dirty` or `none` (`vanilla` for
   a vanilla env's worktree column); then, on stderr, a `WARNING:` naming the shared repos off
   their `addons.yaml` pin while a listed env links them (see the gotchas).
-- `wt-bootstrap.sh` — one-time, light: installs the `odoo{{ service_suffix }}-wt@.service` template unit
+- `wt-bootstrap.sh` — one-time, light: installs the `odoo{{ dev_service_suffix }}-wt@.service` template unit
   and checks the seed dump is present. **No DB work.**
   `wt-start.sh` calls it automatically.
 - **`wt-test.sh <slug> <odoo args...>`** — a one-shot run against the session, tests
@@ -347,9 +347,9 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
   bump; and a module whose files changed with its manifest version left alone (a
   change merged before the dump's day but deployed to prod after it, without a
   version bump). Update those by hand on the session:
-  `systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service`, then
+  `systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service`, then
   `wt-test.sh <slug> -u <module>[,<module>...]` (for an Odoo pin bump, `-u all`), then
-  `systemctl --user start odoo{{ service_suffix }}-wt@<slug>.service`. A dependency such a
+  `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`. A dependency such a
   hand `-u` installs gets no neutralization of its own (only `wt-start`'s update does
   that): check its crons and mail servers.
 - **Concurrency:** port allocation + `git worktree add` run under `flock`
@@ -441,7 +441,7 @@ video in one image: Read it to check the take), and a `WARNING:` past 90 s.
   own other than `wt-test.sh` takes its turn with
   `flock "${{ project_dir_var }}/.worktrees/_env/<slug>/test.lock" <command>`; `wt-test.sh` needs no
   wrapper (wrapped anyway, it finds its caller holding the lock and runs under it).
-- **Reading or checking a session from Claude:** `{{ odoo_cmd }} shell -c <CONF> --no-http`
+- **Reading or checking a session from Claude:** `{{ dev_odoo_cmd }} shell -c <CONF> --no-http`
   with a script on stdin (as a given user: `env = env(user=env.ref('base.user_admin'))`
   or `record.with_user(user)`), or `psql -d <DB>` for plain reads; its UI through
 {% if odoo_mcp_server %}

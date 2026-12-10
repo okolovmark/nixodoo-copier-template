@@ -459,13 +459,19 @@ project_dir_var:
 
 service_suffix:
   type: str
-  help: "Suffix for the systemd unit names and the nix profile, so two generated projects can coexist on one machine. Empty keeps the classic names (odoo.service, postgres.service, nginx.service, odoo-logrotate.*, odoo-wt@.service) and the user's default ~/.nix-profile. Set e.g. '-19' for odoo-19.service etc.; the project then also gets its own nix profile at ~/.local/state/nix/profiles/<project_name> (never on PATH: generated commands call odoo through it)"
+  help: "Suffix for the systemd unit names and the nix profile on a TEST or PRODUCTION server (test-server, prod-server), so two generated projects can coexist on one box. Empty keeps the classic names there (odoo.service, nginx.service, odoo-logrotate.*) and the user's default ~/.nix-profile. Set e.g. '-19' for odoo-19.service etc.; the project then also gets its own nix profile at ~/.local/state/nix/profiles/<project_name> (never on PATH: generated commands call odoo through it). A developer machine always uses dev_service_suffix"
   default: ""
   validator: "{% if service_suffix and not (service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -19{% endif %}"
 
+dev_service_suffix:
+  type: str
+  help: "Suffix for the systemd unit names on a DEVELOPER machine (postgres<suffix>.service, the session envs' odoo<suffix>-wt@.service, the main odoo<suffix>.service where there are no session envs), never empty: every project on a developer machine has its own units and its own nix profile at ~/.local/state/nix/profiles/<project_name>, so projects never share postgres.service or ~/.nix-profile"
+  default: "{% if service_suffix %}{{ service_suffix }}{% else %}-{{ project_name.split('-')[0] }}{% endif %}"
+  validator: "{% if not (dev_service_suffix | regex_search('^-?[a-z0-9][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes, e.g. -acme (it cannot be empty){% endif %}"
+
 # === computed (hidden) ===
 
-# The nix profile this project's dev/test/prod-server package is installed into,
+# The nix profile this project's test-server/prod-server package is installed into,
 # relative to $HOME: the user's default profile unless service_suffix asks for a
 # per-project one. Used as %h/{{ nix_profile_rel }} in units and $HOME/{{ nix_profile_rel }} in scripts.
 nix_profile_rel:
@@ -473,18 +479,35 @@ nix_profile_rel:
   when: false
   default: "{% if service_suffix %}.local/state/nix/profiles/{{ project_name }}{% else %}.nix-profile{% endif %}"
 
-# What goes between `nix profile add ` and `.#dev-server` (trailing space included, or empty).
+# What goes between `nix profile add ` and `.#prod-server` (trailing space included, or empty).
 nix_profile_flag:
   type: str
   when: false
   default: "{% if service_suffix %}--profile ~/{{ nix_profile_rel }} {% endif %}"
 
-# How generated docs and skills invoke Odoo: bare `odoo` from PATH with the default
-# profile, the per-project profile's wrapper otherwise (that profile is not on PATH).
+# How generated docs and skills invoke Odoo on a test or production server: bare `odoo` from
+# PATH with the default profile, the per-project profile's wrapper otherwise.
 odoo_cmd:
   type: str
   when: false
   default: "{% if service_suffix %}~/{{ nix_profile_rel }}/bin/odoo{% else %}odoo{% endif %}"
+
+# The developer machine's counterparts: the dev-server package always lives in the project's
+# own profile (never on PATH), so generated commands call odoo through its wrapper.
+dev_nix_profile_rel:
+  type: str
+  when: false
+  default: ".local/state/nix/profiles/{{ project_name }}"
+
+dev_nix_profile_flag:
+  type: str
+  when: false
+  default: "--profile ~/{{ dev_nix_profile_rel }} "
+
+dev_odoo_cmd:
+  type: str
+  when: false
+  default: "~/{{ dev_nix_profile_rel }}/bin/odoo"
 
 # Development runs in worktree envs only: no main Odoo, no reverse proxy, no main
 # database. True wherever the worktree-env skill is generated (Claude Code and a

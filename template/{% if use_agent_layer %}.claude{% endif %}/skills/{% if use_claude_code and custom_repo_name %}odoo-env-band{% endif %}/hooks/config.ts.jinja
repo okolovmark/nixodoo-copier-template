@@ -3,7 +3,7 @@ export const ANSWERS_FILE = '{{ _copier_conf.answers_file }}'
 export const ADDONS = 'src/{{ custom_repo_name }}'
 export const ADDONS_BRANCH = '{{ odoo_version }}'
 export const ENV_BRANCHES: readonly string[] = ['main', 'master']
-export const SERVICE_SUFFIX = '{{ service_suffix }}'
+export const SERVICE_SUFFIX = '{{ dev_service_suffix }}'
 export const PORTS = { pg: '{{ postgres_port }}' } as const
 // The shell variable holding the project root, as commands write it ($VAR or ${VAR})
 export const PROJECT_DIR_VAR = '{{ project_dir_var }}'

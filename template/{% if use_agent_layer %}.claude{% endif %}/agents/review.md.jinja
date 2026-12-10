@@ -171,7 +171,7 @@ For a method call like `self.env["model.name"]._some_method(...)`:
    `_inherit = "model.name"` then read those files.
 3. **Check OCA addons:** `src/` contains many OCA repos (`queue/`, `connector/`, `web/`,
    `stock-logistics-*`, etc.) that add methods to core models.
-4. **Check the model registry at runtime if uncertain:** {% if dev_in_worktrees %}a session's{% else %}the local{% endif %} `{{ odoo_cmd }} shell`
+4. **Check the model registry at runtime if uncertain:** {% if dev_in_worktrees %}a session's{% else %}the local{% endif %} `{{ dev_odoo_cmd }} shell`
    (`hasattr(env["<model>"], "<method>")`, `env["<model>"]._fields`) can confirm a method or
 {% if odoo_mcp_server %}
    field exists on the live model. Never an Odoo MCP tool: the `{{ odoo_mcp_server }}` MCP

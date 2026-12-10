@@ -81,7 +81,7 @@ echo
 echo "Creating PostgreSQL systemd user service..."
 mkdir -p "$SYSTEMD_DIR"
 
-POSTGRES_SERVICE_FILE="$SYSTEMD_DIR/postgres{{ service_suffix }}.service"
+POSTGRES_SERVICE_FILE="$SYSTEMD_DIR/postgres{{ dev_service_suffix }}.service"
 echo "Creating PostgreSQL service..."
 cat > "$POSTGRES_SERVICE_FILE" << EOF
 [Unit]
@@ -90,7 +90,7 @@ After=network.target
 
 [Service]
 Type=simple
-Environment="PATH=%h/{{ nix_profile_rel }}/bin:\$PATH"
+Environment="PATH=%h/{{ dev_nix_profile_rel }}/bin:\$PATH"
 Environment=PGDATA=$PGDATA
 Environment=PGHOST=$PGHOST
 Environment=PGPORT=$PGPORT
@@ -111,14 +111,14 @@ echo "  Created $POSTGRES_SERVICE_FILE"
 # PostgreSQL appends to postgresql.log forever, so a timer empties it once it
 # passes $LOG_CAP. Truncating in place is safe while the server runs: it writes
 # in append mode, and tail -f follows the truncation.
-LOG_CAP_SERVICE_FILE="$SYSTEMD_DIR/postgres{{ service_suffix }}-log-cap.service"
+LOG_CAP_SERVICE_FILE="$SYSTEMD_DIR/postgres{{ dev_service_suffix }}-log-cap.service"
 cat > "$LOG_CAP_SERVICE_FILE" << EOF
 [Unit]
 Description=Empty the PostgreSQL dev log once it passes $LOG_CAP
 
 [Service]
 Type=oneshot
-Environment="PATH=%h/{{ nix_profile_rel }}/bin:/run/current-system/sw/bin:/usr/bin:/bin"
+Environment="PATH=%h/{{ dev_nix_profile_rel }}/bin:/run/current-system/sw/bin:/usr/bin:/bin"
 ExecStart=/bin/sh -c "find '$PGDATA/log' -maxdepth 1 -name postgresql.log -size +$LOG_CAP -exec truncate -s 0 {} +"
 EOF
 cat > "${LOG_CAP_SERVICE_FILE%.service}.timer" << EOF
@@ -136,9 +136,9 @@ echo "  Created $LOG_CAP_SERVICE_FILE and its timer"
 echo
 echo "Reloading systemd daemon..."
 systemctl --user daemon-reload
-systemctl --user enable --now postgres{{ service_suffix }}-log-cap.timer
+systemctl --user enable --now postgres{{ dev_service_suffix }}-log-cap.timer
 echo
 echo "To enable and start the PostgreSQL service, run:"
-echo "  systemctl --user enable postgres{{ service_suffix }}.service"
-echo "  systemctl --user start postgres{{ service_suffix }}.service"
-echo "  systemctl --user status postgres{{ service_suffix }}.service"
+echo "  systemctl --user enable postgres{{ dev_service_suffix }}.service"
+echo "  systemctl --user start postgres{{ dev_service_suffix }}.service"
+echo "  systemctl --user status postgres{{ dev_service_suffix }}.service"

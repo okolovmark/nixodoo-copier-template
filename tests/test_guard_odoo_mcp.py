@@ -142,7 +142,7 @@ def main():
                 entry = entries[0]
                 check(f"{label}: the command runs the hook from the project root",
                       entry["hooks"] == [{"type": "command",
-                                          "command": "python3 $ACME_PROJECT_DIR/.claude/hooks/guard-odoo-mcp.py"}],
+                                          "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-odoo-mcp.py"}],
                       entry["hooks"])
                 matcher = re.compile(entry["matcher"])
                 for _, name, tool, _ in (c for c in CASES if c[0] == "BLOCK"):

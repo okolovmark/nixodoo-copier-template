@@ -117,7 +117,7 @@ esac
 # the default profile (ffmpeg and ffprobe sit off PATH there, in libexec). A dev profile built
 # before v0.128.0 carried it, so that is the next place to look, then PATH.
 TOOLS="$HOME/.nix-profile"
-PROFILE="$HOME/{{ nix_profile_rel }}"
+PROFILE="$ODOO_PROFILE"
 tool() {
     local dir
     for dir in "$TOOLS/libexec/wt-browser" "$TOOLS/bin" "$PROFILE/libexec/wt-browser" "$PROFILE/bin"; do

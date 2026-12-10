@@ -51,7 +51,7 @@ COMMON_SRC = SRC.with_name("wt-common.sh.jinja")
 
 BASE = dict(
     odoo_version="16.0", odoo_major="16", use_queue_job=True, db_user="odoo", db_password="odoo",
-    postgres_port=16432, service_suffix="", backup_s3_bucket="bucket", queue_job_channels="root:3",
+    postgres_port=16432, service_suffix="", dev_service_suffix="", backup_s3_bucket="bucket", queue_job_channels="root:3",
 )
 
 
@@ -82,7 +82,7 @@ def conf(text):
 def render_script(src, **overrides):
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
     answers = dict(BASE, project_dir_var="WT_TEST_PROJECT_DIR", project_name="p", custom_repo_name="acme-addons",
-                   nix_profile_rel=".nix-profile", module_prefix="acme")
+                   nix_profile_rel=".nix-profile", dev_nix_profile_rel=".nix-profile", module_prefix="acme")
     return env.from_string(src.read_text()).render(**{**answers, **overrides})
 
 
@@ -308,7 +308,7 @@ def queue_job_channels_follow_the_answer():
 @case
 def a_test_run_talks_to_ipv4_loopback_with_the_session_db():
     text = render_script(TEST_SRC)
-    assert 'ODOO_BIN="$HOME/.nix-profile/bin/odoo"' in text, text
+    assert 'ODOO_BIN="$ODOO_PROFILE/bin/odoo"' in text, text
     run = text[text.index('ODOO=("$ODOO_BIN"'):]
     for flag in ('-c "$CONF"', "--http-interface 127.0.0.1", '--http-port "$PORT"', '--db-filter "^${DB}\\$"'):
         assert flag in run[:run.index(")\n")], (flag, run)
@@ -2545,7 +2545,7 @@ def odoo_19_takes_the_bare_without_demo_flag():
                         ("19", "--without-demo"), ("20", "--without-demo")):
         text = env.from_string(INIT_SRC.read_text()).render(**{
             **BASE, "odoo_version": f"{major}.0", "odoo_major": major, "project_dir_var": "P", "project_name": "p",
-            "custom_repo_name": "acme-addons", "nix_profile_rel": ".nix-profile"})
+            "custom_repo_name": "acme-addons", "nix_profile_rel": ".nix-profile", "dev_nix_profile_rel": ".nix-profile"})
         assert re.findall(r"^NO_DEMO=.*$", text, re.M) == [f"NO_DEMO=({flag})"], (major, text)
 
 
@@ -2756,7 +2756,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
     port 2701). playwright-cli, Chrome, Playwright's ffmpeg, ffmpeg and ffprobe are stubs in the
     places the script looks, each left out on demand; `nix` is what a stub `nix profile list`
     prints for the default profile, and without it there is no nix. `dev_rel` is the project's
-    dev profile under HOME (the answer nix_profile_rel), `place` the profile the stubs sit in:
+    dev profile under HOME (dev_nix_profile_rel), `place` the profile the stubs sit in:
     the default one (~/.nix-profile, where the session-browser package goes) or a dev profile
     built before v0.128.0. PATH is a folder of links to the few
     programs the script runs, so nothing installed on this machine stands in for a stub.
@@ -2771,7 +2771,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
     if env_lines:
         (root / ".env").write_text("\n".join(env_lines) + "\n")
     for src in (BROWSER_SRC, STOP_SRC, COMMON_SRC):
-        (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src, nix_profile_rel=dev_rel))
+        (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src, dev_nix_profile_rel=dev_rel))
     for src in (DEMO_HELPERS, DEMO_SCENARIO):
         shutil.copy(src, scripts / src.name)
     for name in ("bash", "env", "cat", "mkdir", "rm", "mv", "find", "head", "stat", "awk", "grep", "dirname"):
@@ -2989,7 +2989,7 @@ def a_missing_tool_names_the_upgrade_of_an_installed_session_browser_and_the_add
 
 @case
 def a_project_with_its_own_profile_drives_the_session_browser_of_the_default_one():
-    # service_suffix: the dev profile is the project's own; the browser sits in ~/.nix-profile
+    # the dev profile is the project's own; the browser sits in ~/.nix-profile
     code, _out, err, calls = run_browser(["x", "snapshot"], dev_rel=".local/state/nix/profiles/p")
     assert code == 0 and len(calls) == 1, (code, err, calls)
     assert calls[0]["browsers"].endswith("/.nix-profile/share/ms-playwright"), calls

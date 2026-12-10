@@ -7,7 +7,7 @@
 #   worktree  .worktrees/<slug>/            (git checkout, the code)
 #   runtime   .worktrees/_env/<slug>/       (odoo.conf, data_dir, port/db/dump files)
 #   DB        wt_<slug>_<MMDDYY>             (independent restore of the prod dump, its day)
-#   service   odoo{{ service_suffix }}-wt@<slug>.service         (own Odoo on its own port)
+#   service   odoo{{ dev_service_suffix }}-wt@<slug>.service         (own Odoo on its own port)
 #   env repo  .worktrees/_envrepo/<slug>/   (wt-start --env-repo only: this project's own
 #                                             repo on branch <slug>, for the task's scripts/ADRs)
 # A vanilla env (wt-start --vanilla, marked by .worktrees/_env/<slug>/vanilla) has no
@@ -66,12 +66,21 @@ WT_HTTP_INTERFACE="${WT_HTTP_INTERFACE:-::1}"
 WT_HOST_SUFFIX="${WT_HOST_SUFFIX:-localhost}"
 
 # Postgres (local default: localhost:{{ postgres_port }}, the shared cluster already up via
-# postgres{{ service_suffix }}.service) — we never pg_ctl it, only create/drop DBs.
+# postgres{{ dev_service_suffix }}.service) — we never pg_ctl it, only create/drop DBs.
 export PGPASSWORD="$WT_DB_PASSWORD"
+# Sessions run odoo from the dev-server profile, the project's own. A shared test server has
+# no dev-server: its sessions run the test-server profile's odoo instead. That profile is not on
+# PATH, so its PostgreSQL client (the cluster's version) is called by path too.
+ODOO_PROFILE="$HOME/{{ dev_nix_profile_rel }}"
+[ -x "$ODOO_PROFILE/bin/odoo" ] || [ ! -x "$HOME/{{ nix_profile_rel }}/bin/odoo" ] \
+    || ODOO_PROFILE="$HOME/{{ nix_profile_rel }}"
+PG_BIN="$ODOO_PROFILE/bin/"
+[ -x "${PG_BIN}psql" ] || PG_BIN=""
 # -X: a ~/.psqlrc (\timing on, say) would print into the output the scripts read back.
-PSQL="psql -X -h $WT_DB_HOST -p $WT_DB_PORT -U {{ db_user }}"
+PSQL="${PG_BIN}psql -X -h $WT_DB_HOST -p $WT_DB_PORT -U {{ db_user }}"
 
 WT_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 
 # git closes the env lock fds 8 and 9: a `git maintenance --auto` it detaches would hold an
 # env's lock after the script is gone (a held lock stays held by the holder's fd, not its copies).

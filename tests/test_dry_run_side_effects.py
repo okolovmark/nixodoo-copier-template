@@ -32,7 +32,7 @@ RUNNER = SCRIPTS / ("dry-run-side-effects.sh".join(ONLY_16) + ".jinja")
 PRELUDE = SCRIPTS / "side_effects_prelude.py".join(ONLY_16)
 SKILL = SCRIPTS.parent / "SKILL.md.jinja"
 
-ANSWERS = dict(nix_profile_rel=".nix-profile", postgres_port=16432)
+ANSWERS = dict(dev_nix_profile_rel=".nix-profile", postgres_port=16432)
 
 STUB_ODOO = """#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$HOME/args"

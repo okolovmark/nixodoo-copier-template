@@ -1,0 +1,150 @@
+# shellcheck shell=bash
+# Move this machine onto the developer names. A release before dev_service_suffix gave a
+# developer machine the server's names ('{{ service_suffix }}'); from it on, a developer machine runs
+#   - the dev-server package from the project's own profile, ~/{{ dev_nix_profile_rel }}
+#   - postgres{{ dev_service_suffix }}.service (same cluster, port and data) and its log-cap timer
+{% if dev_in_worktrees %}
+#   - the session units odoo{{ dev_service_suffix }}-wt@<slug>.service
+{% else %}
+#   - odoo{{ dev_service_suffix }}.service, nginx{{ dev_service_suffix }}.service and odoo{{ dev_service_suffix }}-logrotate.timer
+{% endif %}
+# Each step runs only when the old state is there, so a second run changes nothing. A shared
+# test server (no dev-server, no local cluster) only gets its session units renamed.
+# Requires: setup-postgres{% if not dev_in_worktrees %}, create-systemd-service, create-nginx-service{% endif %} on PATH (injected by flake.nix).
+set -euo pipefail
+{% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
+{{ checkout_guard("migrate-dev-suffix") }}
+OLD="{{ service_suffix }}"
+NEW="{{ dev_service_suffix }}"
+OLD_PROFILE="$HOME/{{ nix_profile_rel }}"
+NEW_PROFILE="$HOME/{{ dev_nix_profile_rel }}"
+SYSTEMD_DIR="$HOME/.config/systemd/user"
+CHANGED=0
+
+unit_exists() { [ -f "$SYSTEMD_DIR/$1" ]; }
+# Stop and disable a unit, then remove its file; prints whether it was running or enabled.
+retire() {
+    local unit="$1" state=""
+    unit_exists "$unit" || return 0
+    systemctl --user -q is-active "$unit" 2>/dev/null && state="active"
+    systemctl --user -q is-enabled "$unit" 2>/dev/null && state="$state enabled"
+    systemctl --user stop "$unit" 2>/dev/null || true
+    systemctl --user disable "$unit" 2>/dev/null || true
+    rm -f "$SYSTEMD_DIR/$unit"
+    echo "  removed $unit${state:+ (was$state)}"
+    CHANGED=1
+}
+has_dev_server() {
+    [ -e "$1/manifest.json" ] || return 1
+    nix profile list --profile "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' \
+        | grep -Eq '^Name:[[:space:]]+dev-server$'
+}
+
+# The new profile first: the units written below point at it.
+echo "=== dev-server package ==="
+MOVE_PACKAGE=0
+if [ "$OLD_PROFILE" = "$NEW_PROFILE" ]; then
+    echo "  already in $NEW_PROFILE"
+elif has_dev_server "$OLD_PROFILE"; then
+    MOVE_PACKAGE=1
+    if [ ! -x "$NEW_PROFILE/bin/odoo" ]; then
+        mkdir -p "$(dirname "$NEW_PROFILE")"
+        nix profile add --profile "$NEW_PROFILE" .#dev-server
+        echo "  installed into $NEW_PROFILE"
+        CHANGED=1
+    fi
+elif [ -x "$NEW_PROFILE/bin/odoo" ]; then
+    echo "  already in $NEW_PROFILE"
+else
+    echo "  no dev-server on this machine (a server): nothing to move"
+fi
+
+if [ "$OLD" = "$NEW" ]; then
+    echo "=== units: already named with '$NEW' ==="
+else
+{% if dev_in_worktrees %}
+    # Running sessions stop first: the cluster restarts under its new name below.
+    RUNNING=()
+    if unit_exists "odoo$OLD-wt@.service"; then
+        mapfile -t RUNNING < <(systemctl --user list-units --plain --no-legend --state=active \
+            "odoo$OLD-wt@*.service" | awk '{print $1}')
+        for unit in "${RUNNING[@]}"; do
+            systemctl --user stop "$unit"
+            systemctl --user disable "$unit" 2>/dev/null || true
+        done
+    fi
+
+{% endif %}
+    echo "=== PostgreSQL cluster ==="
+    if unit_exists "postgres$OLD.service"; then
+        PG_STATE="$(systemctl --user is-enabled "postgres$OLD.service" 2>/dev/null || true)"
+        retire "postgres$OLD-log-cap.timer"
+        retire "postgres$OLD-log-cap.service"
+        retire "postgres$OLD.service"
+        # postgres$NEW.service and its log-cap timer, for the same cluster in .postgres/
+        setup-postgres > /dev/null
+        if [ "$PG_STATE" = "enabled" ]; then
+            systemctl --user enable "postgres$NEW.service"
+        fi
+        systemctl --user start "postgres$NEW.service"
+        echo "  postgres$NEW.service started"
+    elif unit_exists "postgres$NEW.service"; then
+        echo "  already postgres$NEW.service"
+    else
+        echo "  no local cluster unit (a server): nothing to rename"
+    fi
+{% if dev_in_worktrees %}
+
+    echo "=== session units ==="
+    if unit_exists "odoo$OLD-wt@.service"; then
+        retire "odoo$OLD-wt@.service"
+        bash .claude/skills/worktree-env/scripts/wt-bootstrap.sh > /dev/null
+        for unit in "${RUNNING[@]}"; do
+            slug="${unit#odoo"$OLD"-wt@}"
+            slug="${slug%.service}"
+            systemctl --user start "odoo$NEW-wt@$slug.service"
+            echo "  restarted session $slug as odoo$NEW-wt@$slug.service"
+        done
+    elif unit_exists "odoo$NEW-wt@.service"; then
+        echo "  already odoo$NEW-wt@.service"
+    else
+        echo "  no session unit yet: wt-start installs odoo$NEW-wt@.service"
+    fi
+{% else %}
+
+    echo "=== Odoo and nginx units ==="
+    if unit_exists "odoo$OLD.service"; then
+        ODOO_STATE="$(systemctl --user is-active "odoo$OLD.service" 2>/dev/null || true)"
+        for unit in "odoo$OLD-logrotate.timer" "odoo$OLD-logrotate.service" "odoo$OLD.service" "nginx$OLD.service"; do
+            retire "$unit"
+        done
+        # odoo$NEW.service with its logrotate timer, and nginx$NEW.service
+        UNIT_SUFFIX="$NEW" NIX_PROFILE_REL="{{ dev_nix_profile_rel }}" create-systemd-service > /dev/null
+        UNIT_SUFFIX="$NEW" NIX_PROFILE_REL="{{ dev_nix_profile_rel }}" create-nginx-service > /dev/null
+        systemctl --user enable "odoo$NEW.service" "nginx$NEW.service" "odoo$NEW-logrotate.timer"
+        if [ "$ODOO_STATE" = "active" ]; then
+            systemctl --user start "odoo$NEW.service" "nginx$NEW.service" "odoo$NEW-logrotate.timer"
+            echo "  odoo$NEW.service and nginx$NEW.service started"
+        fi
+    elif unit_exists "odoo$NEW.service"; then
+        echo "  already odoo$NEW.service"
+    else
+        echo "  no main Odoo unit: setup-dev writes odoo$NEW.service"
+    fi
+{% endif %}
+fi
+
+# Last: the old profile's copy goes once nothing runs from it.
+if [ "$MOVE_PACKAGE" = 1 ]; then
+    nix profile remove --profile "$OLD_PROFILE" dev-server
+    echo "=== removed dev-server from $OLD_PROFILE (its odoo, psql and ruff are off PATH now) ==="
+    CHANGED=1
+fi
+
+systemctl --user daemon-reload
+echo
+if [ "$CHANGED" = 1 ]; then
+    echo "Done: this machine now runs the developer names ('$NEW') and $NEW_PROFILE."
+else
+    echo "Nothing to do: this machine already runs the developer names."
+fi
