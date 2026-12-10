@@ -151,15 +151,36 @@ RANGE="$MC^1..$MC"
   and {% endif %}Step 8 posts the deploy note to them. No key found → say so in the Step-3
   plan{% if status_mcp == 'teams' %} and send the Step-4 message without its Task line{% endif %}; never guess a task.
 {% endif %}
-- **exclusive-lock migration?** — grep the merged migration scripts for
-  statements needing an AccessExclusiveLock:
+- **exclusive-lock check** — what the update would run under an
+  AccessExclusiveLock (`deploy-checks` skill, lock risk), for the planned `-u`
+  list (the modules the range touches when you leave `--modules` out):
 
   ```bash
-  git -C "$REPO" diff "$RANGE" -- '*/migrations/*' \
-    | grep -inE '^\+.*(DROP TABLE|DROP COLUMN|ALTER TABLE|TRUNCATE|LOCK TABLE)'
+  python3 "${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/lock-risk.py" \
+    --repo "$REPO" --range "$RANGE" --modules <the -u list>
   ```
 
-  Any hit → this deploy runs **Step 2b (service stopped)** instead of Step 2.
+  `STEP_2B=yes` → this deploy runs **Step 2b (service stopped)** instead of
+  Step 2. Each `LOCK_RISK <module>: <reason>` line goes into the plan:
+  - `migration DDL in <file>` — a migration or `hooks.py` the range adds to
+    runs `DROP TABLE` / `DROP COLUMN` / `ALTER TABLE` / `TRUNCATE` / `LOCK TABLE`.
+  - `field <model>.<field> removed` — a stored field the diff takes out of a
+    model: at the end of the update Odoo drops its column (`ALTER TABLE …
+    DROP COLUMN`). With the caveat `unless a module outside this repo defines
+    the field too`, the diff may only take out an override of a core field,
+    and then no column goes: `lsp.py who <field>` (`find-code`) settles it,
+    and the plan says which.
+  - `extends <mixin>` — the module extends `mail.thread`, `base` or another
+    widely inherited model itself. Its update re-initializes every table
+    inheriting that model while the registry holds only the modules loaded
+    before it, so it drops the NOT NULL of every column a later module owns
+    (a later pass adds it back), one `ALTER TABLE` each: on a live service the
+    first busy table ends the update in a lock timeout, rolled back whole. Step
+    2b, or — when that module's diff changes no field, view, data file or
+    manifest version (import order, tests, method bodies) — leave it out of
+    `-u` and let the restart load its code (Step 2; `--restart-only` when no
+    module is left to update), and run the check again for the list that is
+    left.
 - **blast radius** — classify the merged diff (`deploy-checks` skill; extend
   `BLAST_HIGH_MODELS` with the models that carry this business's critical
   documents):
@@ -307,15 +328,18 @@ leaves the option falsy, so Odoo builds no file handler at all and logs to
 **stderr** — which the SSH call returns just the same. A line that PIPES the
 log needs `2>&1` for that reason; the deploy script does not pipe.
 
-## Step 2b — Exclusive-lock migrations: stop the service first
+## Step 2b — Exclusive locks: stop the service first
 
-Use this instead of Step 2 whenever Step 1 found `DROP TABLE` / `DROP COLUMN` /
-`ALTER TABLE` / `TRUNCATE` / `LOCK TABLE` in a migration.
+Use this instead of Step 2 whenever Step 1's exclusive-lock check says
+`STEP_2B=yes`: a migration's `DROP TABLE` / `DROP COLUMN` / `ALTER TABLE` /
+`TRUNCATE` / `LOCK TABLE`, the column of a removed field, or the NOT NULL
+churn of a module that extends a widely inherited model.
 
 **Why.** Those statements need an AccessExclusiveLock while a live worker holds
 an AccessShareLock on a related relation, and Postgres resolves it by killing
-the migration with `DeadlockDetected`. Odoo commits **per module**, so the
-failure does not roll the deploy back to the start: the earlier modules stay
+the migration with `DeadlockDetected`, or the statement waits out the lock
+timeout and fails. Odoo commits **per module**, so the failure does not roll
+the deploy back to the start: the earlier modules stay
 migrated while the running service keeps the OLD registry in memory — a table
 already dropped under a service that still has the model, so the next write to
 it raises. There is no "retry and hope"; a busy service will collide again.
@@ -385,8 +409,9 @@ second "go"**:
 
 **Stop and ask** — before the lock, before the merge, so a "no" costs nothing —
 when the plan holds something the command did not imply:
-- **Step 2b** (a migration wants an exclusive lock: the service goes down for
-  minutes);
+- **Step 2b** (Step 1's exclusive-lock check: the service goes down for
+  minutes), with the `LOCK_RISK` lines, and for an `extends <mixin>` line
+  whether its module can leave `-u` instead;
 - **riders** — merged PRs the pull carries along that the command did not name;
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);

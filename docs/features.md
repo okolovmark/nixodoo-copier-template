@@ -52,7 +52,10 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   actually renders, recipient verified by email, draft before send),
   **odoo-tickets** (ticket tracking in a prod Odoo, over the claude.ai Odoo connector or a
   local Odoo MCP server),
-  **deploy-checks** (blast-radius classification of a change set + a read-only
+  **deploy-checks** (blast-radius classification of a change set + what its update
+  would run under an exclusive lock — a migration's DDL, the column of a removed
+  field, the re-init of every table a widely inherited model reaches — which decides
+  whether the service stops for it + a read-only
   pre-update list of the records an update would overwrite that someone changed
   in the UI + read-only post-deploy invariant check: unbalanced postings, failed
   queue jobs, stuck crons, negative stock), **prod-ops** (working with the prod box outside a

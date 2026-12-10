@@ -1,14 +1,15 @@
 ---
 name: deploy-checks
-description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + pre-update list of the records a module update would overwrite that someone changed in the UI + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk and list the UI edits it would overwrite, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
-argument-hint: "[blast-radius <git-range> | ui-edits <modules|all> | invariants [since-timestamp]]"
+description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + what its module update would run under an exclusive lock (service up or stopped) + pre-update list of the records a module update would overwrite that someone changed in the UI + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk, decide whether the service must stop for it and list the UI edits it would overwrite, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
+argument-hint: "[blast-radius <git-range> | lock-risk <git-range> [modules] | ui-edits <modules|all> | invariants [since-timestamp]]"
 ---
 
 # Deploy checks
 
-Three standalone scripts under `${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/`.
+Four standalone scripts under `${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/`.
 Wire them into your deploy procedure: blast radius decides how much post-deploy
-checking a change earns; the UI-edits check lists what the update would
+checking a change earns; the lock-risk check decides whether the update can run
+next to the live service; the UI-edits check lists what the update would
 overwrite before it runs; the invariant check is the post-deploy checking.
 
 ## Blast radius — tag a change set before deploying
@@ -36,6 +37,37 @@ the output). Project-specific high-risk models: `BLAST_HIGH_MODELS=my.model,…`
 Recommended policy: **high** → run the invariant check at T+0 and again ~T+60
 after the deploy; **medium** → T+0; **low** → deploy as usual. Pass the tier
 into the check as `INV_TIER=<tier>` — it gates the `deep_check()` set below.
+
+## Lock risk — can the update run next to the live service?
+
+```bash
+python3 .../scripts/lock-risk.py --repo src/{{ custom_repo_name }} --range origin/{{ odoo_version }}..HEAD [--modules <the -u list>]
+```
+
+A live service holds locks on the tables it reads. A statement the update runs
+that needs an AccessExclusiveLock waits behind them, then deadlocks or times
+out, and the update fails half-way. Prints one `LOCK_RISK <module>: <reason>`
+line per finding, sorted, then `STEP_2B=<yes|no>` for scripting:
+
+- **migration DDL** — a line the range adds to a migration or `hooks.py` that
+  runs `DROP TABLE`, `DROP COLUMN`, `ALTER TABLE`, `TRUNCATE` or `LOCK TABLE`.
+- **field removed** — a stored field the range takes out of a model (read with
+  `ast` at both ends of the range): at the end of the update Odoo drops its
+  column. Not listed: a field without a column of its own (computed or related
+  without `store=True`, x2many, an attachment `Binary`, company-dependent), a
+  transient model's, one another file of the repo still defines on that model,
+  an attribute override of a relation or a selection, and every field of a
+  model the range removes whole (Odoo keeps its table). A field of a model
+  defined outside the repo carries a caveat: if the diff only took out an
+  override of a core field, no column goes.
+- **mixin extended** — a module of the `-u` list (default: the modules the
+  range touches, read at its head) that extends `mail.thread`, `base` or
+  another widely inherited model itself. Its update re-initializes every table
+  inheriting it on a registry that holds only the modules loaded before it, so
+  it drops the NOT NULL of each column a later module owns, which a later pass
+  adds back. More such models: `LOCK_RISK_MIXINS=my.mixin,…`.
+
+The `deploy` skill's Step 1 runs it; `STEP_2B=yes` is its stopped-service Step 2b.
 
 ## UI edits — what an update would overwrite, before it runs
 
@@ -185,7 +217,7 @@ deploy and trains everyone to ignore the line.
 
 ## Tests
 
-`tests/` runs both scripts without Odoo, on canned query answers
+`tests/` runs both invariant scripts without Odoo, on canned query answers
 (`tests/harness.py`): `python3 -m unittest discover -s .claude/skills/deploy-checks/tests`.
 Run it after editing either script. `tests/test_invariant_local.py` is
 project-owned like `invariant_local.py`: each local check gets its cases there
