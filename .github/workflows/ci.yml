@@ -101,6 +101,20 @@ jobs:
       - name: tests/test_setup_ssh_access.py (key pair pre-made, no ssh-keygen)
         run: uv run --no-project --with jinja2 python tests/test_setup_ssh_access.py
 
+  # Renders wt-common and migrate-dev-suffix itself and runs them in scratch HOMEs, so once per push.
+  dev-suffix:
+    name: developer names corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_dev_suffix.py (systemctl and nix stubbed, a scratch HOME)
+        run: uv run --no-project --with jinja2 --with pyyaml python tests/test_dev_suffix.py
+      - name: find-code's XML id lookup (a fake source tree)
+        run: python3 "template/{% if use_agent_layer %}.claude{% endif %}/skills/find-code/tests/test_xml_id_who.py"
+
   # Renders every nix/scripts app itself and runs it in scratch checkouts, so once per push.
   checkout-guard:
     name: checkout guard corpus

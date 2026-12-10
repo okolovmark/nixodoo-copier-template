@@ -7,11 +7,15 @@ set -e
 {% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
 {{ checkout_guard("create-nginx-service") }}
 SYSTEMD_DIR="$HOME/.config/systemd/user"
+# Unit names and the profile odoo runs from: a server's (test-server, prod-server) unless
+# setup-dev passes the developer machine's in UNIT_SUFFIX and NIX_PROFILE_REL.
+UNIT_SUFFIX="${UNIT_SUFFIX-{{ service_suffix }}}"
+NIX_PROFILE_REL="${NIX_PROFILE_REL-{{ nix_profile_rel }}}"
 PROJECT_DIR="$PWD"
 
 mkdir -p "$SYSTEMD_DIR"
 
-NGINX_SERVICE_FILE="$SYSTEMD_DIR/nginx{{ service_suffix }}.service"
+NGINX_SERVICE_FILE="$SYSTEMD_DIR/nginx${UNIT_SUFFIX}.service"
 echo "Creating Nginx service..."
 cat > "$NGINX_SERVICE_FILE" << EOF
 [Unit]
@@ -20,7 +24,7 @@ After=network.target
 
 [Service]
 Type=forking
-Environment="PATH=%h/{{ nix_profile_rel }}/bin:\$PATH"
+Environment="PATH=%h/$NIX_PROFILE_REL/bin:\$PATH"
 Environment={{ project_dir_var }}=$PROJECT_DIR
 ExecStartPre=$NGINX_BIN -c $PROJECT_DIR/.nginx/nginx.conf -p $PROJECT_DIR/.nginx -e $PROJECT_DIR/.nginx/logs/error.log -t
 ExecStart=$NGINX_BIN -c $PROJECT_DIR/.nginx/nginx.conf -p $PROJECT_DIR/.nginx -e $PROJECT_DIR/.nginx/logs/error.log
@@ -41,6 +45,6 @@ echo "Reloading systemd daemon..."
 systemctl --user daemon-reload
 echo
 echo "To enable and start the proxy, run:"
-echo "  systemctl --user enable nginx{{ service_suffix }}.service"
-echo "  systemctl --user start nginx{{ service_suffix }}.service"
-echo "  systemctl --user status nginx{{ service_suffix }}.service"
+echo "  systemctl --user enable nginx${UNIT_SUFFIX}.service"
+echo "  systemctl --user start nginx${UNIT_SUFFIX}.service"
+echo "  systemctl --user status nginx${UNIT_SUFFIX}.service"

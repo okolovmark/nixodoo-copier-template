@@ -268,7 +268,16 @@
 {% if editor == 'vscode' %}
                     create-vscode-settings = mkScript "create-vscode-settings" { };
 {% endif %}
+                    # a developer machine from the server's unit names and profile to its own
+                    migrate-dev-suffix = mkScript "migrate-dev-suffix" {
+                        deps = [ setup-postgres{% if not dev_in_worktrees %} create-systemd-service create-nginx-service{% endif %} ];
+                    };
                     setup-dev = mkScript "setup-dev" {
+{% if not dev_in_worktrees %}
+                        # the main Odoo and nginx units take the developer machine's names and profile
+                        vars.UNIT_SUFFIX = "{{ dev_service_suffix }}";
+                        vars.NIX_PROFILE_REL = "{{ dev_nix_profile_rel }}";
+{% endif %}
                         deps = [
 {% if dev_in_worktrees %}
                             create-env
@@ -454,7 +463,7 @@
                         odoo = odooWrapper;
                     };
 
-                    # nix profile add {{ nix_profile_flag }}.#dev-server / nix profile remove {{ nix_profile_flag }}dev-server
+                    # nix profile add {{ dev_nix_profile_flag }}.#dev-server / nix profile remove {{ dev_nix_profile_flag }}dev-server
                     dev-server = mkServer {
                         suffix = "dev-server";
                         tools = productionTools{% if not dev_in_worktrees %} ++ proxyTools{% endif %} ++ dbClientTools ++ devTools;

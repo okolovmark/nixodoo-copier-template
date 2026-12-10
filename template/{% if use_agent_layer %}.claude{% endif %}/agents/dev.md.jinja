@@ -86,7 +86,7 @@ tests, security (ACL/record rules), and error handling are never on it.
 4. Create views: Form -> Tree -> Search -> Kanban
 5. Add security: groups -> ACL -> record rules
 6. Update symlinks (if needed): `nix run .#update-repos`
-7. Install/update: `{{ odoo_cmd }} -c {% if dev_in_worktrees %}${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf{% else %}${{ project_dir_var }}/odoo.conf{% endif %} {-i|-u} {{ module_prefix }}_<feature> --workers 0 --stop-after-init --logfile=`
+7. Install/update: `{{ dev_odoo_cmd }} -c {% if dev_in_worktrees %}${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf{% else %}${{ project_dir_var }}/odoo.conf{% endif %} {-i|-u} {{ module_prefix }}_<feature> --workers 0 --stop-after-init --logfile=`
 8. Iterate: check logs, fix issues, repeat
 
 ## Rules
@@ -117,7 +117,7 @@ Every call re-reads the whole context, so whatever enters it is paid again on ev
 {% if dev_in_worktrees %}
   `bash ${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh <slug> -u <module> --test-enable --test-tags /<module>:<TestClass> > ${{ project_dir_var }}/.worktrees/_env/<slug>/test.log 2>&1; grep -E "odoo\.tests\.result|ERROR|CRITICAL|FAIL" ${{ project_dir_var }}/.worktrees/_env/<slug>/test.log`
 {% else %}
-  `{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u <module> --test-enable --test-tags /<module>:<TestClass> --workers 0 --stop-after-init > /tmp/<module>-test.log 2>&1; grep -E "odoo\.tests\.result|ERROR|CRITICAL|FAIL" /tmp/<module>-test.log`
+  `{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u <module> --test-enable --test-tags /<module>:<TestClass> --workers 0 --stop-after-init > /tmp/<module>-test.log 2>&1; grep -E "odoo\.tests\.result|ERROR|CRITICAL|FAIL" /tmp/<module>-test.log`
 {% endif %}
   On a failure, `grep -n -A40 -E "^(FAIL|ERROR):|Traceback"` the log. The whole module suite and
   tours belong to the QC gate: name them in `DECISIONS` rather than wait minutes on them.

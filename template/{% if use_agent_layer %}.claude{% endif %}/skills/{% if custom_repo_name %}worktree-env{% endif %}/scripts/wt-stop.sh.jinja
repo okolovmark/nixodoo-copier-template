@@ -43,7 +43,7 @@ DB="$(db_name_for "$SLUG")"
 VANILLA=""
 ! is_vanilla "$SLUG" || VANILLA=1
 
-systemctl --user stop "odoo{{ service_suffix }}-wt@$SLUG.service" 2>/dev/null || true
+systemctl --user stop "odoo{{ dev_service_suffix }}-wt@$SLUG.service" 2>/dev/null || true
 
 DIRTY=""
 for tree in "$WT_PATH" "$ENVREPO_PATH"; do

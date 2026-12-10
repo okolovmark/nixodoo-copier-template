@@ -80,7 +80,7 @@ Defined in `.claude/agents/`:
 | `verify` | Adversarial check of ONE Critical / Major review finding → CONFIRMED / PLAUSIBLE / REFUTED | Read, Grep, Glob, Bash | — |
 | `documenter` | Module docs — readme fragments, `readme/*.puml`, docstrings, manifest summary/description, PR description | Files, Bash, Skill | style, find-code |
 
-Debugging is the **`debug` skill** (targeted test, {{ odoo_cmd }} shell script, logs), run in-context — not a subagent.
+Debugging is the **`debug` skill** (targeted test, {{ dev_odoo_cmd }} shell script, logs), run in-context — not a subagent.
 
 ## Collecting subagent returns
 
@@ -138,9 +138,9 @@ grows and how long it lives:
 ## Change Tracking (via Odoo Internal Notes{% if task_ai_driven %} + Checklist{% endif %})
 
 {% if odoo_mcp_server %}
-Track all changes/progress in the Odoo production task — **over the `{{ odoo_mcp_server }}` MCP server (local, the user's own account), never claude-in-chrome**, and {{ odoo_mcp_not_connector }}. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. Its first call: {{ odoo_mcp_first_call }}. The server stays on that production profile for the whole run: never `connect` it to a session. Phase-3 verification targets THIS session through `{{ odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
+Track all changes/progress in the Odoo production task — **over the `{{ odoo_mcp_server }}` MCP server (local, the user's own account), never claude-in-chrome**, and {{ odoo_mcp_not_connector }}. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. Its first call: {{ odoo_mcp_first_call }}. The server stays on that production profile for the whole run: never `connect` it to a session. Phase-3 verification targets THIS session through `{{ dev_odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
 {% else %}
-Track all changes/progress in the Odoo production task — **over the Odoo connector (claude.ai, the user's own account), never claude-in-chrome**. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. The connector only ever reaches production; there is no local Odoo MCP. Phase-3 verification targets THIS session through `{{ odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
+Track all changes/progress in the Odoo production task — **over the Odoo connector (claude.ai, the user's own account), never claude-in-chrome**. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. The connector only ever reaches production; there is no local Odoo MCP. Phase-3 verification targets THIS session through `{{ dev_odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
 {% endif %}
 
 ### Internal Notes
@@ -210,7 +210,7 @@ needs from it:
   with `--env-repo` `<ENVREPO>` (this project's own repo on branch `<slug>`).
   Re-running `wt-start.sh <slug>` refreshes the env (idempotent). A mother never brings
   up an env of its own.
-- **Phases 2–6** edit/test/PR using those: `git -C <WT> …`, `{{ odoo_cmd }} -c <CONF> …`,
+- **Phases 2–6** edit/test/PR using those: `git -C <WT> …`, `{{ dev_odoo_cmd }} -c <CONF> …`,
   the session's browser on `<URL>`. All code/git happens in `<WT>`, never in `src/{{ custom_repo_name }}`.
 - **The session's UI** is driven through `wt-browser.sh <slug>` (worktree-env skill, "The
   session browser"): the env's own headless Chrome, no pane to keep visible. It serves
@@ -220,7 +220,7 @@ needs from it:
 - **Phase 7** does NOT tear the env down on its own — the worktree is kept so
   the task can continue. `wt-stop.sh <slug>` runs ONLY when the user says the
   session is finished, and only after you ask (see Phase 7 Step 0).
-- A session is verified from its own conf: `{{ odoo_cmd }} shell -c <CONF> --no-http` with a script
+- A session is verified from its own conf: `{{ dev_odoo_cmd }} shell -c <CONF> --no-http` with a script
 {% if odoo_mcp_server %}
   on stdin (a given user: `with_user()`), or `psql -d <DB>` for plain reads. The
   `{{ odoo_mcp_server }}` MCP server is production only.
@@ -728,7 +728,7 @@ Before spawning any subagent:
    ```
    It adds a worktree off `origin/{{ odoo_version }}` as branch `<slug>`, allocates a free port,
    builds the session farm, restores `wt_<slug>_<MMDDYY>` from the prod seed dump, and starts
-   `odoo{{ service_suffix }}-wt@<slug>.service`. **Capture the printed `WORKTREE:`/`CONF:`/`URL:`/`DB:`/
+   `odoo{{ dev_service_suffix }}-wt@<slug>.service`. **Capture the printed `WORKTREE:`/`CONF:`/`URL:`/`DB:`/
    `PORT:` as `<WT>`/`<CONF>`/`<URL>`/`<DB>`/`<PORT>`** — every later phase uses them.
    All code/git for this run happens in `<WT>`; the user's `src/{{ custom_repo_name }}` is
    never touched. When the task also changes this project's own repo (a ticket script
@@ -968,7 +968,7 @@ returns no closing block. The fix brief waits for every verdict.
 
 **Check 2 — validation.** Run directly (NOT via subagent): it needs this session's running Odoo and its browser. Everything here targets THIS session (`<CONF>` / `<DB>` / `<URL>`), never another session.
 
-0. Backend checks run against THIS session from its conf — `{{ odoo_cmd }} shell -c <CONF> --no-http`
+0. Backend checks run against THIS session from its conf — `{{ dev_odoo_cmd }} shell -c <CONF> --no-http`
 {% if odoo_mcp_server %}
    with the check on stdin, or `psql -d <DB>` for plain reads — never over the
    `{{ odoo_mcp_server }}` MCP server, which is production.
@@ -979,10 +979,9 @@ returns no closing block. The fix brief waits for every verdict.
 1. Refresh the env (picks up any module added during dev) and stop its Odoo:
    ```bash
    bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-start.sh" <slug>
-   systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service
+   systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
    ```
-   (only THIS session's Odoo stops; the user's `odoo{{ service_suffix }}.service` and other sessions
-   keep running)
+   (only THIS session's Odoo stops; other sessions keep running)
 2. Update and run tests against this session:
    ```bash
    bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh" <slug> \
@@ -1013,7 +1012,7 @@ returns no closing block. The fix brief waits for every verdict.
    module is updated), and the whole suite runs in the background for the record, its result in
    the gate report. Two modules that pass 10 minutes together go one per call.
 3. Check for ERROR, CRITICAL, test failures, tracebacks.
-4. Start this session's Odoo: `systemctl --user start odoo{{ service_suffix }}-wt@<slug>.service`
+4. Start this session's Odoo: `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`
 5. **Browser UI testing** in the session's own browser (worktree-env skill, "The session
    browser"):
    ```bash
@@ -1036,7 +1035,7 @@ returns no closing block. The fix brief waits for every verdict.
    - **Read over the {{ odoo_channel }}** (production): `search_read` `project.task.testcase` by `task_id`,
      fields `["id", "name", "state", "verification_kind", "test_reference", "steps_to_execute", "expected_results"]`
    - **Execute each**: backend via the Odoo shell on the session
-     (`{{ odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
+     (`{{ dev_odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
      `<URL>`, as a user who holds the role the test case names (worktree-env skill, "As a
      real user"); access control via `with_user()` in shell or a second user's session
      (`--as <label>`).
@@ -1055,7 +1054,7 @@ returns no closing block. The fix brief waits for every verdict.
    - **Read over the {{ odoo_channel }}** (production): the latest `Test Cases`
      note (`mail.message` search as in Phase 1 step 0).
    - **Execute each**: backend via the Odoo shell on the session
-     (`{{ odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
+     (`{{ dev_odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
      `<URL>`, as a user who holds the role the test case names (worktree-env skill, "As a
      real user"); access control via `with_user()` in shell or a second user's session
      (`--as <label>`).
@@ -1368,7 +1367,7 @@ call after it changes nothing.
 
 **Do NOT run `wt-stop.sh`.** The task may not be finished (review fixes,
 follow-ups, more iterations), so keep the worktree + env + DB and leave
-`odoo{{ service_suffix }}-wt@<slug>.service` running. Report that the env is kept at `<WT>`
+`odoo{{ dev_service_suffix }}-wt@<slug>.service` running. Report that the env is kept at `<WT>`
 (`wt-start.sh <slug>` re-attaches the same branch if a later session needs it).
 
 Teardown is **user-gated**: only when the user explicitly says the session /
@@ -1650,8 +1649,8 @@ user gives the child directly is applied there and named in its report.
 - An agent cut off by a usage limit is not resumed after the reset (its cache is gone): a
   fresh one gets a brief with where it stopped (`git -C <WT> status --short`, its last report)
 - Max 3 fix rounds in the Phase 3 gate, then stop and report (Phase 3, Gate decision)
-- Always restart this session's service (`odoo{{ service_suffix }}-wt@<slug>.service`) after validation;
-  the user's `odoo{{ service_suffix }}.service` and other sessions are never stopped
+- Always restart this session's service (`odoo{{ dev_service_suffix }}-wt@<slug>.service`) after validation;
+  other sessions are never stopped
 - On abort, do Phase 7 memory closure but **keep the worktree** — do NOT run
   `wt-stop.sh`; the env stays so work can resume, and teardown waits for the
   user's explicit go (Phase 7 Step 0)

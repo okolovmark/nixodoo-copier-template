@@ -278,7 +278,7 @@ The `.env` file contains these default values:
 
 ### Secrets of the Odoo service
 
-`.odoo.env` in the project root (not in git, `chmod 600`) holds the `KEY=value` lines only Odoo reads, such as an API key a module takes from its environment. `odoo{{ service_suffix }}.service`{% if dev_in_worktrees %} and every session's `odoo{{ service_suffix }}-wt@` unit{% endif %} read it at start: restart after a change. Without the file they start as before. The psql wrappers and the setup scripts read `.env`, never this file.
+`.odoo.env` in the project root (not in git, `chmod 600`) holds the `KEY=value` lines only Odoo reads, such as an API key a module takes from its environment. {% if dev_in_worktrees %}`odoo{{ service_suffix }}.service` on a server and every session's `odoo{{ dev_service_suffix }}-wt@` unit{% else %}`odoo{{ service_suffix }}.service` on a server and `odoo{{ dev_service_suffix }}.service` on a developer machine{% endif %} read it at start: restart after a change. Without the file they start as before. The psql wrappers and the setup scripts read `.env`, never this file.
 
 ### Configuration Files
 
@@ -389,10 +389,10 @@ cd {{ project_name }}
 nix run .#setup-dev
 
 # INSTALL PERMANENTLY TO YOUR SYSTEM
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
+mkdir -p ~/.local/state/nix/profiles && nix profile add {{ dev_nix_profile_flag }}.#dev-server
 
 # The PostgreSQL cluster every worktree env's database lives in
-systemctl --user enable --now postgres{{ service_suffix }}.service
+systemctl --user enable --now postgres{{ dev_service_suffix }}.service
 {% if backup_s3_bucket %}
 
 # Fetch the newest prod dump into backup/ (each worktree env restores its own copy)
@@ -411,9 +411,9 @@ tail -f ${{ project_dir_var }}/.postgres/log/postgresql.log | ccze -A
 tail -f ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.log | ccze -A
 
 # Odoo update module (stop the session's Odoo first) / shell on a session:
-systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service
-{{ odoo_cmd }} -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
-{{ odoo_cmd }} shell -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf --workers 0 --no-http
+systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
+{{ dev_odoo_cmd }} shell -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf --workers 0 --no-http
 
 # Tests on a session (free port, IPv4 loopback for HttpCase, a dbfilter naming its DB):
 bash .claude/skills/worktree-env/scripts/wt-test.sh <slug> -u module_name --test-enable --test-tags /module_name
@@ -467,26 +467,26 @@ cd {{ project_name }}
 nix run .#setup-dev
 
 # INSTALL PERMANENTLY TO YOUR SYSTEM
-{% if service_suffix %}mkdir -p ~/.local/state/nix/profiles && {% endif %}nix profile add {{ nix_profile_flag }}.#dev-server
+mkdir -p ~/.local/state/nix/profiles && nix profile add {{ dev_nix_profile_flag }}.#dev-server
 
 # Odoo, Postgres and Nginx services + log rotation
-systemctl --user enable odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service odoo{{ service_suffix }}-logrotate.timer
-systemctl --user start odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service odoo{{ service_suffix }}-logrotate.timer
-systemctl --user restart odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service
-systemctl --user stop odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service
-systemctl --user status odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service
+systemctl --user enable odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service odoo{{ dev_service_suffix }}-logrotate.timer
+systemctl --user start odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service odoo{{ dev_service_suffix }}-logrotate.timer
+systemctl --user restart odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
+systemctl --user stop odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
+systemctl --user status odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
 
 # Logs:
 tail -f ${{ project_dir_var }}/.postgres/log/postgresql.log | ccze -A
-journalctl --user -u odoo{{ service_suffix }}.service -f | ccze -A
+journalctl --user -u odoo{{ dev_service_suffix }}.service -f | ccze -A
 tail -f ${{ project_dir_var }}/odoo.log | ccze -A
-journalctl --user -u nginx{{ service_suffix }}.service -f | ccze -A
+journalctl --user -u nginx{{ dev_service_suffix }}.service -f | ccze -A
 
 # Odoo update module:
-{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 
 # Odoo shell:
-{{ odoo_cmd }} shell -c ${{ project_dir_var }}/odoo.conf --workers 0 --stop-after-init
+{{ dev_odoo_cmd }} shell -c ${{ project_dir_var }}/odoo.conf --workers 0 --stop-after-init
 {% if prod_ssh_host %}
 
 # Connect to remote servers:
@@ -693,13 +693,18 @@ it (a tool, a Python dependency) reaches it only with an upgrade, run from the c
 update is in it:
 
 ```bash
-nix profile upgrade {{ nix_profile_flag }}dev-server    # or test-server / prod-server
+nix profile upgrade {{ dev_nix_profile_flag }}dev-server    # a developer machine
+nix profile upgrade {{ nix_profile_flag }}test-server    # or prod-server, on a server
 ```
 
-Running services keep the old build until they restart; `nix profile rollback{% if nix_profile_flag %} {{ nix_profile_flag | trim }}{% endif %}`
-goes back to the previous one.
+Running services keep the old build until they restart; `nix profile rollback` with the same
+`--profile` (none for the default profile) goes back to the previous one.
 
 ### Moving to the tools profile (from a release before v0.127.0)
+
+On a machine that already ran `migrate-dev-suffix` (Moving to the developer names), the
+dev-server lives in `~/{{ dev_nix_profile_rel }}`: upgrade it there, `nix profile upgrade {{ dev_nix_profile_flag }}dev-server`.
+Otherwise run these steps first, then that move.
 
 {% set by_hand = "uv,uvx,entire,git-remote-entire" if use_agent_layer and use_entire else "uv,uvx" %}
 Before v0.127.0 this project's `dev-server` profile carried uv, git, ccze and pre-commit, and
@@ -729,6 +734,9 @@ hash -r
 
 ### Moving the session browser (from a release before v0.128.0)
 
+As above: on a machine that already ran `migrate-dev-suffix`, the dev-server to upgrade is in
+`~/{{ dev_nix_profile_rel }}` (`nix profile upgrade {{ dev_nix_profile_flag }}dev-server`).
+
 Before v0.128.0 this project's `dev-server` profile also carried the session browser. Once the
 update is in the checkout, on each developer machine:
 
@@ -744,3 +752,22 @@ nix profile add github:okolovmark/nixodoo-copier-template#session-browser
 
 One installed package serves every project on the machine.
 {% endif %}
+
+### Moving to the developer names (dev_service_suffix)
+
+A developer machine runs its own units and profile, never the server's: the dev-server package in
+`~/{{ dev_nix_profile_rel }}`, `postgres{{ dev_service_suffix }}.service`{% if dev_in_worktrees %} and the session units
+`odoo{{ dev_service_suffix }}-wt@<slug>.service`{% else %}, `odoo{{ dev_service_suffix }}.service` and `nginx{{ dev_service_suffix }}.service`{% endif %}. A machine set up before that runs the server's names
+(`postgres{{ service_suffix }}.service`, the package in `~/{{ nix_profile_rel }}`). Once the update is in the checkout, on each
+developer machine (and on each shared test server that runs session envs):
+
+```bash
+nix run .#migrate-dev-suffix
+```
+
+It installs the package into the project's profile, renames the units for the same cluster, port
+and data{% if dev_in_worktrees %}, restarts the sessions that were running under their new name{% endif %}, points `odools.toml`{% if editor == 'vscode' %} and
+`.vscode/settings.json`{% endif %} at the new profile's python, and only then removes dev-server from the old profile.
+A run that stops halfway is finished by the next one; a run with nothing left to do changes nothing.
+{% if dev_in_worktrees %}Until it has run, the worktree-env scripts refuse to start (exit 6), so no session runs twice.{% endif %} `odoo`, `psql` and `ruff` are no longer
+on PATH from the old profile: the generated commands call `{{ dev_odoo_cmd }}`.

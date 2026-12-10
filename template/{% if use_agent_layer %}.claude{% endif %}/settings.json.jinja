@@ -1,13 +1,20 @@
 {
   "hooks": {
-{% if use_kb or use_entire %}
     "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dev-profile-path.sh"
+          }
+        ]
+      }{% if use_entire or use_kb %},{% endif +%}
 {% if use_entire %}
       {
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh session-start"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh session-start"
           }
         ]
       }{% if use_kb %},{% endif +%}
@@ -17,13 +24,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/kb-session-start.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/kb-session-start.sh",
             "timeout": 60
           }
         ]
       }
 {% endif %}
     ],
+{% if use_kb or use_entire %}
     "SessionEnd": [
 {% if use_entire %}
       {
@@ -31,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh session-end"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh session-end"
           }
         ]
       }{% if use_kb %},{% endif +%}
@@ -41,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/kb-session-end.sh",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/kb-session-end.sh",
             "timeout": 10
           }
         ]
@@ -55,11 +63,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/guard-readonly.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-readonly.sh"
           },
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/nudge-ui-design.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/nudge-ui-design.py"
           }
         ]
       },
@@ -68,19 +76,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/guard-bash.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-bash.sh"
           },
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/nudge-find-code.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/nudge-find-code.py"
           }{% if use_kb %},
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/nudge-kb-truncation.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/nudge-kb-truncation.py"
           },
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/guard-kb-task.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-kb-task.py"
           }{% endif +%}
         ]
       },
@@ -89,7 +97,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/nudge-find-code.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/nudge-find-code.py"
           }
         ]
       }{% if odoo_mcp_server %},
@@ -98,7 +106,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ${{ project_dir_var }}/.claude/hooks/guard-odoo-mcp.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-odoo-mcp.py"
           }
         ]
       }{% endif %}{% if use_entire %},
@@ -107,7 +115,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh pre-task"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh pre-task"
           }
         ]
       }{% endif +%}
@@ -118,7 +126,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/ruff-post-edit.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ruff-post-edit.sh"
           }
         ]
       }{% if use_entire %},
@@ -127,7 +135,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh post-task"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh post-task"
           }
         ]
       },
@@ -136,7 +144,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh post-todo"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh post-todo"
           }
         ]
       }{% endif +%}
@@ -147,7 +155,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh stop"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh stop"
           }
         ]
       }
@@ -158,7 +166,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash ${{ project_dir_var }}/.claude/hooks/entire-fanout.sh user-prompt-submit"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/entire-fanout.sh user-prompt-submit"
           }
         ]
       }
@@ -174,6 +182,6 @@
 {% endif %}
   "statusLine": {
     "type": "command",
-    "command": "bash ${{ project_dir_var }}/.claude/statusline-command.sh"
+    "command": "bash \"${CLAUDE_PROJECT_DIR:-${{ "{" }}{{ project_dir_var }}:-.}}\"/.claude/statusline-command.sh"
   }
 }

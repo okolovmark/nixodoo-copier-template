@@ -513,6 +513,65 @@ def clean_md(v):
     return "\n".join(line.rstrip() for line in v.split("\n") if line.strip())
 
 
+XML_ID_EXTS = ("*.xml", "*.py", "*.js", "*.csv")
+
+
+def xml_id_who(ident, root=None):
+    """`who` for an XML id: `<module>.<name>` or a bare `<name>`. The language server indexes no
+    XML ids, so this is an exact-token text search, scoped as Odoo resolves the id: a bare name
+    inside its own module, `<module>.<name>` anywhere. Returns (definitions, references), each
+    a list of "path:line" relative to root; nothing found -> ([], [])."""
+    root = root or ROOT
+    module, _, name = ident.rpartition(".")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", name) or (module and not re.fullmatch(r"[A-Za-z0-9_]+", module)):
+        return [], []
+    src = os.path.join(root, "src")
+
+    def grep(pattern, includes):
+        cmd = ["grep", "-rnE"] + [f"--include={inc}" for inc in includes] + [pattern, src]
+        out = subprocess.run(cmd, capture_output=True, text=True).stdout
+        for hit in out.splitlines():
+            path, line, text = hit.split(":", 2)
+            yield os.path.relpath(path, root), line, text
+
+    def module_of(rel):
+        # the addon a file belongs to: the nearest parent directory holding a manifest
+        d = os.path.dirname(os.path.join(root, rel))
+        while d.startswith(src) and d != src:
+            if os.path.exists(os.path.join(d, "__manifest__.py")):
+                return os.path.basename(d)
+            d = os.path.dirname(d)
+        return None
+
+    defs, def_modules = [], set()
+    record_tag = r"<(record|template|menuitem|report|act_window)\b[^>]*\bid="
+    hits = list(grep(rf"""{record_tag}["']{re.escape(name)}["']""", ("*.xml",)))
+    hits += list(grep(rf"""^["']?{re.escape(name)}["']?,""", ("*.csv",)))   # a data CSV's first column is the id
+    for rel, line, _ in hits:
+        mod = module_of(rel)
+        if module and mod != module:
+            continue
+        defs.append(f"{rel}:{line}")
+        def_modules.add(mod)
+    if not defs:
+        return [], []
+    # an id attribute names a record or an HTML element, never refers to one; a token followed by
+    # a dot is a module name
+    token = re.compile(rf"""(?<![A-Za-z0-9_.])(?<!id=")(?<!id=')(?:([A-Za-z0-9_]+)\.)?{re.escape(name)}(?![A-Za-z0-9_.])""")
+    refs = []
+    for rel, line, text in grep(rf"(^|[^A-Za-z0-9_])([A-Za-z0-9_]+\.)?{re.escape(name)}([^A-Za-z0-9_]|$)",
+                                XML_ID_EXTS):
+        loc = f"{rel}:{line}"
+        if loc in defs:
+            continue
+        here = module_of(rel)
+        # a qualified id resolves to its module, a bare one to the module of the file it is in;
+        # the same name under another module is another record
+        if any((m.group(1) or here) in def_modules for m in token.finditer(text)):
+            refs.append(loc)
+    return defs, refs
+
+
 def positional_query(method, path, line_1, sym, extra=None, timeout=120):
     ensure_daemon()
     path = os.path.abspath(path)
@@ -527,6 +586,16 @@ def positional_query(method, path, line_1, sym, extra=None, timeout=120):
         resp = cli_send({"op": "query", "method": method, "params": params,
                          "path": path, "timeout": timeout})
     return resp.get("result")
+
+
+def print_xml_id_who(defs, refs):
+    for loc in defs:
+        print(f"def: {loc}  [xml id]")
+    for loc in refs:
+        print(f"  {loc}")
+    if not refs:
+        print("  (no references)")
+    print("(xml id: exact-token text search over xml/py/js/csv, comments included)", file=sys.stderr)
 
 
 def main():
@@ -608,7 +677,12 @@ def main():
             sys.exit("usage: lsp.py who <identifier>   (definition(s) + every reference, one command)")
         ident = rest[0].rstrip("(")
         if "." in ident:
-            sys.exit(f"'{ident}' looks like a model name — use: lsp.py model {ident}")
+            xdefs, xrefs = xml_id_who(ident)
+            if not xdefs:
+                sys.exit(f"no XML id '{ident}' (a record, template or menu, or a data CSV row; generated "
+                         f"ids such as model_<model> are not in the source) — a model name? use: lsp.py model {ident}")
+            print_xml_id_who(xdefs, xrefs)
+            return
         ensure_daemon()
         # Definition sites, two sources merged: workspace/symbol (knows methods
         # and classes, but is fuzzy, capped and blind to FIELDS in odoo-ls
@@ -638,6 +712,10 @@ def main():
                 seen.add(loc)
                 defs.append((loc, "field" if "fields." in text else "method"))
         if not defs:
+            xdefs, xrefs = xml_id_who(ident)
+            if xdefs:
+                print_xml_id_who(xdefs, xrefs)
+                return
             note_gone(gone)
             sys.exit(f"no definition of '{ident}' found — check the spelling, or search: lsp.py sym {ident}")
         cap = 8  # a name defined in more places than this needs narrowing, not scrolling

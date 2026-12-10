@@ -8,8 +8,8 @@
 
 - **Python**: {{ python_version }} (managed by Nix, no virtualenv/pip — use `uv` for dependency management)
 {% if dev_in_worktrees %}
-- **Odoo**: one worktree env per pipeline run (`worktree-env` skill; a block of tasks in one run shares it), no main Odoo, no nginx, no main database. A session runs `odoo{{ service_suffix }}-wt@<slug>.service` at `http://wt_<slug>_<MMDDYY>.localhost:<port>/web` (its DB; `<MMDDYY>` the day of the dump it restored) (port in {{ (odoo_major | int + 11) * 100 }}–{{ (odoo_major | int + 11) * 100 + 99 }}), conf `.worktrees/_env/<slug>/odoo.conf`, log `.worktrees/_env/<slug>/odoo.log`. The env is the isolation: a session doing addons work runs in the base checkout, never in a Claude worktree of it (`use_worktree: false` when starting one), because the desktop app's worktree guard refuses every Edit/Write under `.worktrees/` from there (`wt-start.sh` refuses, exit 4)
-- **Database**: PostgreSQL {{ postgres_version }} on `localhost:{{ postgres_port }}` (`postgres{{ service_suffix }}.service`), user/pass `{{ db_user }}/{{ db_password }}`; each session's DB is `wt_<slug>_<MMDDYY>`, a restore of the prod dump in `backup/`
+- **Odoo**: one worktree env per pipeline run (`worktree-env` skill; a block of tasks in one run shares it), no main Odoo, no nginx, no main database. A session runs `odoo{{ dev_service_suffix }}-wt@<slug>.service` at `http://wt_<slug>_<MMDDYY>.localhost:<port>/web` (its DB; `<MMDDYY>` the day of the dump it restored) (port in {{ (odoo_major | int + 11) * 100 }}–{{ (odoo_major | int + 11) * 100 + 99 }}), conf `.worktrees/_env/<slug>/odoo.conf`, log `.worktrees/_env/<slug>/odoo.log`. The env is the isolation: a session doing addons work runs in the base checkout, never in a Claude worktree of it (`use_worktree: false` when starting one), because the desktop app's worktree guard refuses every Edit/Write under `.worktrees/` from there (`wt-start.sh` refuses, exit 4)
+- **Database**: PostgreSQL {{ postgres_version }} on `localhost:{{ postgres_port }}` (`postgres{{ dev_service_suffix }}.service`), user/pass `{{ db_user }}/{{ db_password }}`; each session's DB is `wt_<slug>_<MMDDYY>`, a restore of the prod dump in `backup/`
 - **Odoo credentials** (sessions): `admin` / `admin`{% if odoo_mcp_server %}. Production is reached through `{{ odoo_mcp_server }}`, a local Odoo MCP server registered for this checkout at Claude Code local scope and signed in as you: first `connect(env_profile="{{ odoo_mcp_profile }}")`, whose result (`host`, `web_url`) must name {% if odoo_prod_url %}the host of {{ odoo_prod_url }}{% else %}this project's production Odoo{% endif %} before any write. Never the claude.ai Odoo connector: it can be signed in to another company's Odoo, and a guard hook refuses an Odoo write through any other MCP server{% elif tickets_mcp == 'odoo' %}. Production is reached through the claude.ai Odoo connector, signed in as you{% endif %}
 
 {% else %}
@@ -32,13 +32,13 @@ bash .claude/skills/worktree-env/scripts/wt-list.sh
 bash .claude/skills/worktree-env/scripts/wt-stop.sh <slug>
 
 # Services: the postgres cluster, and one Odoo per session
-systemctl --user {start|stop|restart|status} postgres{{ service_suffix }}.service odoo{{ service_suffix }}-wt@<slug>.service
+systemctl --user {start|stop|restart|status} postgres{{ dev_service_suffix }}.service odoo{{ dev_service_suffix }}-wt@<slug>.service
 
 # Update/install module in a session (stop its odoo first)
-{{ odoo_cmd }} -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 
 # Interactive shell on a session
-{{ odoo_cmd }} shell -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf --workers 0 --no-http
+{{ dev_odoo_cmd }} shell -c ${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf --workers 0 --no-http
 
 # Run a specific test class/method in a session (its conf and DB, a free port, the
 # IPv4 loopback HttpCase needs, a dbfilter naming the session DB). Selector:
@@ -52,17 +52,17 @@ bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> [--as <label>] <co
 bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY>
 {% else %}
 # Services
-systemctl --user {start|stop|restart|status} odoo{{ service_suffix }}.service postgres{{ service_suffix }}.service nginx{{ service_suffix }}.service
+systemctl --user {start|stop|restart|status} odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
 
 # Update/install module (stop running odoo first)
-{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
 
 # Interactive shell
-{{ odoo_cmd }} shell -c ${{ project_dir_var }}/odoo.conf --workers 0 --stop-after-init
+{{ dev_odoo_cmd }} shell -c ${{ project_dir_var }}/odoo.conf --workers 0 --stop-after-init
 
 # Run a specific test class/method. Selector: /module_name[:TestClass[.test_method]];
 # without the leading / it is a tag and runs 0 tests
-{{ odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --test-enable --test-tags /module_name:TestClassName --stop-after-init --logfile=
+{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --test-enable --test-tags /module_name:TestClassName --stop-after-init --logfile=
 {% endif %}
 
 # Clone/update repos and regenerate addon symlinks
@@ -90,6 +90,7 @@ src/
 - Never edit OCA/core code under `src/` (enforced by the guard-readonly hook){% if custom_repo_name %} — extend via a `{{ module_prefix }}_*` module{% endif %}
 {% if dev_in_worktrees %}
 
+
 ## Demo video
 
 A demo of a change is a scripted recording on a session env: `wt-browser.sh <slug> record <scenario.js> <KEY>`{% if use_pipeline %} (pipeline skill, Phase 5;{% else %} ({% endif %} worktree-env skill, "Recording a demo").
@@ -97,7 +98,9 @@ A demo of a change is a scripted recording on a session env: `wt-browser.sh <slu
 - It runs as a user who holds the role the test case names, never as admin unless the case is about admin settings
 - It opens with a title card (task key and title, the role, "test copy") and carries English captions for a non-technical audience
 - File: `<task-key>_demo.mp4` (H.264, 1280x720, 25 fps, under 90 s)
-- It goes to the task it demonstrates{% if tickets_mcp == 'odoo' %} as an attachment with an internal note{% if use_release_notes and prod_ssh_host %}, and the deploy copies it onto the task's release note{% endif %}{% endif %}{% if status_mcp == 'teams' %}; Teams gets a link to the task{% endif %}. Never to a GitHub PR: the frames show data of the production copy
+- It goes to the task it demonstrates{% if tickets_mcp == 'odoo' %} as an attachment with an internal note{% if use_release_notes and prod_ssh_host %}, and the deploy copies it onto the task's release note{% endif %}{% endif %}{% if status_mcp == 'teams' %}; Teams gets a link to the task{% endif %}. Never to a GitHub PR: the frames show data of the production copy{% endif %}
+{% if dev_in_worktrees and not use_kb %}
+
 {% endif %}
 {% if use_kb %}
 

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SessionStart: put this project's dev-server profile first on PATH for every Bash command of the
+# session, so `odoo`, `psql`, `ruff` and the project's `python3` are this project's. The profile is
+# never on the user's own PATH (one per project, ~/{{ dev_nix_profile_rel }}).
+[ -n "${CLAUDE_ENV_FILE:-}" ] || exit 0
+BIN="$HOME/{{ dev_nix_profile_rel }}/bin"
+[ -d "$BIN" ] || exit 0
+LINE="export PATH=\"$BIN:\$PATH\""
+grep -qxF "$LINE" "$CLAUDE_ENV_FILE" 2>/dev/null || echo "$LINE" >> "$CLAUDE_ENV_FILE"
+exit 0

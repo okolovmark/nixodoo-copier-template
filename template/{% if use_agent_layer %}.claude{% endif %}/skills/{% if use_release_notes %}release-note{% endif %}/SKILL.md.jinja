@@ -145,9 +145,9 @@ these checks are the only ones it gets.
 - Load it on the session DB (`<slug>` and `<URL>` are the worktree env's,
   `worktree-env` skill):
   ```bash
-  systemctl --user stop odoo{{ service_suffix }}-wt@<slug>.service
+  systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
   bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh" <slug> -u {{ module_prefix }}_release_notes
-  systemctl --user start odoo{{ service_suffix }}-wt@<slug>.service
+  systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service
   ```
   (`-i` on a DB whose dump is older than the holder: `wt-test.sh` refuses the
   `-u` and names it.) The output carries no `Release note file … skipped`

@@ -42,7 +42,7 @@ DB="$(db_name_for "$SLUG")"
 CONF="$ENV_DIR/odoo.conf"
 FILESTORE="$ENV_DIR/data/filestore"   # <data_dir>/filestore/<db>, data_dir as wt-start writes it
 INIT_LOG="$ENV_DIR/init.log"
-ODOO_BIN="$HOME/{{ nix_profile_rel }}/bin/odoo"
+ODOO_BIN="$ODOO_PROFILE/bin/odoo"
 {% if odoo_major | int >= 19 %}
 NO_DEMO=(--without-demo)
 {% else %}
@@ -63,7 +63,7 @@ take_test_lock "$SLUG" "initializing $DB" || LOCK_RC=$?
 [ "$LOCK_RC" -ne 1 ] || { echo "ERROR: cannot take $ENV_DIR/test.lock: nothing done" >&2; exit 1; }
 [ "$LOCK_RC" -eq 0 ] || { echo "ERROR: env $SLUG was stopped while the init waited for its test lock" >&2; exit 1; }
 
-SERVICE="odoo{{ service_suffix }}-wt@$SLUG.service"
+SERVICE="odoo{{ dev_service_suffix }}-wt@$SLUG.service"
 WAS_ACTIVE=""
 if systemctl --user is-active --quiet "$SERVICE" 2>/dev/null; then WAS_ACTIVE=1; fi
 systemctl --user stop "$SERVICE" 2>/dev/null || true

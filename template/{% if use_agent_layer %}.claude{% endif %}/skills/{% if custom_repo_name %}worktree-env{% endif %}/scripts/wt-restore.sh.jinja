@@ -36,7 +36,7 @@ CONF="$WT_ENVROOT/$SLUG/odoo.conf"
 WT_PATH="$WT_ROOT/$SLUG"
 FILESTORE="$WT_ENVROOT/$SLUG/data/filestore"   # <data_dir>/filestore/<db>, data_dir as wt-start writes it
 FARM="$WT_ENVROOT/$SLUG/data/addons/{{ odoo_version }}"   # the session's addons farm wt-start links
-ODOO_BIN="$HOME/{{ nix_profile_rel }}/bin/odoo"
+ODOO_BIN="$ODOO_PROFILE/bin/odoo"
 
 # The env's start lock for the whole run (wt-start holds it already around this one): a
 # wt-stop meanwhile would drop <DB>_restoring and remove the env under the restore.
