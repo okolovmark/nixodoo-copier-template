@@ -12,7 +12,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
 - **The tools profile** from this repository's own flake (`nixodoo-tools`), one for every
   generated project on a machine, which a generated README installs right after Nix:
   `uv`/`uvx`, `copier` (its tasks lock with that uv), `node`/`npm`/`npx`, `gh`, `pre-commit`,
-  `ccze` and entire, one pinned version each and each installable alone
+  `ccze` and entire, one pinned version each
   ([ADR 0003](adr/0003-developer-tools-come-from-the-template-repository.md))
 - Pinnable source management: `repos.yaml` (odoo) + `addons.yaml` (OCA/custom addon repos,
   branch- or commit-pinned) with an addons symlink farm builder
