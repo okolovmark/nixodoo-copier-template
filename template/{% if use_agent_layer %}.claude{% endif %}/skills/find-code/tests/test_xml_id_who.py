@@ -18,10 +18,12 @@ import lsp  # noqa: E402
 failures = []
 
 
-def check(what, cond):
+def check(what, cond, detail=None):
     print(f"  {'ok  ' if cond else 'FAIL'} {what}")
     if not cond:
         failures.append(what)
+        if detail is not None:
+            print(f"       {detail}")
 
 
 def write(root, rel, text):
@@ -44,21 +46,39 @@ with tempfile.TemporaryDirectory() as tmp:
           '<record id="inherit" model="ir.ui.view">\n'
           '<field name="inherit_id" ref="mod_a.view_tree"/>\n</record>\n'
           '<field name="view_id" ref="view_tree"/>\n</odoo>\n')
-    write(root, "src/repo/mod_c/__manifest__.py", "{}")
-    write(root, "src/repo/mod_c/views/c.xml", '<odoo><field name="x">my_view_tree_2</field></odoo>\n')
+    # longer tokens, an HTML id and a line naming both modules' records, all inside mod_a
+    write(root, "src/repo/mod_a/views/more.xml",
+          '<odoo>\n<field name="x">my_view_tree view_tree_2 view_tree.x</field>\n'
+          '<template id="page"><div id="view_tree"/></template>\n'
+          '<field name="groups" eval="mod_b.view_tree,mod_a.view_tree"/>\n</odoo>\n')
+    write(root, "src/repo/mod_a/security/ir.model.access.csv",
+          "id,name,model_id:id\naccess_thing,thing,model_thing\n\"access_quoted\",quoted,model_thing\n")
+    write(root, "src/repo/mod_a/views/access.xml", '<odoo><field name="x" ref="access_thing"/></odoo>\n')
 
     print("module-qualified id")
     defs, refs = lsp.xml_id_who("mod_a.view_tree", root=str(root))
     check("one definition, in mod_a", defs == ["src/repo/mod_a/views/a.xml:2"])
     check("mod_a's bare ref, its env.ref and mod_b's qualified ref",
           sorted(refs) == sorted(["src/repo/mod_a/views/a.xml:4", "src/repo/mod_a/wizard/w.py:1",
-                                  "src/repo/mod_b/views/b.xml:4"]))
+                                  "src/repo/mod_b/views/b.xml:4", "src/repo/mod_a/views/more.xml:4"]), refs)
     check("mod_b's bare ref (its own record) is not mod_a's", "src/repo/mod_b/views/b.xml:6" not in refs)
+
+    check("a longer token in mod_a is no reference, an HTML id is no definition",
+          "src/repo/mod_a/views/more.xml:2" not in refs and "src/repo/mod_a/views/more.xml:3" not in defs + refs, refs)
+    check("a line naming mod_b's and mod_a's record counts for mod_a", "src/repo/mod_a/views/more.xml:4" in refs, refs)
 
     print("bare id")
     defs, refs = lsp.xml_id_who("view_tree", root=str(root))
-    check("both modules' definitions", len(defs) == 2)
-    check("a longer token is not a reference", not any("mod_c" in r for r in refs))
+    check("both modules' definitions, no HTML id among them", len(defs) == 2, defs)
+
+    print("an id from a data CSV")
+    defs, refs = lsp.xml_id_who("mod_a.access_thing", root=str(root))
+    check("its CSV row is the definition, the ref= its reference",
+          defs == ["src/repo/mod_a/security/ir.model.access.csv:2"] and refs == ["src/repo/mod_a/views/access.xml:1"],
+          (defs, refs))
+
+    check("a quoted CSV id too",
+          lsp.xml_id_who("mod_a.access_quoted", root=str(root))[0] == ["src/repo/mod_a/security/ir.model.access.csv:3"])
 
     print("a model name")
     check("no definition for a model name", lsp.xml_id_who("res.partner", root=str(root)) == ([], []))

@@ -544,7 +544,10 @@ def xml_id_who(ident, root=None):
         return None
 
     defs, def_modules = [], set()
-    for rel, line, _ in grep(rf"""\bid=["']{re.escape(name)}["']""", ("*.xml",)):
+    record_tag = r"<(record|template|menuitem|report|act_window)\b[^>]*\bid="
+    hits = list(grep(rf"""{record_tag}["']{re.escape(name)}["']""", ("*.xml",)))
+    hits += list(grep(rf"""^["']?{re.escape(name)}["']?,""", ("*.csv",)))   # a data CSV's first column is the id
+    for rel, line, _ in hits:
         mod = module_of(rel)
         if module and mod != module:
             continue
@@ -552,20 +555,20 @@ def xml_id_who(ident, root=None):
         def_modules.add(mod)
     if not defs:
         return [], []
-    token = rf"(^|[^A-Za-z0-9_.])([A-Za-z0-9_]+\.)?{re.escape(name)}([^A-Za-z0-9_]|$)"
-    qualified = re.compile(rf"(^|[^A-Za-z0-9_.])([A-Za-z0-9_]+)\.{re.escape(name)}([^A-Za-z0-9_]|$)")
+    # an id attribute names a record or an HTML element, never refers to one; a token followed by
+    # a dot is a module name
+    token = re.compile(rf"""(?<![A-Za-z0-9_.])(?<!id=")(?<!id=')(?:([A-Za-z0-9_]+)\.)?{re.escape(name)}(?![A-Za-z0-9_.])""")
     refs = []
-    for rel, line, text in grep(token, XML_ID_EXTS):
+    for rel, line, text in grep(rf"(^|[^A-Za-z0-9_])([A-Za-z0-9_]+\.)?{re.escape(name)}([^A-Za-z0-9_]|$)",
+                                XML_ID_EXTS):
         loc = f"{rel}:{line}"
         if loc in defs:
             continue
-        q = qualified.search(text)
-        if q:
-            if q.group(2) not in def_modules:
-                continue          # the same name under another module is another record
-        elif module_of(rel) not in def_modules:
-            continue              # a bare name resolves in its own module only
-        refs.append(loc)
+        here = module_of(rel)
+        # a qualified id resolves to its module, a bare one to the module of the file it is in;
+        # the same name under another module is another record
+        if any((m.group(1) or here) in def_modules for m in token.finditer(text)):
+            refs.append(loc)
     return defs, refs
 
 
@@ -676,7 +679,8 @@ def main():
         if "." in ident:
             xdefs, xrefs = xml_id_who(ident)
             if not xdefs:
-                sys.exit(f"'{ident}' looks like a model name — use: lsp.py model {ident}")
+                sys.exit(f"no XML id '{ident}' (a record, template or menu, or a data CSV row; generated "
+                         f"ids such as model_<model> are not in the source) — a model name? use: lsp.py model {ident}")
             print_xml_id_who(xdefs, xrefs)
             return
         ensure_daemon()
