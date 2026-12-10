@@ -10,7 +10,8 @@ or production server.
 ## Quickstart
 
 ```bash
-uvx copier copy --trust gh:okolovmark/nixodoo-copier-template my-odoo-project
+nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools   # copier, uv and the rest
+copier copy --trust gh:okolovmark/nixodoo-copier-template my-odoo-project
 cd my-odoo-project
 
 nix run .#create-env          # .env: ports, database credentials
@@ -27,11 +28,15 @@ is no main Odoo, nginx or database. Without them, `setup-dev` builds the classic
 (`odoo.service`, `nginx.service`, `odoo-logrotate.timer`) on the ports derived from your version. The generated `README.md` walks through the test and production
 flows the same way.
 
-You need [Nix](https://nixos.org/download) with flakes enabled, [uv](https://docs.astral.sh/uv/)
-(`uvx` runs copier without installing it), and a systemd user session. Starting from nothing:
+You need [Nix](https://nixos.org/download) with flakes enabled, git 2.31 or later and a systemd
+user session. The developer tools come from this repository's own flake: `nixodoo-tools` is one
+profile for every generated project on the machine, with copier and the uv its first task locks
+with, node, gh, pre-commit, ccze and entire. Each is a package of its own too, for whoever
+already manages some of them (the generated README, Prerequisites). Claude Code, which keeps
+itself current, comes from [Anthropic's installer](https://code.claude.com/docs/en/setup).
+Starting from nothing:
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
 sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
 echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
 sudo systemctl restart nix-daemon
@@ -82,7 +87,7 @@ Every question and its default: [docs/questions.md](docs/questions.md).
 ## Keeping a project current
 
 ```bash
-uvx copier update --trust
+copier update --trust    # copier from the tools profile
 ```
 
 Template improvements land in the generated project. A few files are yours and are never overwritten
@@ -92,7 +97,8 @@ an update: copier can add a second key with the same name, and JSON keeps only t
 
 The profile installed with `nix profile add .#dev-server` (or `test-server` / `prod-server`) stays
 at the commit it was installed from. What an update adds to it, a tool or a Python dependency,
-reaches it with `nix profile upgrade dev-server` from the updated checkout.
+reaches it with `nix profile upgrade dev-server` from the updated checkout. The tools profile moves
+to what this repository pins now with `nix profile upgrade nixodoo-tools`.
 
 ## More
 

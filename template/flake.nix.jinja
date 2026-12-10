@@ -198,7 +198,8 @@
                     # production, test and development
                     create-env = mkScript "create-env" { };
                     update-repos = mkScript "update-repos" { deps = [ pkgs.git pkgs.yq-go ]; };
-                    bootstrap-deps = mkScript "bootstrap-deps" { deps = [ pkgs.uv python pkgs.git ]; };
+                    # uv from PATH: the tools profile (README, Prerequisites), the uv copier locks with too
+                    bootstrap-deps = mkScript "bootstrap-deps" { deps = [ python pkgs.git ]; };
                     create-odoo-config = mkScript "create-odoo-config" { };
                     # {{ project_dir_var }} in ~/.bashrc (Claude Code sessions take it from .claude/settings.local.json)
                     set-project-dir = mkScript "set-project-dir" { };
@@ -356,12 +357,11 @@
 
             # ===      development      ===
 
-                # Additional tools for local development only
+                # Additional tools for local development only; what a developer runs beside
+                # any project (uv, copier, node, gh, ...) is the tools profile's, from the
+                # template repository's own flake
                 devTools = [
                     pkgs.ruff
-                    pkgs.uv
-                    pkgs.git
-                    pkgs.ccze
                 ];
 
 {% if dev_in_worktrees %}
@@ -459,25 +459,16 @@
 
                 devServerExtras = ''
 
-                    # ccze for colorized logs
-                    makeWrapper ${pkgs.ccze}/bin/ccze $out/bin/ccze
-
                     # Dev tools
                     makeWrapper ${pkgs.ruff}/bin/ruff $out/bin/ruff
-                    makeWrapper ${pkgs.uv}/bin/uv $out/bin/uv
-                    makeWrapper ${pkgs.git}/bin/git $out/bin/git
-                    # the addons repo's git hook calls it (wt-bootstrap installs the hook). Wrapped
-                    # only: in devTools it would land in buildInputs, and a python application there
-                    # brings its pytestCheckHook into this derivation, whose check then fails.
-                    makeWrapper ${pkgs.pre-commit}/bin/pre-commit $out/bin/pre-commit
 {% if dev_in_worktrees %}
 
                     # Session-env browser (wt-browser.sh): the pinned playwright-cli, and what
                     # the script alone reads: ffmpeg for the demo's WebM -> mp4 and the
                     # directory Playwright's own recording ffmpeg sits in. node and ffmpeg
-                    # stay off PATH: the profile's bin comes first there, and they would
-                    # shadow the developer's own (an nvm node under its npm; a system ffmpeg
-                    # with screen capture, which the headless build lacks).
+                    # stay off PATH, where they would clash with the developer's own (the
+                    # tools profile's node; a system ffmpeg with screen capture, which the
+                    # headless build lacks).
                     ln -s ${playwrightCli}/bin/playwright-cli $out/bin/playwright-cli
                     mkdir -p $out/libexec/wt-browser $out/share
                     ln -s ${pkgs.ffmpeg-headless}/bin/ffmpeg $out/libexec/wt-browser/ffmpeg

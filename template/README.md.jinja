@@ -20,13 +20,60 @@ Generated from [nixodoo-copier-template](https://github.com/okolovmark/nixodoo-c
 [Debugger](https://marketplace.visualstudio.com/items?itemName=ms-python.debugpy)
 
 {% endif %}
-{% if use_agent_layer %}
-{% if use_claude_code %}
-### Claude Code CLI installation
+### NIX Installation
+
+[How NIX works](https://nixos.org/guides/how-nix-works/)
 
 ```bash
-curl -fsSL https://claude.ai/install.sh | bash
+sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
 ```
+
+Enable Nix Flakes
+
+Add the following line to `~/.config/nix/nix.conf` (create the file if it doesn't exist):
+
+```ini
+experimental-features = nix-command flakes
+```
+
+Restart Nix Daemon
+
+```bash
+sudo systemctl restart nix-daemon
+```
+
+### Tools
+
+git 2.31 or later comes from your system (`git --version`){% if use_agent_layer and use_claude_code %}, Claude Code from its own installer
+(below){% endif %}. The other tools a developer runs here are one Nix profile, shared by every
+project generated from the template on this machine:
+
+```bash
+nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
+```
+
+It carries uv and uvx, copier, node, npm and npx, gh, pre-commit, ccze and entire, one pinned
+version each; `nix profile upgrade nixodoo-tools` moves them all to the versions
+the template pins now. Odoo, ruff and the Postgres client come with this project's own `dev-server`
+profile (Quick Setup below). The test and production servers need Nix and git alone.
+
+The profile's bin usually comes first on PATH, so it shadows a `gh` or `entire` you already
+manage yourself (NixOS, home-manager). Then install only the tools you lack, one package
+each:
+
+```bash
+nix profile add github:okolovmark/nixodoo-copier-template#{uv,copier,node,pre-commit,ccze}
+```
+
+`npm install -g` cannot write into the profile; give npm a prefix of your own first
+(`npm config set prefix ~/.local`).
+
+{% if use_agent_layer %}
+{% if use_claude_code %}
+### Claude Code
+
+Claude Code is not in the tools profile: install it as
+[Anthropic documents](https://code.claude.com/docs/en/setup), and it keeps itself current.
 
 The project ships Claude Code integration: `CLAUDE.md` (project facts) and `.claude/`
 (guard hooks, Odoo dev skills, the `dev`, `review`, `verify` and `documenter` agents).
@@ -86,28 +133,12 @@ bash .claude/memory-template/scripts/init-memory.sh
 {% endif %}
 
 {% if use_entire %}
-### Entire CLI installation
+### Entire
 
 Sessions here are recorded by [Entire](https://entire.io): checkpoints on `refs/entire/*`,
-one session record per repository. The `.claude/` hooks call it on every phase and carry on
-silently when it is missing, so nothing breaks without it.
-
-Prefer the release artifact over the vendor's one-line installer, which pipes a script from
-the network straight into a shell. The binary is a static Go build, so unpacking is all it
-takes:
-
-```bash
-gh release download v0.11.5 --repo entireio/cli \
-  --pattern 'entire_linux_amd64.tar.gz' --pattern checksums.txt
-sha256sum -c --ignore-missing checksums.txt
-tar -xzf entire_linux_amd64.tar.gz entire git-remote-entire
-install -m 755 entire git-remote-entire ~/.local/bin/
-```
-
-The version is not pinned by the flake: it lives on each machine, like Claude Code itself,
-and the CLI nudges you when a newer one exists. 0.11.5 is what this project has been
-verified against; check yours with `entire --version`, and keep the pair you replace for a
-rollback.
+one session record per repository. `entire` comes with the tools profile, at the version this
+project is verified against (`entire version`). The `.claude/` hooks call it on every phase and
+carry on silently when it is missing, so nothing breaks without it.
 
 ### Entire and git auto-gc
 
@@ -149,36 +180,6 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 
 {% endif %}
 {% endif %}
-### UV and UVX Installation
-
-[How UV works](https://docs.astral.sh/uv/getting-started/)
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-### NIX Installation
-
-[How NIX works](https://nixos.org/guides/how-nix-works/)
-
-```bash
-sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
-```
-
-Enable Nix Flakes
-
-Add the following line to `~/.config/nix/nix.conf` (create the file if it doesn't exist):
-
-```ini
-experimental-features = nix-command flakes
-```
-
-Restart Nix Daemon
-
-```bash
-sudo systemctl restart nix-daemon
-```
-
 ## Project Structure
 
 ```text
@@ -655,7 +656,7 @@ systemctl --user enable --now odoo{{ service_suffix }}-backup.timer
 Pull template improvements into this project (re-asks changed questions, three-way merges):
 
 ```bash
-uvx copier update --trust
+copier update --trust    # copier from the tools profile
 ```
 
 The profile from `nix profile add` stays at the commit it was installed from: what an update adds to

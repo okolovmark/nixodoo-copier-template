@@ -188,6 +188,21 @@ jobs:
       - name: tests/test_dry_run_side_effects.py (odoo stubbed; the prelude is compiled only)
         run: uv run --no-project --with jinja2 python tests/test_dry_run_side_effects.py
 
+  tools-profile:
+    name: tools profile builds, every tool starts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - name: Build nixodoo-tools
+        run: nix build .#nixodoo-tools
+      - name: Every tool starts
+        run: |
+          for tool in uv uvx copier node npm npx gh pre-commit ccze git-remote-entire; do
+            ./result/bin/$tool --version
+          done
+          ./result/bin/entire version
+
   generate:
     runs-on: ubuntu-latest
     env:
@@ -243,12 +258,10 @@ jobs:
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: false
       - uses: DeterminateSystems/nix-installer-action@v16
+      # copier from this repo's own flake, the tools profile's
       - name: Generate project
-        run: uvx copier copy --trust --defaults --vcs-ref=HEAD ${{ matrix.args }} . /tmp/gen
+        run: nix run . -- copy --trust --defaults --vcs-ref=HEAD ${{ matrix.args }} . /tmp/gen
       - name: Bash syntax check
         run: |
           shopt -s globstar nullglob
