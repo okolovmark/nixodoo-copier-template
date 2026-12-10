@@ -32,6 +32,8 @@ $ARGUMENTS
 L=.claude/skills/find-code/lsp.py   # run from project root; lines are 1-based (grep -n)
 
 python3 $L who   <identifier>             # ONE command: definition(s) + every reference
+python3 $L who   <module>.<xml_id>        # an XML id (or a bare one): its records + every ref,
+                                          # a text search scoped as Odoo resolves the id
 python3 $L def   <file> <line> <symbol>   # definition; on super().foo() -> the MRO chain
 python3 $L refs  <file> <line> <symbol>   # usages (lower bound — see caveats)
 python3 $L hover <file> <line> <symbol>   # type, owning module(s), docstring
