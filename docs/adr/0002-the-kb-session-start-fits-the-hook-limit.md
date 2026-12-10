@@ -1,3 +1,9 @@
+---
+state: accepted
+date: 2026-10-26
+amends: [1]
+areas: [kb]
+---
 # The kb session start fits in the 10,000 characters a hook keeps
 
 Status: accepted (the maintainer, 2026-10-26, in the kb record of 0001's grill); supersedes the child's slim output in

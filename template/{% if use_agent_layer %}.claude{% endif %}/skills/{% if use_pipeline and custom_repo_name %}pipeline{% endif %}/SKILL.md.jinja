@@ -347,9 +347,9 @@ having higher priority than your defaults.
 ### Rule 4 — Shared language
 If `${{ project_dir_var }}/CONTEXT.md` exists, Read it before starting.
 Use its canonical terms for model/field/method names, field strings,
-labels and docs; the `_Avoid_` synonyms are red flags. Decision records
-live in `${{ project_dir_var }}/docs/adr/` — do not re-litigate or
-silently "fix" what an ADR records as deliberate.
+labels and docs; the `_Avoid_` synonyms are red flags. Check
+{{ adr_where }} before changing a surprising design: do not
+re-litigate or silently "fix" what a decision record keeps as deliberate.
 
 ### Rule 5 and on — <title of each further code rule>
 <its body>
@@ -732,7 +732,7 @@ Before spawning any subagent:
    `PORT:` as `<WT>`/`<CONF>`/`<URL>`/`<DB>`/`<PORT>`** — every later phase uses them.
    All code/git for this run happens in `<WT>`; the user's `src/{{ custom_repo_name }}` is
    never touched. When the task also changes this project's own repo (a ticket script
-   under `scripts/<TICKET>/`, an ADR, a skill), add `--env-repo` and capture `ENVREPO:` as
+   under `scripts/<TICKET>/`{% if adr_mode == 'git' %}, an ADR{% endif %}, a skill), add `--env-repo` and capture `ENVREPO:` as
    `<ENVREPO>`: those files are written, committed and pushed there, on branch `<slug>`,
    never in the base checkout, whose branch belongs to every session. A later re-run with
    the flag adds it to a running env. (Prereq: a seed dump in `backup/` — if `wt-start`
@@ -1537,15 +1537,28 @@ For each entry in `ALL_OPEN_THREADS` (accumulated across Phases 2–4):
 Collect the new IDs assigned — cite them in the journal.
 {% endif %}
 
-#### Step 2b: Record ADR-worthy decisions
+#### Step 2b: Record decisions
 
 Run `ALL_DECISIONS` (and the grill's Alignment Summary, if Phase 1 grilled)
 through the `domain-modeling` three-part test: hard to reverse + surprising
-without context + a real trade-off. Each qualifying decision → write
-`<ENVREPO>/docs/adr/NNNN-<slug>.md` per the skill's format
-(task key inside; `NNNN` from `adr-number.sh next <ENVREPO>`, and
-`adr-number.sh check <ENVREPO>` passes before the commit — the skill's "ADR
-numbers"). Most runs produce zero ADRs — that is the intended shape.
+without context + a real trade-off. Each qualifying decision → a decision record, per the
+skill's "Writing a record":
+{% if adr_mode == 'odoo' %}
+a `project.decision.record` in production Odoo with the run's tasks in `task_ids`, accepted once
+the user confirms its text.
+{% elif adr_mode == 'kb' %}
+`kb add ... --kind adr` linked to the run's task record (`--link RELATED:<WIP_ID>`).
+{% else %}
+`<ENVREPO>/docs/adr/NNNN-<slug>.md` (task key in `tasks`; `NNNN` from `adr-number.sh next
+<ENVREPO>`, and `adr-number.sh check <ENVREPO>` passes before the commit — the skill's "ADR
+numbers").
+{% endif %}
+{% if adr_mode != 'git' %}
+Its key goes into the body of the run's PR, under a `Decision records:` line (`gh pr edit <url>
+--body-file <f>`, merged or not), so the change names the decision it carries; a public
+repository's PR names none (`gh repo view <owner/name> --json visibility`).
+{% endif %}
+Most runs produce zero records — that is the intended shape.
 Also flush any glossary terms that resolved during the run but were not yet
 written to `<ENVREPO>/CONTEXT.md`. A run with something to write here and no
 `<ENVREPO>` yet gets one first: `wt-start.sh <slug> --env-repo` (the DB is reused; in a split
@@ -1586,7 +1599,7 @@ past the run, carry this block into that close.
 > — session record written (`kb session current`)
 > — WIP [WIP_ID] → <done / awaiting review / BLOCKED>
 > — open threads: N asked — kb <ids>{% if tickets_mcp == 'odoo' %}, tickets <keys>{% endif %}, here <n>, skipped <n>
-> — ADRs written: <list of docs/adr files, or "none">; CONTEXT.md: <terms added, or "unchanged">
+> — decision records written: <{% if adr_mode == 'git' %}docs/adr files{% else %}keys{% endif %}, or "none">; CONTEXT.md: <terms added, or "unchanged">
 > — worktree: kept at <WT> (not dropped — ask the user before teardown)
 > — pipeline complete
 {% else %}
@@ -1629,7 +1642,7 @@ append AFTER existing content.
 > — journal entry written: $JOURNAL/YYYY-MM-DD.md
 > — WIP [WIP_ID] → <deleted / moved to Ready for review / marked BLOCKED>
 > — open threads filed: N (IDs: <list>)
-> — ADRs written: <list of docs/adr files, or "none">; CONTEXT.md: <terms added, or "unchanged">
+> — decision records written: <{% if adr_mode == 'git' %}docs/adr files{% else %}keys{% endif %}, or "none">; CONTEXT.md: <terms added, or "unchanged">
 > — worktree: kept at <WT> (not dropped — ask the user before teardown)
 > — pipeline complete
 {% endif %}

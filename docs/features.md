@@ -38,9 +38,11 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   state rule confirmed by the requester as a table with real examples, the case
   against, an appetite agreed before options are drawn — and
   **domain-modeling**: a `CONTEXT.md` glossary of canonical terms mapped to Odoo
-  models + `docs/adr/` decision records, both maintained as design conversations
-  resolve; `adr-number.sh` numbers a record across every branch and worktree, so
-  two parallel branches cannot take one number), `dev`/`review`/`verify`/`documenter` agents, a persistent
+  models + decision records, both maintained as design conversations resolve; the records live
+  where `adr_mode` says: `docs/adr/` files with a front matter (git; `adr-number.sh` numbers a
+  record across every branch and worktree, so two parallel branches cannot take one number),
+  production Odoo (odoo) or kb alone (kb), and agents read them through kb in every mode, git
+  without kb excepted; see [ADR 0004](adr/0004-decision-records-live-where-the-project-chooses-and-agents-read-them-through-kb.md)), `dev`/`review`/`verify`/`documenter` agents, a persistent
   **memory template** (journal / state / standup), and optional workflow skills:
   the **pipeline** orchestrator (task → dev → QC gate → docs → demo video → PR, split into a
   mother session that grills and deploys and a child session that develops; see
