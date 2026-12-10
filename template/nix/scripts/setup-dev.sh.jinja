@@ -1,20 +1,14 @@
 # shellcheck shell=bash
-{% if dev_in_worktrees %}
 # Development setup: .env, addon repos, the local postgres cluster{% if backup_s3_bucket %}, S3 access for
 # the prod dump{% endif %}{% if prod_ssh_host %}, ssh{% endif %}{% if editor == 'vscode' %} and editor settings{% endif %}. No main Odoo and no
 # reverse proxy: every pipeline run gets its own worktree env (worktree-env skill),
 # served on its own port, with its own database in this cluster.
 # The called scripts are on PATH (injected by flake.nix).
-{% else %}
-# Full development setup: prod + local postgres + test{% if prod_ssh_host %} + ssh{% endif %}{% if editor == 'vscode' %} + editor settings{% endif %}.
-# The called scripts are on PATH (injected by flake.nix).
-{% endif %}
 # Each called script checks the directory too; checking it here first stops the run before
 # create-env asks anything.
 set -e
 {% from "includes/checkout-guard.sh.jinja" import checkout_guard with context %}
 {{ checkout_guard("setup-dev") }}
-{% if dev_in_worktrees %}
 echo "=== Running create-env ==="
 create-env
 echo
@@ -31,16 +25,6 @@ setup-postgres
 echo
 echo "=== Running create-aws-config ==="
 create-aws-config
-{% endif %}
-{% else %}
-echo "=== Running setup of production server  ==="
-setup-prod
-echo
-echo "=== Running setup-postgres ==="
-setup-postgres
-echo
-echo "=== Running setup of test server  ==="
-setup-test
 {% endif %}
 {% if prod_ssh_host %}
 echo

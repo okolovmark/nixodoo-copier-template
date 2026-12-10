@@ -16,12 +16,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
 import jinja2
 
 PYPROJECT_SRC = pathlib.Path("template/pyproject.toml.jinja")
-STYLE_SRC = pathlib.Path("template/{% if use_agent_layer %}.claude{% endif %}/skills/style/SKILL.md.jinja")
+STYLE_SRC = pathlib.Path("template/.claude/skills/style/SKILL.md.jinja")
 PRE_COMMIT_SRC = pathlib.Path("template/.pre-commit-config.yaml")
 
 ANSWERS = dict(project_name="p", odoo_version="20.0", odoo_major="20", python_version="3.14",
@@ -108,14 +107,6 @@ def the_ruff_toml_the_style_skill_gives_for_the_addons_repo_sorts_the_same():
     snippet = "\n".join(line.removeprefix("  ") for line in blocks[0].splitlines())
     result = sort_imports("ruff.toml", snippet)
     assert result == SORTED, result
-
-
-@case
-def without_a_module_prefix_the_pyproject_has_no_project_group():
-    sections = tomllib.loads(render(PYPROJECT_SRC, module_prefix=""))["tool"]["ruff"]["lint"]["isort"]
-    assert sections.get("sections") == {"odoo": ["odoo"], "odoo-addons": ["odoo.addons"]}, sections
-    assert sections.get("section-order") == ["future", "standard-library", "third-party", "odoo", "odoo-addons",
-                                         "first-party", "local-folder"], sections
 
 
 if __name__ == "__main__":

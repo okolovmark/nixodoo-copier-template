@@ -21,12 +21,12 @@ import tempfile
 
 import jinja2
 
-SKILLS = pathlib.Path("template/{% if use_agent_layer %}.claude{% endif %}/skills")
-DEPLOY = SKILLS / "{% if prod_ssh_host and custom_repo_name %}deploy{% endif %}/scripts"
-OPS = SKILLS / "{% if prod_ssh_host and custom_repo_name %}prod-ops{% endif %}/scripts"
+SKILLS = pathlib.Path("template/.claude/skills")
+DEPLOY = SKILLS / "{% if prod_ssh_host %}deploy{% endif %}/scripts"
+OPS = SKILLS / "{% if prod_ssh_host %}prod-ops{% endif %}/scripts"
 SCRIPTS = {
     "prod-deploy-modules.sh": (DEPLOY / "prod-deploy-modules.sh.jinja", ("-u", "foo_sale")),
-    "prod-requeue-jobs.sh": (DEPLOY / "{% if use_queue_job %}prod-requeue-jobs.sh{% endif %}.jinja", ()),
+    "prod-requeue-jobs.sh": (DEPLOY / "prod-requeue-jobs.sh.jinja", ()),
     "prod-run-odoo-script.sh": (OPS / "prod-run-odoo-script.sh.jinja", ("SCRIPT", "dry")),
 }
 # files a script reads from beside itself, rendered next to it

@@ -16,8 +16,8 @@ import sys
 import tempfile
 
 TESTS = pathlib.Path(__file__).resolve().parent
-SCRIPT = (TESTS.parent / "template/{% if use_agent_layer %}.claude{% endif %}/skills"
-          / "{% if custom_repo_name %}deploy-checks{% endif %}/scripts/blast-radius.py")
+SCRIPT = (TESTS.parent / "template/.claude/skills"
+          / "deploy-checks/scripts/blast-radius.py")
 CASES = []
 
 MANIFEST = '{"name": "%s", "version": "16.0.1.0.0", "depends": ["base"]}\n'

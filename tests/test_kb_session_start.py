@@ -8,9 +8,8 @@ session gets the pinned rules and a standup count, under the 10,000 characters C
 keeps of a hook's output however busy kb is; notices (kb add --once) live in the kb pane, so
 the hook never asks kb for them and never names them; a compacted session is told to write
 its session note first, a stale schema says so, a missing kb or an unregistered checkout gets
-one line naming `nix run .#kb-setup`, a project with Odoo tickets whose own identity record
-(user_identity_<project>) is missing gets one line naming the kb add that creates it, and no kb
-error ever reaches the context.
+one line naming `nix run .#kb-setup`, a project whose own identity record (user_identity_<project>)
+is missing gets one line naming the kb add that creates it, and no kb error ever reaches the context.
 
 Run from the repo root: python3 tests/test_kb_session_start.py (needs jinja2, bash,
 python3, awk, sed, grep).
@@ -28,8 +27,8 @@ import jinja2
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / (
-    "template/{% if use_agent_layer %}.claude{% endif %}/hooks/"
-    "{% if use_kb %}kb-session-start.sh{% endif %}.jinja"
+    "template/.claude/hooks/"
+    "kb-session-start.sh.jinja"
 )
 SCOPE = "acme-odoo-16"
 IDENTITY = "user_identity_acme_odoo_16"
@@ -152,7 +151,7 @@ sys.exit(2)
 
 def render(**answers):
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    return env.from_string(SRC.read_text()).render(project_name=SCOPE, **answers)
+    return env.from_string(SRC.read_text()).render(project_name=SCOPE, identity_slug=IDENTITY, **answers)
 
 
 class Rig:
@@ -251,7 +250,8 @@ def main():
     check("plain: nothing left out", LEFT_OUT not in out and CUT_LINE not in out)
     check(f"plain: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
     check("plain: nothing on stderr", proc.stderr == "", proc.stderr)
-    check("plain: no Odoo tickets, no identity lookup", not any(c[:1] == ["show"] for c in calls), calls)
+    check("plain: the identity record looked up, present, no line", ["show", IDENTITY, "--scope", SCOPE] in calls
+          and "user_identity" not in out, calls)
     check("rig: the stub index alone is over the cap, so cutting it means something",
           len(INDEX) > CONTEXT_CAP, len(INDEX))
 
@@ -440,47 +440,39 @@ def main():
 
     shutil.rmtree(rig.dir, ignore_errors=True)
 
-    # Odoo tickets: the project's own identity record (kb slugs are unique on the machine, so the
-    # slug carries the project); missing, one line naming the kb add that creates it, else nothing
-    for answers in ({"tickets_mcp": "odoo"}, {"status_mcp": "teams"}):
-        name = next(iter(answers.values()))
-        rig = Rig(identity_slug=IDENTITY, **answers)
-        proc, calls = rig.run(payload())
-        check(f"identity {name}: looked up by the project's slug, in its scope",
-              ["show", IDENTITY, "--scope", SCOPE] in calls, calls)
-        check(f"identity {name}: present, no line", IDENTITY not in proc.stdout and "user_identity" not in proc.stdout,
-              proc.stdout[:400])
-        check(f"identity {name}: the rest unchanged", "## Pinned" in proc.stdout and STANDUP_LINE in proc.stdout)
-        proc, calls = rig.run(payload(), KB_STUB_IDENTITY="missing")
-        out = proc.stdout
-        check(f"identity {name}: missing, the line", IDENTITY_LINE in out.splitlines(), out[:800])
-        check(f"identity {name}: missing, said once", out.count(IDENTITY_LINE) == 1, out[:800])
-        check(f"identity {name}: missing, inside the preview", 0 <= out.find(IDENTITY_LINE) < PREVIEW)
-        check(f"identity {name}: missing, exit 0 and nothing on stderr", proc.returncode == 0 and proc.stderr == "",
-              proc.stderr)
-        check(f"identity {name}: the line passes the kb task guard (a reference record)",
-              "--kind reference" in IDENTITY_LINE)
-        proc, _ = rig.run(payload(), KB_STUB_IDENTITY="error")
-        check(f"identity {name}: another kb error says nothing",
-              "user_identity" not in proc.stdout and "routing" not in proc.stdout, proc.stdout[:400])
-        proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None}, KB_STUB_START_FAILS="1",
-                              KB_STUB_IDENTITY="missing")
-        check(f"identity {name}: NO MEMORY, no lookup", not any(c[:1] == ["show"] for c in calls), calls)
-        shutil.rmtree(rig.dir, ignore_errors=True)
+    # The project's own identity record (kb slugs are unique on the machine, so the slug carries
+    # the project); missing, one line naming the kb add that creates it, else nothing
+    rig = Rig()
+    proc, calls = rig.run(payload())
+    check("identity: looked up by the project's slug, in its scope",
+          ["show", IDENTITY, "--scope", SCOPE] in calls, calls)
+    check("identity: present, no line", IDENTITY not in proc.stdout and "user_identity" not in proc.stdout,
+          proc.stdout[:400])
+    check("identity: the rest unchanged", "## Pinned" in proc.stdout and STANDUP_LINE in proc.stdout)
+    proc, calls = rig.run(payload(), KB_STUB_IDENTITY="missing")
+    out = proc.stdout
+    check("identity: missing, the line", IDENTITY_LINE in out.splitlines(), out[:800])
+    check("identity: missing, said once", out.count(IDENTITY_LINE) == 1, out[:800])
+    check("identity: missing, inside the preview", 0 <= out.find(IDENTITY_LINE) < PREVIEW)
+    check("identity: missing, exit 0 and nothing on stderr", proc.returncode == 0 and proc.stderr == "",
+          proc.stderr)
+    check("identity: the line passes the kb task guard (a reference record)",
+          "--kind reference" in IDENTITY_LINE)
+    proc, _ = rig.run(payload(), KB_STUB_IDENTITY="error")
+    check("identity: another kb error says nothing",
+          "user_identity" not in proc.stdout and "routing" not in proc.stdout, proc.stdout[:400])
+    proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None}, KB_STUB_START_FAILS="1",
+                          KB_STUB_IDENTITY="missing")
+    check("identity: NO MEMORY, no lookup", not any(c[:1] == ["show"] for c in calls), calls)
+    shutil.rmtree(rig.dir, ignore_errors=True)
 
-    # The default branch of the checkout after the Odoo pull, in every mode: the glossary always,
-    # docs/adr in git mode (kb sync git reads what the source is set up for)
-    for mode in ("git", "odoo", "kb"):
-        rig = Rig(adr_mode=mode)
-        proc, calls = rig.run(payload())
-        check(f"adr {mode}: kb sync git called", ["sync", "git"] in calls, calls)
-        check(f"adr {mode}: after the Odoo pull", ["sync", "git"] in calls
-              and calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
-        if mode == "git":
-            check("adr git: its line", "kb: git: 3 decision records, 0 new, 0 updated, 0 archived" in proc.stdout,
-                  proc.stdout[:600])
-            check("adr git: exit 0 and nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)
-        shutil.rmtree(rig.dir, ignore_errors=True)
+    # The default branch of the checkout after the Odoo pull: the glossary (kb sync git)
+    rig = Rig()
+    proc, calls = rig.run(payload())
+    check("glossary: kb sync git called", ["sync", "git"] in calls, calls)
+    check("glossary: after the Odoo pull", ["sync", "git"] in calls
+          and calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
+    shutil.rmtree(rig.dir, ignore_errors=True)
 
     print(f"{'FAIL' if fails else 'ok'}: kb-session-start corpus, {fails} failure(s)")
     sys.exit(1 if fails else 0)

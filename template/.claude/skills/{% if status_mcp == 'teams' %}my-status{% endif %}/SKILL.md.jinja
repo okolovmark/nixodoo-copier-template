@@ -1,0 +1,250 @@
+{% set v16 = odoo_version == '16.0' %}
+{% set hours = 'planned_hours' if v16 else 'allocated_hours' %}
+{% set open_domain = '["is_closed", "=", false]' if v16 else '["state", "not in", ["1_done", "1_canceled"]]' %}
+{% set ai_estimate = v16 %}
+{% set written = (['planned_date_start', 'planned_date_end'] if task_timeline else []) + ['date_deadline', hours] + (['estimate_coefficient'] if ai_estimate else []) %}
+{% set written_fields = '`' ~ written | join('` / `') ~ '`' %}
+---
+name: my-status
+description: "My work status from PRODUCTION Odoo. list (default): open tasks. send: post today's plan to the Teams chat from the {{ identity_slug }} record (only tasks planned to close today, each with estimate + link; backlog shown to you for swaps, never posted). rebalance: when a new task enters scope, re-estimate and shift the schedule of your other open assigned tasks to absorb it — the ONLY mode that writes ({{ written | join('/') }} on your own tasks only). Use when the user asks 'what are my tasks', 'my open tasks', 'send my status to the team', or when scope grows and deadlines need rebalancing."
+argument-hint: "[send] [user login — default from {{ identity_slug }} record]"
+---
+
+# My status
+
+Three modes:
+- **list** (default) — show the user's open prod tasks. Read-only.
+- **send** (`send` argument, or user asks to post the status) — take all open
+  tasks ordered by **sequence**, estimate them, propose which close **today**
+  (each with estimate + link); show that plan **plus the remaining backlog** so
+  the user can confirm/swap; re-estimate any swap; then post **only today's
+  planned tasks — no backlog** to the team chat **after an explicit go**.
+  Read-only against Odoo (writes only to Teams).
+- **rebalance** (`rebalance` argument, or invoked by the pipeline when a new
+  task enters scope) — re-estimate the user's open assigned tasks and **shift
+  their schedule** so it absorbs the newly-added work, then write the new
+  dates/estimates back. The **only** mode that writes to Odoo, and only
+  {{ written_fields }} on the **user's own** open assigned tasks (scope guard
+  below).
+
+## Identity — read first
+
+Read the kb record `{{ identity_slug }}` (`kb show {{ identity_slug }}`): full
+name, Odoo login, default project id, "Current ticket" stage, Teams status
+chatId, required Teams auth. **Never hardcode a person** — the skill must work
+for any teammate with their own identity record. An explicit login argument
+overrides the record (list mode only).
+
+## Fixed plumbing
+
+{% if odoo_mcp_server %}
+- **Prod RPC:** the `{{ odoo_mcp_server }}` MCP server (local, signed in as the user;
+  its secrets live in its own environment, none in the project), and
+  {{ odoo_mcp_not_connector }}.
+  A bare tool name below is the server's (`search_read` is `{{ odoo_mcp }}search_read`).
+  First call: {{ odoo_mcp_first_call }}.
+  If {{ odoo_mcp_missing }}.
+{% else %}
+- **Prod RPC:** the Odoo connector (claude.ai, signed in as the user; no connect
+  step, no secrets anywhere in the project). Missing or asking to authenticate →
+  tell the user to (re)connect it in their Claude settings.
+{% endif %}
+- **Task link template:** `{{ odoo_prod_url }}/web#id=<id>&model=project.task&view_type=form`
+- **Ticket reference (display):** always show the {{ ticket_prefix }} key (`key` field, e.g.
+  `{{ ticket_prefix }}-1064`) + title — **never the numeric database id**. The id is used only
+  to build the link URL, never shown to the user or the team.
+- **Cost rule:** never include `description` in a `search_read` over tasks —
+  prod descriptions can embed megabytes of base64 images. Explicit field
+  lists only.
+
+## Steps — list mode
+
+{% if odoo_mcp_server %}
+1. The `{{ odoo_mcp_server }}` MCP server is connected to production (its first call
+   above); if not, stop and say so.
+{% else %}
+1. The Odoo connector is there (`get_connection_status`); if not, stop and say so.
+{% endif %}
+2. Resolve uid: `search_read` `res.users`, `[["login", "=", "<login>"]]`,
+   fields `["id", "name"]`; empty → retry on `email`; still empty → stop, say so.
+3. Open tasks: `search_read` `project.task`,
+   domain `[["user_ids", "in", [<uid>]], {{ open_domain }}]`,
+   fields `["key", "name", "project_id", "stage_id", "date_deadline", "priority", "{{ 'kanban_state' if v16 else 'state' }}"]`,
+   order `"date_deadline asc, priority desc"`.
+4. Report: total count, grouped by project, one line per task:
+   `<key> name — stage — deadline` (e.g. `{{ ticket_prefix }}-1064 …`) + `⚠️ overdue` / `⭐`
+   (priority `"1"`) / `⛔` ({% if v16 %}kanban_state `"blocked"`{% else %}state `"04_waiting_normal"`{% endif %}), each linked. **Never show
+   the numeric id.** No tasks → say exactly that.
+
+## Steps — send mode
+
+1–2. Same {{ odoo_channel_noun }} check + uid resolution as list mode.
+3. **Candidate tasks** = all open tasks, ordered by **sequence** (manual
+   board/priority order):
+   `search_read` `project.task`,
+   domain `[["user_ids", "in", [<uid>]], {{ open_domain }}]`,
+   fields `["key", "name", "project_id", "stage_id", "date_deadline", "{{ hours }}", "effective_hours", "{{ 'kanban_state' if v16 else 'state' }}", "sequence", "priority"]`,
+   order `"sequence asc, date_deadline asc, id asc"`.
+   (Cost rule: never request `description`.) None found → status says
+   "no open tasks"; stop.
+4. **Estimate & propose today's plan.** Walk the sequence-ordered list and
+   estimate each task's *remaining* effort. Base each estimate, in order of
+   preference, on: `date_deadline`; `{{ hours }}` vs `effective_hours`; what
+   this session knows about the work; task messages (the task's `brief` field, when the
+   list fields are not enough: `search_read` `[["id", "=", <id>]]` `["brief"]`, one task at a time,
+   `odoo-tickets` → Read a task: the brief). Budget ~6 focused h/day —
+   top tasks (by sequence) whose estimates fit that budget are the proposed
+   **"Planned for today"** set; the rest are backlog. Thin evidence → mark "low
+   confidence"; never invent precision.
+5. **Show the draft — interactive, not yet sent.** Two lists:
+   - **Planned for today** (proposed set): per task
+     `<{{ ticket_prefix }} key> <name> — <estimate> — <link>`.
+   - **Backlog** (remaining candidates, sequence-ordered): per task
+     `<{{ ticket_prefix }} key> <name>` + link, so the user can pick a swap.
+
+   User confirms, or swaps ("do <other task> instead of <X>") — then estimate
+   the swapped-in task and re-show both lists. Loop until an explicit go. The
+   backlog is shown **only here**; it never enters the posted message.
+6. **Build the Teams message** (HTML) — **always in English**, regardless of
+   the conversation language — listing **only today's planned tasks**, each with
+   estimate + link. No "Now / Next up / backlog" sections. **Do not include the
+   user's name** (sent from their own account) and **do not label the estimates**
+   (no "Claude's estimate" note):
+
+   ```html
+   <p>📋 <strong>Status {YYYY-MM-DD}</strong></p>
+   <p><strong>Planned for today:</strong></p>
+   <ol>
+   <li>{{ '{' }}{{ ticket_prefix }} key} {name} - {estimate} - <a href="{link}">{{ '{' }}{{ ticket_prefix }} key}</a></li>
+   </ol>
+   ```
+   Nothing planned → a single
+   `<p><strong>Planned for today:</strong> nothing planned</p>`. Keep it tight
+   (≤ ~12 lines). Braces mark a placeholder; HTML-escape `<` and `&` in task
+   names.
+7. Check `mcp__claude_ai_Microsoft_365__get_me` matches the identity record's
+   "Teams account must be"; on a mismatch or an auth error the Microsoft 365
+   connector needs reconnecting in claude.ai under Customize → Connectors —
+   stop and tell the user
+   (`teams-message` skill, Send step 1). Send via
+   `mcp__claude_ai_Microsoft_365__teams_send_chat_message` to the identity
+   record's status chatId, `bodyType: "html"`. ChatId errors → re-resolve by topic via
+   `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity record (`kb edit {{ identity_slug }}`).
+8. Report the message id.
+
+## Steps — rebalance mode
+
+Trigger: a new task entered the user's active scope (the pipeline creating a
+ticket in Development, or the user adding/expanding one), so the existing
+deadlines are now unrealistic. This mode **writes** — keep it inside the scope
+guard (step 8).
+
+1–2. Same {{ odoo_channel_noun }} check + uid resolution as list mode.
+3. **Candidate tasks** = all open assigned tasks ordered by **sequence** — same
+   `search_read` as send-mode step 3, fields incl. {{ written_fields | replace(' / ', ', ') }},
+   `effective_hours`, `sequence`. The just-added task is in this list.
+4. **Estimate remaining effort** per task (same heuristic as send-mode step 4:
+   `date_deadline` / `{{ hours }}` vs `effective_hours` / what this session
+   knows / task messages). Thin evidence → low confidence; never invent
+   precision.
+5. **Compute a realistic schedule of work windows** — walk the sequence order
+   from **today**, accumulating remaining hours at ~6 focused h/day over working
+   days; each task gets a window `[start, finish]` = the consecutive working
+   days its estimate occupies. The new task takes the first window and displaces
+   everything sequenced after it, pushing those windows out.
+{% if task_timeline %}
+6. **Decide the writes** — the **Planned Dates** range is what drives scheduling
+   (Gantt / team dashboard / overdue colouring), so shift THAT, not just the
+   Deadline (`planned_date_start`/`planned_date_end` are `datetime`,
+   `date_deadline` is `{{ 'date' if v16 else 'datetime' }}`):
+   - `planned_date_start` ← the window start; `planned_date_end` ← the window
+     finish. Day-level granularity is enough — pick a work-hour boundary in the
+     user's time zone (e.g. 09:00 / 18:00 local) and write it in UTC, as the API
+     takes datetimes: a UTC 18:00 is already the next day east of UTC+6.
+{% if team_dashboard_deadline %}
+   - `date_deadline`: in a project flagged AI-driven it follows the new
+     `planned_date_end` on its own, so leave it out of the write, unless the
+     task's Deadline is later than the new `planned_date_end` (set by hand):
+     then write that Deadline unchanged in the same write, which keeps it (a
+     Deadline given with the plan stays). Elsewhere ← `planned_date_end`
+     ({{ deadline_of_end }}), kept in sync (the dashboard treats
+     `planned_date_end` as the deadline).
+{% else %}
+   - `date_deadline` ← `planned_date_end` ({{ deadline_of_end }}), kept in sync
+     (the dashboard treats `planned_date_end` as the deadline).
+{% endif %}
+   - Conservative: only push windows **out** (later) to absorb the new work, or
+     fill a missing window; never force an **earlier** start/deadline unless the
+     user asks.
+   - A task that rolls its planned dates up from its sub-tasks
+{% if use_team_dashboard %}
+     (`is_planned_from_subtasks` true, a field of `project_team_dashboard`)
+     takes **no window and no hours** in step 5: its sub-tasks carry
+{% else %}
+     (`is_planned_from_subtasks` true; read the field only when `fields_get`
+     lists it) takes **no window and no hours** in step 5: its sub-tasks carry
+{% endif %}
+     the work and get the windows, and Odoo refuses a write that changes its
+{% if team_dashboard_deadline %}
+     planned dates. In a project flagged AI-driven its Deadline follows the
+     rolled-up end on its own: write nothing on it, unless its Deadline was
+     later than the new rolled-up end: then write that Deadline back unchanged
+     after its sub-tasks' writes. Elsewhere write only its
+     `date_deadline` ← the latest window end of its sub-tasks
+     ({{ deadline_of_end }}), under the same push-out-only rule.
+{% else %}
+     planned dates. Write only its `date_deadline` ← the latest window end of
+     its sub-tasks ({{ deadline_of_end }}), under the same push-out-only rule.
+{% endif %}
+{% else %}
+6. **Decide the writes** — `date_deadline` (`{{ 'date' if v16 else 'datetime' }}`) ← the window
+   finish; day-level granularity is enough.
+   - Conservative: only push deadlines **out** (later) to absorb the new work,
+     or fill a missing one; never force an **earlier** deadline unless the user
+     asks.
+{% endif %}
+{% if ai_estimate %}
+   - estimate: a task with no `{{ hours }}`, or one whose scope grew, is priced
+     by the `estimate` skill, which writes `{{ hours }}` and its
+     `estimate_coefficient` in the same write (a new `{{ hours }}` written alone
+     clears the coefficient); the remaining-effort figure of step 4 schedules the
+     windows and is never written. `tshirt_estimate` (Size)
+     is never written: Odoo computes it from `{{ hours }}`.
+{% else %}
+   - estimate: if a task has no `{{ hours }}`, set it to the computed
+     estimate; if scope was added to an existing task, bump its estimate to
+     match. `tshirt_estimate` (Size) is never written: Odoo computes it from
+     `{{ hours }}`.
+{% endif %}
+7. **Apply + report.** Rebalance-on-scope-growth is durably authorized by the
+   user, so when **invoked by the pipeline** write the changes and then report
+   the before→after diff (one `write` per task, or batched by
+   identical vals) — do not block the run on a per-time confirmation. When
+   invoked **manually** (`rebalance` arg), show the proposed before→after table
+   first and apply on the user's go. Writes use the {{ odoo_channel_noun }}'s `write` with the
+   quiet context `{"mail_create_nolog": true, "mail_create_nosubscribe": true,
+   "mail_auto_subscribe_no_notify": true, "tracking_disable": true}`
+   (`date_deadline` is tracked).
+8. **Scope guard — never exceed:** only the user's **own** open assigned tasks
+   (`user_ids` contains the resolved uid, {% if v16 %}`is_closed = false`{% else %}`state` not `1_done` / `1_canceled`{% endif %}); only the
+   {{ written_fields }} fields; never another person's tasks, never any other
+   field, never closed tasks. Report each change as `<{{ ticket_prefix }} key> <name>:
+{% if task_timeline %}
+   <old planned_date_end> → <new planned_date_end>` (the Planned Dates window),
+   followed by `, Deadline <old> → <new>` when the Deadline moves with it.
+{% else %}
+   <old date_deadline> → <new date_deadline>`.
+{% endif %}
+
+## Write rules
+
+- Odoo: **list** and **send** are read-only — only `search_read` /
+  `fields_get`. The **single** write path is **rebalance**, and only within its
+  scope guard (rebalance step 8): {{ written_fields }} on the user's **own**
+  open assigned tasks, via `write` with the quiet + `tracking_disable`
+  context (`execute` only as the `odoo-tickets` fallback). Nothing else here writes.
+- Teams: **always English** (regardless of conversation language); exactly one
+  message per explicit go, to the identity record's chat only. Shaping and sending
+  follow the `teams-message` skill (`bodyType: "html"`, named links, read-back
+  check).
+

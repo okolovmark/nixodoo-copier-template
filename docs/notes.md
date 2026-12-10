@@ -22,17 +22,17 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   (PreToolUse, rendered only then) refuses an Odoo write (`create`, `write`, `unlink`, `execute`,
   `message_post`, `begin_upload` whose input has a `model`) through any other MCP server. Corpus:
   `python3 tests/test_guard_odoo_mcp.py` (needs jinja2).
-- With kb, the developer's Odoo identity (login, uid, partner, default project, stage ids, chats)
+- The developer's Odoo identity (login, uid, partner, default project, stage ids, chats)
   is the kb record `user_identity_<project_name, - as _>` in the project's own scope. kb is
   user-level and a slug is unique on the machine, so the global `user_identity` the skills once
   read was another company's identity in a second project. The kb SessionStart hook prints one
   line naming the `kb add --kind reference --slug …` that creates it while it is missing. A
   project that had the global record copies it over: `kb show user_identity`, then that `kb add`
   with the body.
-- With the worktree-env skill (Claude Code and a custom addons repo), development runs no main
-  Odoo, no nginx and no main database: `setup-dev` skips `setup-prod`/`setup-test`, the
-  `dev-server` profile carries no nginx, and `download-backup` without an `odoo.conf` only
-  fetches the dump. A session's websocket works on its own port (`workers = 0`).
+- Development runs in worktree envs only: no main Odoo, no nginx and no main database on a
+  developer machine (ADR 0006). `setup-dev` runs no `setup-prod`/`setup-test`, the `dev-server`
+  profile carries no nginx, and `download-backup` without an `odoo.conf` only fetches the dump. A
+  session's websocket works on its own port (`workers = 0`).
 - The `find-code` skill ships `lsp.py`, a daemon/CLI over
   [odoo-ls](https://github.com/odoo/odoo-ls) reading the generated `odools.toml`. Install
   the server once with `python3 .claude/skills/find-code/lsp.py bump <version>` (use
@@ -68,14 +68,14 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   raised (`state=failed`) when the deploy broke prod, and never broken by the
   skill on its own. `prod-deploy-modules.sh` refuses to run without it.
   Corpus: `python3 tests/test_prod_deploy_lock.py`.
-- `nudge-kb-truncation.py` (PreToolUse, rendered with `use_kb`) refuses a Bash command that
+- `nudge-kb-truncation.py` (PreToolUse) refuses a Bash command that
   reads kb through a truncating filter: `head`, `tail`, `cut -c`, a `sed -n` range, an
   `awk NR` filter, `grep -m`, `less`. Unlike the find-code nudge it has no session budget
   and re-running does not make it pass, because a dropped sentence leaves no trace. Read
   the record whole or send it to a file; `kb log` and `kb service logs` are exempt as
   journals; `# truncation-ok` in the command is the deliberate escape. `KB_TRUNCATION_GUARD=0`
   disables it. Corpus: `python3 tests/test_kb_truncation_nudge.py`.
-- `guard-kb-task.py` (PreToolUse, rendered with `use_kb`) refuses `kb add` of a task (no
+- `guard-kb-task.py` (PreToolUse) refuses `kb add` of a task (no
   `--kind`, or `--kind task`) unless the command carries `# user-picked-kb`. Work outside the
   task at hand is asked about first, per item: here, a kb task, a ticket, or skip. Filing
   every finding unasked cost 65 archived tasks in one day (2026-10-28), 22 from a single
@@ -90,8 +90,8 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   The generated README carries the caps and the capped `systemd-run` pack under
   [Entire and git auto-gc](../template/README.md.jinja).
 - A worktree session's `odoo.conf` is written by `wt-start.sh`, not by `create-odoo-config`,
-  so it follows the answers on its own: `queue_job` in `server_wide_modules` only with
-  `use_queue_job`, `gevent_port` from Odoo 17 (`longpolling_port` before), the database role
+  so it follows the answers on its own: `queue_job` in `server_wide_modules` and its channels,
+  `gevent_port` on Odoo 20 (`longpolling_port` on 16), the database role
   from `db_user` / `db_password`. Reports read the `report.url` system parameter, not any
   config option, so `wt-start` pins it to the session's own `http://127.0.0.1:<port>`; without
   it a session on a restored production dump renders reports against the dump's

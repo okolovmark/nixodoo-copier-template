@@ -44,8 +44,8 @@ sudo systemctl restart nix-daemon
 
 ### Tools
 
-git 2.31 or later comes from your system (`git --version`){% if use_agent_layer and use_claude_code %}, Claude Code from its own installer
-(below){% endif %}. The other tools a developer runs here come from one Nix profile, shared by
+git 2.31 or later comes from your system (`git --version`), Claude Code from its own installer
+(below). The other tools a developer runs here come from one Nix profile, shared by
 every project generated from the template on this machine: uv and uvx, copier, node, npm and npx,
 gh, pre-commit, ccze and entire, one pinned version each. Odoo, ruff and the Postgres client come
 with this project's own `dev-server` profile (Quick Setup below). The test and production servers
@@ -66,7 +66,7 @@ The profile comes before the system's own directories (`/usr/bin`), so its tools
 copies installed there. `~/.local/bin` comes before the profile: Ubuntu's default `~/.profile`
 puts it in front, and so does uv's installer. A uv or entire there keeps running instead of the
 profile's, and `bootstrap-deps` locks with that uv. Earlier versions of this README installed
-{% if use_agent_layer and use_entire %}both{% else %}uv{% endif %} there; Updating From The Template says how to clear {% if use_agent_layer and use_entire %}them{% else %}it{% endif %} out.
+{% if use_entire %}both{% else %}uv{% endif %} there; Updating From The Template says how to clear {% if use_entire %}them{% else %}it{% endif %} out.
 
 **Optionally, install only the tools you lack.** When a tool of the profile takes over from a copy
 you already have, what that copy was set up with stops applying: a `gh` wrapped to supply your
@@ -83,7 +83,6 @@ machine that has none of these tools yet, the whole profile is the simpler choic
 
 `npm install -g` cannot write into the profile; give npm a prefix of your own first
 (`npm config set prefix ~/.local`).
-{% if dev_in_worktrees %}
 
 **The session browser** that `wt-browser.sh` drives (the pinned playwright-cli and the ffmpeg it
 records with; Chrome is the system's), with Mailpit, the mailbox session envs send their mail
@@ -96,10 +95,7 @@ nix profile add github:okolovmark/nixodoo-copier-template#session-browser
 ```
 
 `nix profile upgrade --refresh session-browser` moves it to the version the template pins now.
-{% endif %}
 
-{% if use_agent_layer %}
-{% if use_claude_code %}
 ### Claude Code
 
 Claude Code is not in the tools profile: install it as
@@ -124,14 +120,13 @@ The claude.ai Odoo connector is not used here, though every session carries it: 
 signed in to another company's Odoo, and the `guard-odoo-mcp.py` hook refuses an Odoo write
 (`create`, `write`, `unlink`, `execute`, `message_post`, `begin_upload` naming a model)
 through any MCP server but `{{ odoo_mcp_server }}`.
-{% elif tickets_mcp == 'odoo' %}
+{% else %}
 Production Odoo is reached through the claude.ai Odoo connector, which each
 developer connects in claude.ai settings with their own account; nothing in the
 project holds a prod credential.
 {% endif %}
-{% endif %}
 
-{% if use_kb %}Claude's persistent memory for this project lives in
+Claude's persistent memory for this project lives in
 [kb](https://github.com/okolovmark/kb): records, tasks and one record per session, in Neo4j.
 The SessionStart hook opens the session and prints the pinned rules and a one-line standup count;
 `kb today` and `kb index` list the rest. kb is user-level:
@@ -147,10 +142,6 @@ It installs `github:okolovmark/kb` into your user profile when kb is missing. Th
 own `kb-setup`, which starts the `neo4j-kb` user service (about 1.4 GB of RAM) and puts kb's Claude
 Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
 `{{ project_name }}` with `kb scope add`, so records made here land in it and `.kb/tags.toml` is read.
-{% if adr_mode in ['git', 'kb'] %}
-Then `kb scope adr` gives the scope the key prefix of its decision records, `{{ adr_key_prefix }}-ADR-<n>`{% if adr_mode == 'git' %},
-as the git source kb reads `docs/adr` from on the default branch{% endif %}.
-{% endif %}
 `kb scope glossary` makes this checkout the source of the scope's glossary: `kb sync git`, which the
 session start runs, reads `CONTEXT.md` on the default branch into one read-only kb record per term.
 It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
@@ -160,13 +151,6 @@ A markdown memory from before kb (`state.md`, `nodes/`, `journal/` in Claude's m
 this project) is imported once with `kb migrate state`, then `nodes`, then `journal`, each with
 `--scope {{ project_name }}` and a `--dry-run` first: the
 [migration guide](https://github.com/okolovmark/kb/blob/main/docs/migration.md).
-{% elif use_claude_code %}Initialize Claude's persistent per-project memory once (index, journal, state,
-bootstrap questions — see `.claude/memory-template/README.md`):
-
-```bash
-bash .claude/memory-template/scripts/init-memory.sh
-```
-{% endif %}
 
 {% if use_entire %}
 ### Entire
@@ -186,7 +170,7 @@ RSS and ~600 % CPU, which OOM-killed the editor whose git call had launched it. 
 with the editor, nothing gets packed, and the next editor start repeats it from scratch.
 
 Bound the repack and keep it out of the editor's process tree, in every checkout entire
-records{% if custom_repo_name %} — with `src/{{ custom_repo_name }}` nested, that is two{% endif %}:
+records — with `src/{{ custom_repo_name }}` nested, that is two:
 
 ```bash
 git config maintenance.auto false     # no repack inside an editor's own git call
@@ -215,7 +199,6 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 2 packs, `git fsck --connectivity-only` clean, every `refs/entire/*` intact.
 
 {% endif %}
-{% endif %}
 ## Project Structure
 
 ```text
@@ -223,11 +206,7 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 ├── .aws/               # AWS credentials (for backups)
 {% endif %}
 ├── .local/             # Filestore, sessions, addons symlinks
-{% if dev_in_worktrees %}
 ├── .nginx/             # Nginx configuration files (test server)
-{% else %}
-├── .nginx/             # Nginx configuration files
-{% endif %}
 ├── .postgres/          # PostgreSQL data and logs
 {% if prod_ssh_host %}
 ├── .ssh/               # SSH keys for server access
@@ -235,19 +214,10 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 {% if editor == 'vscode' %}
 ├── .vscode/            # VSCode settings
 {% endif %}
-{% if dev_in_worktrees %}
 ├── .worktrees/         # Worktree envs: <slug>/ the addons checkout, _env/<slug>/ its odoo.conf, data and log
-{% endif %}
-{% if use_agent_layer %}
 ├── odools.toml         # OdooLS language-server config (find-code's LSP client)
-{% endif %}
-{% if dev_in_worktrees %}
 ├── odoo.conf           # Odoo configuration file (test and production servers, generated)
 ├── odoo.log            # Odoo logs of a server (rotated daily)
-{% else %}
-├── odoo.conf           # Odoo configuration file (generated)
-├── odoo.log            # Odoo logs (rotated daily)
-{% endif %}
 {% if backup_s3_bucket %}
 ├── backup/             # Database backup
 {% endif %}
@@ -274,19 +244,13 @@ The `.env` file contains these default values:
 | `PGPASSWORD` | {{ db_password }} | PostgreSQL password |
 | `PGDATABASE` | {{ db_name }} | Default database name |
 | `ODOO_HTTP_PORT` | {{ odoo_http_port }} | Odoo HTTP port |
-| `ODOO_GEVENT_PORT` | {{ odoo_gevent_port }} | Odoo {% if odoo_major | int >= 17 %}gevent websocket{% else %}longpolling{% endif %} port |
+| `ODOO_GEVENT_PORT` | {{ odoo_gevent_port }} | Odoo {% if odoo_version == '20.0' %}gevent websocket{% else %}longpolling{% endif %} port |
 | `ODOO_NGINX_PORT` | {{ nginx_port }} | Nginx proxy port |
 | `EDITOR` | nano | Preferred text editor |
-{% if tickets_mcp == 'odoo' and not use_kb %}
-| `ODOO_URL_PROD` | {{ odoo_prod_url }} | Production Odoo, read by the standup hook |
-| `ODOO_DATABASE_PROD` | | Production database |
-| `ODOO_USERNAME_PROD` | | Your own production login |
-| `ODOO_PASSWORD_PROD` | | Your own API key (Preferences → Account Security) |
-{% endif %}
 
 ### Secrets of the Odoo service
 
-`.odoo.env` in the project root (not in git, `chmod 600`) holds the `KEY=value` lines only Odoo reads, such as an API key a module takes from its environment. {% if dev_in_worktrees %}`odoo{{ service_suffix }}.service` on a server and every session's `odoo{{ dev_service_suffix }}-wt@` unit{% else %}`odoo{{ service_suffix }}.service` on a server and `odoo{{ dev_service_suffix }}.service` on a developer machine{% endif %} read it at start: restart after a change. Without the file they start as before. The psql wrappers and the setup scripts read `.env`, never this file.
+`.odoo.env` in the project root (not in git, `chmod 600`) holds the `KEY=value` lines only Odoo reads, such as an API key a module takes from its environment. `odoo{{ service_suffix }}.service` on a server and every session's `odoo{{ dev_service_suffix }}-wt@` unit read it at start: restart after a change. Without the file they start as before. The psql wrappers and the setup scripts read `.env`, never this file.
 
 ### Configuration Files
 
@@ -302,7 +266,7 @@ ENV:
 # Simple format — tracks the branch from ENV.ODOO_VERSION:
 queue:
   - "queue_job"
-{% if odoo_major | int <= 18 %}
+{% if odoo_version == '16.0' %}
   - "queue_job_cron"
 {% endif %}
 
@@ -368,7 +332,6 @@ systemctl --user restart odoo{{ service_suffix }}.service
 
 ## Local Server
 
-{% if dev_in_worktrees %}
 ### Quick Setup For Development
 
 There is no main Odoo, no Nginx and no main database in development: every pipeline
@@ -449,127 +412,6 @@ welcome-message
 - **A worktree env:** `http://wt_<slug>_<MMDDYY>.localhost:<port>/web` — the database, named after the day of
   its dump, is the subdomain; `http://wt_<slug>_<MMDDYY>.<user>.localhost:<port>` is a second login side by side.
 
-{% else %}
-### Quick Setup For Development
-
-This will:
-
-1. Create `.env` file with configuration
-1. Clone/update all repositories
-1. Generate Odoo configuration
-1. Initialize PostgreSQL database
-{% if prod_ssh_host %}
-1. Setup SSH access for servers
-{% endif %}
-{% if backup_s3_bucket %}
-1. Configure AWS credentials
-{% endif %}
-1. Create Nginx configuration
-{% if editor == 'vscode' %}
-1. Create VSCode settings
-{% endif %}
-
-```bash
-cd {{ project_name }}
-
-# Run full setup
-nix run .#setup-dev
-
-# INSTALL PERMANENTLY TO YOUR SYSTEM
-mkdir -p ~/.local/state/nix/profiles && nix profile add {{ dev_nix_profile_flag }}.#dev-server
-
-# Odoo, Postgres and Nginx services + log rotation
-systemctl --user enable odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service odoo{{ dev_service_suffix }}-logrotate.timer
-systemctl --user start odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service odoo{{ dev_service_suffix }}-logrotate.timer
-systemctl --user restart odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
-systemctl --user stop odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
-systemctl --user status odoo{{ dev_service_suffix }}.service postgres{{ dev_service_suffix }}.service nginx{{ dev_service_suffix }}.service
-
-# Logs:
-tail -f ${{ project_dir_var }}/.postgres/log/postgresql.log | ccze -A
-journalctl --user -u odoo{{ dev_service_suffix }}.service -f | ccze -A
-tail -f ${{ project_dir_var }}/odoo.log | ccze -A
-journalctl --user -u nginx{{ dev_service_suffix }}.service -f | ccze -A
-
-# Odoo update module:
-{{ dev_odoo_cmd }} -c ${{ project_dir_var }}/odoo.conf -u module_name --workers 0 --stop-after-init --logfile=
-
-# Odoo shell:
-{{ dev_odoo_cmd }} shell -c ${{ project_dir_var }}/odoo.conf --workers 0 --stop-after-init
-{% if prod_ssh_host %}
-
-# Connect to remote servers:
-{% if test_ssh_hosts %}
-test-server <alias>     # one of: {{ test_ssh_hosts | join(', ') }}
-{% endif %}
-prod-server
-{% endif %}
-{% if backup_s3_bucket %}
-
-# Download and restore production backup with name from .env file
-nix run .#download-backup
-# Or with custom database name:
-nix run .#download-backup -- dbname
-# Or skip download and use existing backup:
-nix run .#download-backup -- dbname --skip-download
-{% endif %}
-
-# help message with all commands and URLs:
-welcome-message
-```
-
-### Step-by-Step Setup For Development
-
-If you prefer manual control, run each step separately (useful if you want reinstall some part, for that you need just delete related folder, e.g. `.postgres` for database):
-
-{% set ns = namespace(step=0) %}
-```bash
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create .env file (interactive prompts for ports, credentials)
-nix run .#create-env
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Clone/update all repositories, and relink addons to .local/share/Odoo/addons/{{ odoo_version }}
-nix run .#update-repos
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create Odoo configuration (odoo.conf)
-nix run .#create-odoo-config
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create PostgreSQL environment
-nix run .#setup-postgres
-{% if prod_ssh_host %}
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Setup SSH keys for server access
-nix run .#setup-ssh-access
-{% endif %}
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create Nginx configuration and its systemd service
-nix run .#create-nginx-config
-nix run .#create-nginx-service
-{% if backup_s3_bucket %}
-
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create AWS credentials (for backups)
-nix run .#create-aws-config
-{% endif %}
-
-{% if editor == 'vscode' %}
-{% set ns.step = ns.step + 1 %}
-# {{ ns.step }}. Create VSCode settings
-nix run .#create-vscode-settings
-{% endif %}
-```
-
-### Development URLs
-
-- **Odoo Direct:** <http://localhost:{{ odoo_http_port }}>
-- **Odoo via Nginx:** <http://localhost:{{ nginx_port }}>
-
-{% endif %}
 ## Test Server
 
 For test server deployment with nginx and systemd service:
@@ -715,9 +557,9 @@ On a machine that already ran `migrate-dev-suffix` (Moving to the developer name
 dev-server lives in `~/{{ dev_nix_profile_rel }}`: upgrade it there, `nix profile upgrade {{ dev_nix_profile_flag }}dev-server`.
 Otherwise run these steps first, then that move.
 
-{% set by_hand = "uv,uvx,entire,git-remote-entire" if use_agent_layer and use_entire else "uv,uvx" %}
+{% set by_hand = "uv,uvx,entire,git-remote-entire" if use_entire else "uv,uvx" %}
 Before v0.127.0 this project's `dev-server` profile carried uv, git, ccze and pre-commit, and
-this README had {% if use_agent_layer and use_entire %}uv and entire{% else %}uv{% endif %} installed by hand into `~/.local/bin`. Once the update is in the
+this README had {% if use_entire %}uv and entire{% else %}uv{% endif %} installed by hand into `~/.local/bin`. Once the update is in the
 checkout, on each developer machine:
 
 ```bash
@@ -739,7 +581,6 @@ purpose, remove it, so the profile's tool runs and `bootstrap-deps` locks with t
 rm -f ~/.local/bin/{{ "{" }}{{ by_hand }}{{ "}" }}
 hash -r
 ```
-{% if dev_in_worktrees %}
 
 ### Moving the session browser (from a release before v0.128.0)
 
@@ -760,13 +601,12 @@ nix profile add github:okolovmark/nixodoo-copier-template#session-browser
 ```
 
 One installed package serves every project on the machine.
-{% endif %}
 
 ### Moving to the developer names (dev_service_suffix)
 
 A developer machine runs its own units and profile, never the server's: the dev-server package in
-`~/{{ dev_nix_profile_rel }}`, `postgres{{ dev_service_suffix }}.service`{% if dev_in_worktrees %} and the session units
-`odoo{{ dev_service_suffix }}-wt@<slug>.service`{% else %}, `odoo{{ dev_service_suffix }}.service` and `nginx{{ dev_service_suffix }}.service`{% endif %}. A machine set up before that runs the server's names
+`~/{{ dev_nix_profile_rel }}`, `postgres{{ dev_service_suffix }}.service` and the session units
+`odoo{{ dev_service_suffix }}-wt@<slug>.service`. A machine set up before that runs the server's names
 (`postgres{{ service_suffix }}.service`, the package in `~/{{ nix_profile_rel }}`). Once the update is in the checkout, on each
 developer machine (and on each shared test server that runs session envs):
 
@@ -775,8 +615,8 @@ nix run .#migrate-dev-suffix
 ```
 
 It installs the package into the project's profile, renames the units for the same cluster, port
-and data{% if dev_in_worktrees %}, restarts the sessions that were running under their new name{% endif %}, points `odools.toml`{% if editor == 'vscode' %} and
+and data, restarts the sessions that were running under their new name, points `odools.toml`{% if editor == 'vscode' %} and
 `.vscode/settings.json`{% endif %} at the new profile's python, and only then removes dev-server from the old profile.
 A run that stops halfway is finished by the next one; a run with nothing left to do changes nothing.
-{% if dev_in_worktrees %}Until it has run, the worktree-env scripts refuse to start (exit 6), so no session runs twice.{% endif %} `odoo`, `psql` and `ruff` are no longer
+Until it has run, the worktree-env scripts refuse to start (exit 6), so no session runs twice. `odoo`, `psql` and `ruff` are no longer
 on PATH from the old profile: the generated commands call `{{ dev_odoo_cmd }}`.

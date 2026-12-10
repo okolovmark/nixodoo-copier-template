@@ -1,42 +1,68 @@
 # Every question copier asks
 
-Defaults in the table; anything you leave empty turns its feature off. See [the README](../README.md#the-choices-that-matter) for the ones worth thinking about.
+Defaults in the table; anything you leave empty turns its feature off, except `custom_repo_pattern` and `odoo_prod_url`, which every project answers. See [the README](../README.md#the-choices-that-matter) for the ones worth thinking about, and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md) for what every project gets without a question.
 
 | Question | Default |
 |---|---|
 | `project_name` | `odoo-dev-env` |
-| `odoo_version` | `20.0` (16.0–20.0) |
-| `python_version` | per Odoo version (16→3.10, 17→3.11, 18/19/20→3.12; 20 refuses < 3.12) |
-| `postgres_version` | 15 for Odoo ≤17, 17 for 18+ (20 needs ≥ 16) |
+| `odoo_version` | `20.0` (16.0 or 20.0, the branches of okolovmark/nixodoo-addons) |
+| `python_version` | per Odoo version (16→3.10, 20→3.12; 20 refuses < 3.12) |
+| `postgres_version` | 15 for Odoo 16, 17 for 20 (20 needs ≥ 16) |
 | ports (http / gevent / nginx / postgres) | derived from the Odoo major (`16.0` → 1669/1672/16069/16432) |
 | `db_name` / `db_user` / `db_password` | `develop` / `odoo` / `odoo` |
 | `project_dir_var` (project-root env var; make unique to run two projects on one Odoo version) | `ODOO<major>_PROJECT_DIR` |
-| `service_suffix` (systemd unit + nix profile suffix on a test or production server; set e.g. `-19` so a second generated project can coexist on one box — `odoo-19.service`, own profile `~/.local/state/nix/profiles/<project>`) | empty = classic names + `~/.nix-profile` |
+| `service_suffix` (systemd unit + nix profile suffix on a test or production server; set e.g. `-20` so a second generated project can coexist on one box — `odoo-20.service`, own profile `~/.local/state/nix/profiles/<project>`) | empty = classic names + `~/.nix-profile` |
 | `dev_service_suffix` (never empty: the unit suffix on a developer machine — `postgres<sfx>.service`, `odoo<sfx>-wt@.service` — whose dev-server always lives in its own profile `~/.local/state/nix/profiles/<project>`, never on PATH; setup refuses a suffix another project's units already hold) | `service_suffix`, else `-` and the first word of `project_name` |
-| `use_queue_job` | `false` |
-| `queue_job_channels` (asked with `use_queue_job`: `[queue_job] channels` of every odoo.conf the project writes, e.g. `root:3,root.ai_help:2`) | `root:3` |
-| `editor` | `none` (or `vscode` → settings generator; `odools.toml` ships with `use_claude_code`) |
+| `queue_job_channels` (`[queue_job] channels` of every odoo.conf the project writes, e.g. `root:3,root.ai_help:2`; OCA `queue_job` is always wired in) | `root:3` |
+| `editor` | `none` (or `vscode` → settings generator; `odools.toml` always ships) |
 | `default_repo_pattern` | `https://github.com/OCA/{}.git` |
-| `custom_repo_pattern` / `custom_repo_name` | empty → no custom addons repo |
-| `use_claude_code` | `true` — CLAUDE.md, hooks, skills, agents, MCP config |
+| `custom_repo_pattern` / `custom_repo_name` (the project's own addons repo, developed in worktree envs) | required / `<project_name>-addons` |
 | `module_prefix` / `ticket_prefix` | first word of project name / `TASK` |
 | `status_mcp` | `none` (or `teams` → my-status + teams-message skills + bootstrap questions; Teams write goes through the claude.ai Microsoft 365 connector) |
-| `tickets_mcp` | `none` (or `odoo` → odoo-tickets skill, ticket links, `ODOO_*_PROD` in `.env`) |
-| `odoo_prod_url` | asked when `tickets_mcp=odoo` |
-| `odoo_mcp_server` (asked when `tickets_mcp=odoo`: the name of a local Odoo MCP server, [odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp), each developer registers for this checkout at Claude Code local scope, e.g. `shop-odoo`; set it when the claude.ai Odoo connector on the machine is signed in to another company's Odoo. The skills then name its tools (`mcp__<server>__…`), connect it first and check that `connect`'s result names the host of `odoo_prod_url` before any write, attach files through its `begin_upload`, and never use the connector; `guard-odoo-mcp.py` refuses `create`, `write`, `unlink`, `execute`, `message_post` or `begin_upload` with a `model` through any other MCP server) | empty → the claude.ai Odoo connector |
+| `odoo_prod_url` (the production Odoo the tickets and decision records live in; ticket links, a task by its key at `/tasks/<key>`) | required |
+| `odoo_mcp_server` (the name of a local Odoo MCP server, [odoo-fast-mcp](https://github.com/okolovmark/odoo-fast-mcp), each developer registers for this checkout at Claude Code local scope, e.g. `shop-odoo`; set it when the claude.ai Odoo connector on the machine is signed in to another company's Odoo. The skills then name its tools (`mcp__<server>__…`), connect it first and check that `connect`'s result names the host of `odoo_prod_url` before any write, attach files through its `begin_upload`, and never use the connector; `guard-odoo-mcp.py` refuses `create`, `write`, `unlink`, `execute`, `message_post` or `begin_upload` with a `model` through any other MCP server) | empty → the claude.ai Odoo connector |
 | `odoo_mcp_profile` (asked with `odoo_mcp_server`: the skills call `connect(env_profile="<profile>")`, so odoo-fast-mcp reads `ODOO_URL_<PROFILE>`, `ODOO_DATABASE_<PROFILE>`, `ODOO_USERNAME_<PROFILE>`, `ODOO_PASSWORD_<PROFILE>` from its own environment; `default` reads the unsuffixed `ODOO_*`) | `prod` |
-| `task_keys` (prod Odoo gives every task a `key` like PROJ-123, from project_ai_driven 16.0.2.17.0 or later (16.0 branch; 20.0 with its port) or from OCA project_key; `task_key_route` is asked only then) | `false` → a task's reference is `<ticket_prefix>-<id>`, looked up by its record id |
-| `task_ai_driven` (prod Odoo runs `project_ai_driven` from okolovmark/nixodoo-addons, which `addons.yaml` pulls on 16.0 and 20.0, its only branches; another version needs its own port: `project.task` fields `task_type`, `tshirt_estimate`, `priority_level`, `solution`, `resolution`, `pull_request_ids`, models `project.task.question`, `project.task.testcase`, `project.task.checklist.item`, `project.task.session` and `project.pull.request`; a pull request is then a record: the pipeline writes its link to the task when it opens the pull request, the deploy stamps the record merged and deployed, a task without a pull request closes with a resolution, and `task_pr_uri` changes nothing; `tshirt_estimate` (Size) is computed from the hours, `task_type` has no default, and a project flagged AI-driven can mark stages a task enters only with a `task_type` and hours above zero; a test case's result is its `state` (`not_run`, `passed`, `failed`, `waiting`, `not_applicable`) with who verified it, when and how, which needs `project_ai_driven` 16.0.2.5.0 or later; the checklist is `project.task.checklist.item` (task field `checklist_item_ids`), which needs 16.0.2.6.0 or later; clarifying questions are `project.task.question` rows (task field `question_ids`), which need 16.0.2.7.0 or later; an internal note opening with a bold category carries it in `mail.message` `note_category`, which needs 16.0.2.8.0 or later; the installed modules a task touches are its `module_ids`, filled from its pull requests' files on tasks of the one project flagged `develops_this_odoo`, which need 16.0.2.10.0 or later; the agent sessions that worked on a task are `project.task.session` rows (task field `session_ids`), which need 16.0.2.12.0 or later; pasted images of task texts become attachments of the task with 16.0.2.13.0 or later; the task's Markdown brief (`project.task` `brief`, one read) needs 16.0.2.14.0 or later; 16.0.2.15.0 or later has no test case `passed` flag and refuses the old state values: on the 20.0 branch the test case results, the checklist item, the question rows and `note_category` need 20.0.2.8.1 or later, `module_ids` 20.0.2.10.0, `session_ids` 20.0.2.12.0, the images 20.0.2.13.0 (there an image belongs to the record holding the text), the brief 20.0.2.14.0, and 20.0.2.15.0 has no `passed` flag; the UAT users of a task (`uat_user_ids`) need 16.0.2.16.0 or 20.0.2.16.0 or later; on 16.0 a task's Actual Hours (`actual_hours`, required to enter the stages a project lists under Stages Requiring Actual Hours) and the Estimate Coefficient its estimate applied (`estimate_coefficient`, measured on similar closed tasks by `project.task` `get_estimate_coefficient`) keep the estimate's calibration in Odoo and need 16.0.2.31.0 or later (an empty coefficient for an estimate not priced from the anchors, and both in the task brief, 16.0.2.32.0); on 20.0, not ported yet, the estimate keeps its calibration table) | `false` → the ticket skills never read them; clarifying Q&A, the technical solution and test cases go to internal notes; no checklist; pull requests as `task_pr_uri` says |
-| `project_member_access` (with `task_ai_driven`: prod Odoo runs `project_member_access` from okolovmark/nixodoo-addons: a project's Access mode, Standard, Public or Private, and members with a role, Reader, Contributor, Editor or Admin; needs `project_ai_driven` 16.0.2.16.0 or 20.0.2.16.0 or later; `true` → `addons.yaml` lists it next to `project_ai_driven` on 16.0 and 20.0) | `false` → the module is not pulled |
-| `use_team_dashboard` (the Team Dashboard: `addons.yaml` pulls `project_team_dashboard` from okolovmark/nixodoo-addons, on top of `project_ai_driven` and `hr_timesheet`; asked with `task_ai_driven` on 16.0 and 20.0: Project > Team Dashboard by project, manager or department, a multi-project Gantt chart with sub-tasks, dependency lags, baselines and an Excel export, Project > Backlog, the In Progress / Backlog stage flags; it declares `planned_date_start` / `planned_date_end` under OCA project_timeline's names without needing it, rolls them up from sub-tasks (`is_planned_from_subtasks`), and in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, on 20.0 the planned end itself), and a Deadline set by hand stays until the next change; `task_timeline` is then yes and not asked, and on 16.0 `addons.yaml` also lists the glue `project_team_dashboard_timeline`, which installs itself where OCA project_timeline is installed too (none on 20.0: OCA project_timeline has no 20.0 version)) | `false` → the ticket skills read `is_planned_from_subtasks` only where `fields_get` lists it |
-| `use_support_request` (the header Support item: `addons.yaml` pulls `project_support_request` from okolovmark/nixodoo-addons, on top of `project_ai_driven`; asked with `task_ai_driven` on 16.0 and 20.0: every internal user files a request, a title and a task type, as a task of the project flagged `develops_this_odoo`, as its UAT user, unassigned and unestimated, and lists their open ones; that project's first unfolded stage stays out of its Stages Requiring a Type and an Estimate) | `false` → no Support item |
-| `use_timesheet_systray` (the header Timelog timer: `addons.yaml` pulls `project_timesheet_systray` from okolovmark/nixodoo-addons and OCA `project_timesheet_time_control` from the OCA `project` repo; asked with `task_ai_driven` on 16.0 only; the OCA entry is a document of its own, so a project that already lists the `project` repo keeps its entry) | `false` → no Timelog item |
+| `use_team_dashboard` (the Team Dashboard: `addons.yaml` pulls `project_team_dashboard` from okolovmark/nixodoo-addons, on top of `project_ai_driven` and `hr_timesheet`: Project > Team Dashboard by project, manager or department, a multi-project Gantt chart with sub-tasks, dependency lags, baselines and an Excel export, Project > Backlog, the In Progress / Backlog stage flags; it declares `planned_date_start` / `planned_date_end` under OCA project_timeline's names without needing it, rolls them up from sub-tasks (`is_planned_from_subtasks`), and in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, on 20.0 the planned end itself), and a Deadline set by hand stays until the next change; `task_timeline` is then yes and not asked, and on 16.0 `addons.yaml` also lists the glue `project_team_dashboard_timeline`, which installs itself where OCA project_timeline is installed too (none on 20.0: OCA project_timeline has no 20.0 version)) | `false` → the ticket skills read `is_planned_from_subtasks` only where `fields_get` lists it |
+| `use_timesheet_systray` (the header Timelog timer: `addons.yaml` pulls `project_timesheet_systray` from okolovmark/nixodoo-addons and OCA `project_timesheet_time_control` from the OCA `project` repo; asked on 16.0 only; the OCA entry is a document of its own, so a project that already lists the `project` repo keeps its entry) | `false` → no Timelog item |
 | `task_timeline` (prod Odoo runs OCA project_timeline: `planned_date_start` / `planned_date_end`; not asked with `use_team_dashboard`, which declares both: yes then, whether project_timeline runs or not) | `false` → a task is scheduled by `date_deadline` alone |
-| `task_pr_uri` (prod Odoo runs OCA project_task_pull_request: `pr_uri`, a text field required before the done stage; with `task_ai_driven` this answer changes nothing: pull requests are records there, and `pr_uri` takes a pull request link only) | `false` → a task closes by its stage move; the PR link goes to a `Progress` note |
-| `use_pipeline` | `true` (asked when a custom addons repo is set) |
-| `extra_ticket_prefixes` (more ticket prefixes the pipeline takes as task keys, e.g. a second project's) | empty → `ticket_prefix` alone (and `KB` with `use_kb`) |
-| `use_release_notes` (release notes in Odoo: `addons.yaml` pulls the `release_notes` engine from okolovmark/nixodoo-addons, and the project keeps its notes in a holder module `<module_prefix>_release_notes` of its own addons repo; a `release.note` is loaded unpublished from the `notes/<key>.html` file a PR adds; adds the `release-note` skill; asked with the pipeline and Odoo tickets, on 16.0 and 20.0 only, the engine's branches) | `false` → no `release-note` skill, no pipeline Phase 4b, no deploy Step 7.5, and a note file counts as a code change to pipeline-gates |
-| `use_kb` | `false` — SessionStart hook: `kb index` + `kb today` into every session (needs `kb` from okolovmark/kb; silent when absent); with it the pipeline takes a kb task as `KB-<id>`, and the skills read the developer's Odoo identity from the project's own record `user_identity_<project_name with _ for ->` (the hook names the `kb add` that creates it while it is missing) |
+| `extra_ticket_prefixes` (more ticket prefixes the pipeline takes as task keys, e.g. a second project's) | empty → `ticket_prefix` alone (and `KB` for a kb task) |
 | `backup_s3_bucket` | empty → no backup tooling |
 | `prod_ssh_host` (+user/url; `prod_local_ssh_host` adds a `prod-local` alias for the office-LAN address), `test_ssh_hosts` (YAML mapping alias → host, +user/port/url pattern with `{alias}`) | empty → no SSH helpers |
 | `prod_remote_project_dir` / `prod_remote_odoo_conf` / `prod_db_name` / `prod_link_addons_cmd` (where this same project sits on the box, for the deploy and prod-ops skills) | `~/<project_name>` / `<that dir>/odoo.conf` / `odoo` / `nix run .#update-repos` |
+
+## What every project gets without a question
+
+- **Claude Code**: `CLAUDE.md`, `.claude/` (skills, agents, hooks, mods) and `odools.toml`.
+- **kb**: the SessionStart hook prints `kb index` and `kb today` into every session (needs `kb` from
+  okolovmark/kb, which `nix run .#kb-setup` installs; one line says so while it is missing); the
+  pipeline takes a kb task as `KB-<id>`; the skills read the developer's Odoo identity from the
+  project's own record `user_identity_<project_name with _ for ->` (the hook names the `kb add`
+  that creates it while it is missing).
+- **Worktree envs**: every pipeline run gets its own Odoo, port and restore of the prod dump; a
+  developer machine runs no main Odoo, nginx or database.
+- **Production Odoo** runs, from okolovmark/nixodoo-addons through `addons.yaml`:
+  - `project_ai_driven`: `project.task` fields `key` (a task's key like PROJ-123, opened at
+    `/tasks/<key>`), `task_type`, `tshirt_estimate`, `priority_level`, `solution`, `resolution`,
+    `pull_request_ids`, `brief`, `uat_user_ids`, `module_ids`, `session_ids`, models
+    `project.task.question`, `project.task.testcase`, `project.task.checklist.item`,
+    `project.task.session` and `project.pull.request`. A pull request is a record: the pipeline
+    writes its link to the task when it opens it, the deploy stamps it merged and deployed, a task
+    without one closes with a resolution. A test case's result is its `state` (`not_run`,
+    `passed`, `failed`, `waiting`, `not_applicable`) with who verified it, when and how. On 16.0 a
+    task's Actual Hours and the Estimate Coefficient its estimate applied keep the estimate's
+    calibration in Odoo (16.0.2.32.0 or later); on 20.0, not ported yet, the estimate keeps its
+    calibration table. The skills need 16.0.2.32.0 or later on the 16.0 branch, and on the 20.0
+    branch 20.0.2.16.0 or later with its port of the task keys.
+  - `project_member_access`: a project's Access mode (Standard, Public or Private) and members
+    with a role (Reader, Contributor, Editor or Admin).
+  - `project_support_request`: the Support item in the header, where every internal user files a
+    request as a task of the project flagged `develops_this_odoo`, as its UAT user, unassigned and
+    unestimated; that project's first unfolded stage stays out of its Stages Requiring a Type and
+    an Estimate.
+  - `release_notes`: a `release.note` per task, loaded unpublished from the `notes/<key>.html`
+    file its PR adds to the holder module `<module_prefix>_release_notes` of the addons repo, and
+    published by its Deployed by user; the pipeline writes it after Documentation (Phase 4b), the
+    deploy stamps the deployer on it (Step 7.5).
+
+  and `project_decision_record`: the decision records, `project.decision.record`, keys
+  `<project key>-ADR-<n>` issued by Odoo, read through kb.

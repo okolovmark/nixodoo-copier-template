@@ -21,7 +21,7 @@ from pathlib import Path
 import jinja2
 
 ROOT = Path(__file__).resolve().parent.parent
-LAYER = ROOT / "template/{% if use_agent_layer %}.claude{% endif %}"
+LAYER = ROOT / "template/.claude"
 HOOK_SRC = LAYER / "hooks/{% if odoo_mcp_server %}guard-odoo-mcp.py{% endif %}.jinja"
 SETTINGS_SRC = LAYER / "settings.json.jinja"
 
@@ -120,35 +120,34 @@ def main():
 
     # settings.json: valid JSON in every combination, the guard wired only with the server, its matcher
     # covering every write tool the hook refuses and nothing the hook could not see
-    for kb in (False, True):
-        for entire in (False, True):
-            for server in ("", SERVER):
-                answers = {**ANSWERS, "use_kb": kb, "use_entire": entire, "odoo_mcp_server": server}
-                label = f"settings kb={kb} entire={entire} server={server or '-'}"
-                text = env().from_string(SETTINGS_SRC.read_text()).render(**answers)
-                try:
-                    settings = json.loads(text)
-                except ValueError as exc:
-                    check(f"{label}: valid JSON", False, str(exc))
-                    continue
-                entries = [e for e in settings["hooks"]["PreToolUse"]
-                           if any("guard-odoo-mcp.py" in h["command"] for h in e["hooks"])]
-                if not server:
-                    check(f"{label}: no guard", entries == [], entries)
-                    continue
-                check(f"{label}: one guard entry", len(entries) == 1, entries)
-                if len(entries) != 1:
-                    continue
-                entry = entries[0]
-                check(f"{label}: the command runs the hook from the project root",
-                      entry["hooks"] == [{"type": "command",
-                                          "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-odoo-mcp.py"}],
-                      entry["hooks"])
-                matcher = re.compile(entry["matcher"])
-                for _, name, tool, _ in (c for c in CASES if c[0] == "BLOCK"):
-                    check(f"{label}: the matcher reaches {name}", matcher.fullmatch(tool) is not None, tool)
-                for tool in ("Bash", "Edit", "Write", f"{CONNECTOR}__search_read", f"{CONNECTOR}__read"):
-                    check(f"{label}: the matcher leaves {tool} alone", matcher.fullmatch(tool) is None, tool)
+    for entire in (False, True):
+        for server in ("", SERVER):
+            answers = {**ANSWERS, "use_entire": entire, "odoo_mcp_server": server}
+            label = f"settings entire={entire} server={server or '-'}"
+            text = env().from_string(SETTINGS_SRC.read_text()).render(**answers)
+            try:
+                settings = json.loads(text)
+            except ValueError as exc:
+                check(f"{label}: valid JSON", False, str(exc))
+                continue
+            entries = [e for e in settings["hooks"]["PreToolUse"]
+                       if any("guard-odoo-mcp.py" in h["command"] for h in e["hooks"])]
+            if not server:
+                check(f"{label}: no guard", entries == [], entries)
+                continue
+            check(f"{label}: one guard entry", len(entries) == 1, entries)
+            if len(entries) != 1:
+                continue
+            entry = entries[0]
+            check(f"{label}: the command runs the hook from the project root",
+                  entry["hooks"] == [{"type": "command",
+                                      "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-odoo-mcp.py"}],
+                  entry["hooks"])
+            matcher = re.compile(entry["matcher"])
+            for _, name, tool, _ in (c for c in CASES if c[0] == "BLOCK"):
+                check(f"{label}: the matcher reaches {name}", matcher.fullmatch(tool) is not None, tool)
+            for tool in ("Bash", "Edit", "Write", f"{CONNECTOR}__search_read", f"{CONNECTOR}__read"):
+                check(f"{label}: the matcher leaves {tool} alone", matcher.fullmatch(tool) is None, tool)
 
     # the hook renders only with a server: copier drops a file whose name renders empty
     name = HOOK_SRC.name.removesuffix(".jinja")

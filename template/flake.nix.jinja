@@ -219,9 +219,7 @@
                     # test and development
                     # The reverse proxy is set up here and not in setup-prod:
                     # production is fronted by the deployment's own proxy
-{% if dev_in_worktrees %}
                     # (and development runs no main Odoo to proxy: worktree envs only)
-{% endif %}
                     create-nginx-config = mkScript "create-nginx-config" { };
                     create-nginx-service = mkScript "create-nginx-service" {
                         vars.NGINX_BIN = "${pkgs.nginx}/bin/nginx";
@@ -261,36 +259,23 @@
 {% if prod_ssh_host %}
                     setup-ssh-access = mkScript "setup-ssh-access" { };
 {% endif %}
-{% if use_kb %}
                     # kb (user-level): install when missing, kb-setup, register this checkout as its scope
                     kb-setup = mkScript "kb-setup" { deps = [ pkgs.git ]; };
-{% endif %}
 {% if editor == 'vscode' %}
                     create-vscode-settings = mkScript "create-vscode-settings" { };
 {% endif %}
                     # a developer machine from the server's unit names and profile to its own
                     migrate-dev-suffix = mkScript "migrate-dev-suffix" {
-                        deps = [ setup-postgres{% if not dev_in_worktrees %} create-systemd-service create-nginx-service{% endif %} ];
+                        deps = [ setup-postgres ];
                     };
                     setup-dev = mkScript "setup-dev" {
-{% if not dev_in_worktrees %}
-                        # the main Odoo and nginx units take the developer machine's names and profile
-                        vars.UNIT_SUFFIX = "{{ dev_service_suffix }}";
-                        vars.NIX_PROFILE_REL = "{{ dev_nix_profile_rel }}";
-{% endif %}
                         deps = [
-{% if dev_in_worktrees %}
                             create-env
                             set-project-dir
                             update-repos
                             setup-postgres
 {% if backup_s3_bucket %}
                             create-aws-config
-{% endif %}
-{% else %}
-                            setup-prod
-                            setup-postgres
-                            setup-test
 {% endif %}
 {% if prod_ssh_host %}
                             setup-ssh-access
@@ -313,14 +298,9 @@
                     pkgs.yq-go
                 ];
 
-{% if dev_in_worktrees %}
                 # Reverse proxy - test only: production is fronted by the
                 # deployment's own proxy, development serves each worktree env
                 # straight from its own Odoo port
-{% else %}
-                # Reverse proxy - test and development only, production is
-                # fronted by the deployment's own proxy
-{% endif %}
                 proxyTools = [ pkgs.nginx ];
 
                 # Postgres client - test and development only, where dumps are
@@ -386,9 +366,6 @@
                         POSTGRESQL_VERSION = postgresql.version;
                         PYTHON_VERSION = python.version;
                         WKHTMLTOPDF_VERSION = pkgs.wkhtmltopdf.version;
-{% if not dev_in_worktrees %}
-                        NGINX_VERSION = pkgs.nginx.version;
-{% endif %}
                     };
                 };
 
@@ -421,12 +398,8 @@
                 checks.shellcheck = pkgs.runCommand "shellcheck-scripts" { } ''
                     export LC_ALL=C.UTF-8
                     ${pkgs.shellcheck}/bin/shellcheck --severity=warning -e SC1090,SC1091 \
-{% if use_agent_layer and custom_repo_name %}
                         ${./.claude/skills/worktree-env/scripts}/*.sh \
-{% endif %}
-{% if use_agent_layer %}
                         ${./.claude/hooks}/*.sh \
-{% endif %}
                         ${./nix/scripts}/*.sh
                     touch $out
                 '';
@@ -466,7 +439,7 @@
                     # nix profile add {{ dev_nix_profile_flag }}.#dev-server / nix profile remove {{ dev_nix_profile_flag }}dev-server
                     dev-server = mkServer {
                         suffix = "dev-server";
-                        tools = productionTools{% if not dev_in_worktrees %} ++ proxyTools{% endif %} ++ dbClientTools ++ devTools;
+                        tools = productionTools ++ dbClientTools ++ devTools;
                         odoo = odooDevWrapper;
                         extraInstall = devServerExtras;
                     };

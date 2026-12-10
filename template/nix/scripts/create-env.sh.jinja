@@ -27,7 +27,7 @@ if [ ! -f .env ]; then
     read -r -p "Odoo http port (default: {{ odoo_http_port }}): " http_port
     http_port=${http_port:-{{ odoo_http_port }}}
 
-    read -r -p "Odoo {% if odoo_major | int >= 17 %}gevent{% else %}longpolling{% endif %} port (default: {{ odoo_gevent_port }}): " gevent_port
+    read -r -p "Odoo {% if odoo_version == '20.0' %}gevent{% else %}longpolling{% endif %} port (default: {{ odoo_gevent_port }}): " gevent_port
     gevent_port=${gevent_port:-{{ odoo_gevent_port }}}
 
     read -r -p "Nginx port (default: {{ nginx_port }}): " nginx_port
@@ -35,20 +35,6 @@ if [ ! -f .env ]; then
 
     read -r -p "Preferred editor (default: nano): " editor
     editor=${editor:-nano}
-{% if tickets_mcp == 'odoo' and not use_kb %}
-
-    # The standup hook reads your open tasks over JSON-RPC: your own account,
-    # ideally an API key (Odoo: Preferences -> Account Security -> New API Key)
-    read -r -p "Production Odoo URL (default: {{ odoo_prod_url }}): " odoo_url_prod
-    odoo_url_prod=${odoo_url_prod:-{{ odoo_prod_url }}}
-
-    read -r -p "Production Odoo database: " odoo_db_prod
-
-    read -r -p "Your production Odoo login: " odoo_user_prod
-
-    read -r -s -p "Your production Odoo API key: " odoo_password_prod
-    echo
-{% endif %}
 
     {
         printf "{{ project_dir_var }}=%s\n" "$PWD"
@@ -61,12 +47,6 @@ if [ ! -f .env ]; then
         printf "ODOO_GEVENT_PORT=%s\n" "$gevent_port"
         printf "ODOO_NGINX_PORT=%s\n" "$nginx_port"
         printf "EDITOR=%s\n" "$editor"
-{% if tickets_mcp == 'odoo' and not use_kb %}
-        printf "ODOO_URL_PROD=%s\n" "$odoo_url_prod"
-        printf "ODOO_DATABASE_PROD=%s\n" "$odoo_db_prod"
-        printf "ODOO_USERNAME_PROD=%s\n" "$odoo_user_prod"
-        printf "ODOO_PASSWORD_PROD=%s\n" "$odoo_password_prod"
-{% endif %}
     } > .env
     echo
     echo ".env file created successfully!"

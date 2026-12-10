@@ -29,11 +29,11 @@ ANSWERS = dict(
     project_name=OURS, odoo_version="16.0", odoo_major="16", python_version="3.10", postgres_port="16432",
     db_user="odoo", db_password="odoo", db_name="develop", odoo_http_port="1669", odoo_gevent_port="1672",
     nginx_port="16069", project_dir_var="ODOO16_PROJECT_DIR", service_suffix="", nix_profile_rel=".nix-profile",
-    nix_profile_flag="", tickets_mcp="odoo", use_kb=True, use_queue_job=True, queue_job_channels="root:1",
+    nix_profile_flag="", queue_job_channels="root:1",
     backup_s3_bucket="example-pgdump", backup_s3_region="", prod_backup_timer=True,
     prod_backup_oncalendar="*-*-* 18:30:00 UTC", editor="vscode", prod_ssh_host="203.0.113.1",
     prod_ssh_user="ubuntu", prod_local_ssh_host="", test_ssh_hosts={"test": "203.0.113.2"},
-    test_ssh_user="ubuntu", test_ssh_port=22, custom_repo_name="odoo-addons-16", dev_in_worktrees=True,
+    test_ssh_user="ubuntu", test_ssh_port=22, custom_repo_name="odoo-addons-16",
 )
 # Apps that write nothing into the directory they run in: the odoo launcher, the ssh helpers and
 # the welcome text read $<project_dir_var>; prod-backup reads odoo.conf and writes only to S3 (run
@@ -143,18 +143,17 @@ def every_app_that_writes_into_its_directory_has_the_guard():
 def another_projects_checkout_is_left_alone():
     # The 2026-12-03 run for every app: this project's script, the other project's checkout as the
     # directory. Nothing in it or in HOME may change, and no command may be called.
-    for answers in (dict(dev_in_worktrees=True), dict(dev_in_worktrees=False)):
-        with tempfile.TemporaryDirectory() as tmp:
-            s = Scratch(tmp, **answers)
-            theirs = s.checkout("ariel", THEIRS)
-            before = tree(theirs, s.home)
-            for app in GUARDED:
-                proc = s.run(app, theirs)
-                assert proc.returncode == 1 and proc.stdout == "", (app, proc.stdout + proc.stderr)
-                assert proc.stderr == (f"{app}: {theirs} is the {THEIRS} checkout, not the {OURS} checkout;"
-                                       f" run it from the {OURS} checkout\n"), (app, proc.stderr)
-                assert s.calls() == [], (app, s.calls())
-                assert tree(theirs, s.home) == before, app
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Scratch(tmp)
+        theirs = s.checkout("ariel", THEIRS)
+        before = tree(theirs, s.home)
+        for app in GUARDED:
+            proc = s.run(app, theirs)
+            assert proc.returncode == 1 and proc.stdout == "", (app, proc.stdout + proc.stderr)
+            assert proc.stderr == (f"{app}: {theirs} is the {THEIRS} checkout, not the {OURS} checkout;"
+                                   f" run it from the {OURS} checkout\n"), (app, proc.stderr)
+            assert s.calls() == [], (app, s.calls())
+            assert tree(theirs, s.home) == before, app
 
 
 @case
