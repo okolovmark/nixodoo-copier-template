@@ -93,11 +93,12 @@ src/
 
 ## Demo video
 
-A demo of a change is a scripted recording on a session env: `wt-browser.sh <slug> record <scenario.js> <KEY>`{% if use_pipeline %} (pipeline skill, Phase 5;{% else %} ({% endif %} worktree-env skill, "Recording a demo").
+A demo of a change is a recorded scenario test on a session env: a scripted black-box run of the task's UI test cases, each expected result checked where the user sees it. `wt-browser.sh <slug> record <scenario.js> <KEY>`{% if use_pipeline %} (pipeline skill, Phase 5;{% else %} ({% endif %} worktree-env skill, "Recording a demo").
 
-- It runs as a user who holds the role the test case names, never as admin unless the case is about admin settings
-- It opens with a title card (task key and title, the role, "test copy") and carries English captions for a non-technical audience
-- File: `<task-key>_demo.mp4` (H.264, 1280x720, 25 fps, under 90 s)
+- It runs as a user who holds the role the test case names, never as admin unless the case is about admin settings; two roles play side by side (`--with <label>`)
+- It opens with a title card (task key and title, "test copy") and a program card (why, who, the steps with their expected results), checks every step on screen or in the recipient's mailbox (Mailpit), ends with the summary (each step, expected against what was on screen, "N of N expectations met"), and carries English captions for a non-technical audience
+- A check that fails stops the take: the change goes back for a fix, the failed take goes nowhere
+- File: `<task-key>_demo.mp4` (H.264, 25 fps, 1280x720 or 1920x1080 side by side, under 3 min)
 - It goes to the task it demonstrates{% if tickets_mcp == 'odoo' %} as an attachment with an internal note{% if use_release_notes and prod_ssh_host %}, and the deploy copies it onto the task's release note{% endif %}{% endif %}{% if status_mcp == 'teams' %}; Teams gets a link to the task{% endif %}. Never to a GitHub PR: the frames show data of the production copy{% endif %}
 {% if dev_in_worktrees and not use_kb %}
 

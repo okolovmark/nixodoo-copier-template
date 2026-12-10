@@ -29,7 +29,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   targets, find-usages, model inheritance maps), a debug recipe,
   isolated worktree envs, each with its own headless browser (`wt-browser.sh`:
   UI validation, the phone check and a scripted, captioned demo video with no pane to
-  keep visible), an **assess** pass that decides whether an idea is worth
+  keep visible: a recorded scenario test whose program card lists the test cases, each
+  expected result checked on screen, two users side by side) and their mail in a
+  machine-wide Mailpit, an **assess** pass that decides whether an idea is worth
   building at all before anything is specified — go / clarify / kill, where a kill
   is a successful outcome — a **grill** requirements interview for what survives —
   one question at a time, decisions routed to their owner, every exemption and

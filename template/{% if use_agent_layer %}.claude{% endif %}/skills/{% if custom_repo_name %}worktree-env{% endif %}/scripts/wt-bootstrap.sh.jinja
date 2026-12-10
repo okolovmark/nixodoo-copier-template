@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-time (idempotent) infra for per-session worktree envs. LIGHT — no DB work,
 # touches nothing but the worktree envs' own units:
-#   - installs the systemd TEMPLATE unit odoo{{ dev_service_suffix }}-wt@.service
+#   - installs the systemd TEMPLATE unit odoo{{ dev_service_suffix }}-wt@.service, which keeps
+#     a session's crons to autovacuum and the mail queue before every start (wt-crons.sh)
 #   - checks the prod seed dump is present (sessions restore from it)
 # wt-start.sh calls this; cheap no-op after the first run.
 set -euo pipefail
@@ -22,6 +23,19 @@ if [ -n "$OTHER" ] && [ "$OTHER" != "$PROJ" ]; then
     fi
 fi
 mkdir -p "$(dirname "$UNIT")"
+# The main checkout's cron guard, never a worktree's: the unit serves every session of the
+# project and outlives any worktree. Its PATH holds the profile alone, so bash is named by a
+# path no garbage collection takes: the system's.
+CRONS="$PROJ/.claude/skills/worktree-env/scripts/wt-crons.sh"
+[ -f "$CRONS" ] || {
+    echo "ERROR: $CRONS is missing: the session unit runs the main checkout's cron guard; bring $PROJ to this template version first" >&2
+    exit 1
+}
+BASH_BIN=""
+for candidate in /usr/bin/bash /bin/bash /run/current-system/sw/bin/bash; do
+    [ -x "$candidate" ] && { BASH_BIN="$candidate"; break; }
+done
+[ -n "$BASH_BIN" ] || BASH_BIN="$(command -v bash)"
 cat > "$UNIT" <<EOF
 [Unit]
 Description=Odoo worktree env %i
@@ -32,6 +46,7 @@ Type=simple
 Environment="PATH=$ODOO_PROFILE/bin:\$PATH"
 Environment={{ project_dir_var }}=$PROJ
 EnvironmentFile=-$PROJ/.odoo.env
+ExecStartPre=$BASH_BIN $CRONS %i
 ExecStart=$ODOO_PROFILE/bin/odoo -c $WT_ENVROOT/%i/odoo.conf
 Restart=always
 RestartSec=10

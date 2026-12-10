@@ -18,7 +18,9 @@
                 aarch64-linux = { arch = "arm64"; hash = "sha256-UgH7v8zSPvv9k4Gu9Ie5eUMtT0psHmY1aEJLIt86uew="; };
             };
 
-            # The session browser a generated project's worktree-env/scripts/wt-browser.sh drives.
+            # The session browser a generated project's worktree-env/scripts/wt-browser.sh drives,
+            # and Mailpit, the mailbox every session env on the machine sends its mail to
+            # (wt-start.sh runs it as the user unit mailpit.service).
             #
             # playwright-cli at the versions nix/playwright-cli/package-lock.json pins, each
             # tarball fetched by the lock's own integrity hash. The packages are plain JavaScript
@@ -104,6 +106,7 @@
                         ln -s ${playwrightCli}/bin/playwright-cli $out/bin/playwright-cli
                         ln -s ${pkgs.ffmpeg-headless}/bin/ffmpeg $out/libexec/wt-browser/ffmpeg
                         ln -s ${pkgs.ffmpeg-headless}/bin/ffprobe $out/libexec/wt-browser/ffprobe
+                        ln -s ${pkgs.mailpit}/bin/mailpit $out/libexec/wt-browser/mailpit
                         ln -s ${playwrightBrowsers} $out/share/ms-playwright
                     '').overrideAttrs { meta.mainProgram = "playwright-cli"; };
 
@@ -116,6 +119,7 @@
                             echo "playwright-cli --version printed '$version'" >&2; exit 1; }
                         ${session-browser}/libexec/wt-browser/ffmpeg -version > /dev/null
                         ${session-browser}/libexec/wt-browser/ffprobe -version > /dev/null
+                        ${session-browser}/libexec/wt-browser/mailpit version --no-release-check > /dev/null
                     ''
                     + lib.optionalString (playwrightFfmpegBuilds ? ${system}) ''
                         ${session-browser}/share/ms-playwright/ffmpeg-${playwrightFfmpegRevision}/ffmpeg-linux -version > /dev/null

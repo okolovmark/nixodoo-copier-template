@@ -327,6 +327,9 @@ with tempfile.TemporaryDirectory() as tmp:
     scripts.mkdir()
     for name in ("wt-common.sh", "wt-bootstrap.sh"):
         (scripts / name).write_text(ENV.from_string((WT / f"{name}.jinja").read_text()).render(**answers()))
+    # the session unit runs the main checkout's cron guard
+    (proj / ".claude/skills/worktree-env/scripts").mkdir(parents=True, exist_ok=True)
+    (proj / ".claude/skills/worktree-env/scripts/wt-crons.sh").write_text("")
     r = subprocess.run(["bash", str(scripts / "wt-bootstrap.sh")], capture_output=True, text=True, env=env)
     check("wt-bootstrap refuses to take over another project's session unit",
           r.returncode == 1 and "acme-odoo-19" in r.stderr
