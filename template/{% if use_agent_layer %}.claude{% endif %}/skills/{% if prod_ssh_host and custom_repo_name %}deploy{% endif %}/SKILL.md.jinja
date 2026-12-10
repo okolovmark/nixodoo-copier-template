@@ -7,7 +7,7 @@ argument-hint: "[PR number or URL] [prod{% if test_ssh_hosts %}|<test alias>{% e
 
 # Merge + deploy — production Odoo
 
-Beats: **mergeable? -> blast-radius tag -> UI edits the update would overwrite -> plan -> deploy lock -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy on prod{% if use_queue_job %} -> requeue stuck
+Beats: **mergeable?{% if status_mcp == 'teams' %} Teams connector up?{% endif %} -> blast-radius tag -> UI edits the update would overwrite -> plan -> deploy lock -> merge -> {% if status_mcp == 'teams' %}notify start -> {% endif %}deploy on prod{% if use_queue_job %} -> requeue stuck
 queue jobs{% endif %} -> invariant check (T+0; T+60 again for high blast radius){% if status_mcp == 'teams' %} ->
 notify result{% endif %} -> release the lock{% if use_release_notes %} -> stamp the release notes{% endif %}{% if tickets_mcp == 'odoo' %} -> note the exact commands on the task{% if task_ai_driven %} and stamp the pull request records{% endif %}{% endif %}**. Runs commands on the
 **production** server. The user's command — "merge PR N and deploy", or
@@ -79,6 +79,18 @@ gh pr view <PR> -R {{ repo_org }}/{{ custom_repo_name }} --json number,title,url
     merge in Step 3.5 refuses anything else.
   No review is required here; the checks above are the gate.
 - `state: CLOSED` → stop; nothing to deploy.
+{% if status_mcp == 'teams' %}
+
+**The Teams connector, before anything moves.** Call
+`mcp__claude_ai_Microsoft_365__get_me` now: it must answer, with the account of
+the `{{ identity_slug }}` {{ 'record' if use_kb else 'node' }}. An auth error (a connection invalidated, a token
+refused) or another account → **stop** here and tell the user to reconnect the
+Microsoft 365 connector in claude.ai under Customize → Connectors
+(`teams-message` skill, Send step 1); run this check again once they have. Take
+no lock and merge nothing until it answers. Step 4 is the first step that needs
+the connector, and it comes after the merge with the lock held: a connector
+found broken only there leaves a merged PR, a held lock and prod not updated.
+{% endif %}
 
 ## Step 1 — Resolve the PR
 
@@ -430,10 +442,13 @@ on nothing.
 
 ## Step 4 — Notify start
 
-`mcp__claude_ai_Microsoft_365__get_me` must be the identity-node account; on a
-mismatch or an auth error the Microsoft 365 connector needs reconnecting in
-claude.ai under Customize → Connectors — stop and tell the user
-(`teams-message` skill, Send step 1). Then send to the maintenance chat.
+Step 0 checked the connector before the lock; `get_me` again here must still be
+the identity-node account. Should it fail now (an auth error, a mismatch), stop
+and tell the user to reconnect the Microsoft 365 connector in claude.ai under
+Customize → Connectors (`teams-message` skill, Send step 1), and say plainly
+that the PR is merged and prod is not updated yet; the deploy goes on from this
+step once it answers (a session that ends here first releases the lock, Step
+3.5). Then send to the maintenance chat.
 
 Every template below is **HTML**, and `{...}` marks a placeholder to fill.
 HTML-escape `<` and `&` in the values you substitute in.
