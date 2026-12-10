@@ -344,7 +344,7 @@ convert() {
     if [ -n "$WITH" ]; then
         local pane="scale=960:1080:force_original_aspect_ratio=decrease,pad=960:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"
         "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.webm" -i "$NAME.b.webm" -an \
-            -filter_complex "[0:v]$pane[a];[1:v]$pane[b];[a][b]hstack=inputs=2:shortest=1,fps=25,format=yuv420p[v]" \
+            -filter_complex "[0:v]${pane}[a];[1:v]${pane}[b];[a][b]hstack=inputs=2:shortest=1,fps=25,format=yuv420p[v]" \
             -map "[v]" -c:v libx264 -preset medium -crf 23 -movflags +faststart "$out"
     else
         "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.webm" -an \
@@ -385,7 +385,7 @@ if [ -n "$APPEND" ]; then
         # A one-pane part and a side-by-side one: both at 1920x1080.
         fit="scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p"
         "$FFMPEG" -hide_banner -loglevel error -y -i "$NAME.mp4" -i "$NAME.part.mp4" -an \
-            -filter_complex "[0:v]$fit[a];[1:v]$fit[b];[a][b]concat=n=2:v=1:a=0[v]" -map "[v]" \
+            -filter_complex "[0:v]${fit}[a];[1:v]${fit}[b];[a][b]concat=n=2:v=1:a=0[v]" -map "[v]" \
             -c:v libx264 -preset medium -crf 23 -movflags +faststart "$NAME.joined.mp4"
     fi || {
         echo "ERROR: ffmpeg could not append to $MP4, left as it was; the new part is $BROWSER_DIR/$NAME.part.mp4" >&2; exit 1; }
