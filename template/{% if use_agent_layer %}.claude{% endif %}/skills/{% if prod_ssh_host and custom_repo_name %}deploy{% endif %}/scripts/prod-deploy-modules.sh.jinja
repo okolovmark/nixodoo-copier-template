@@ -1,8 +1,8 @@
 {% set prod_hosts = ['prod'] + (['prod-local'] if prod_local_ssh_host else []) %}
 {% set hosts = prod_hosts + (test_ssh_hosts | list) %}
 #!/usr/bin/env bash
-# Deploy merged addons work to the Odoo box: pull {{ odoo_version }}, update the named
-# modules, restart the service (deploy skill Step 2, "order B" — the live
+# Deploy merged addons work to the Odoo box: pull {{ odoo_version }}, update or install the
+# named modules, restart the service (deploy skill Step 2, "order B" — the live
 # service keeps serving during the update, so downtime is the restart only).
 #
 # Runs as ONE argv on purpose. The equivalent inline
@@ -10,14 +10,36 @@
 # auto-mode classifier judges it as such every single deploy; one named script
 # with validated arguments is a single decision that can be authorized once.
 #
-# Usage: prod-deploy-modules.sh <{{ hosts | join('|') }}> <-u|-i> <modules> [--link-addons]
+# Usage: prod-deploy-modules.sh <{{ hosts | join('|') }}> [-u <modules>] [-i <modules>] [--link-addons [--pin <dir>=<rev>]...]
+#        prod-deploy-modules.sh <{{ hosts | join('|') }}> --restart-only [--link-addons [--pin <dir>=<rev>]...]
 #   prod-deploy-modules.sh prod -u {{ module_prefix }}_sale
 #   prod-deploy-modules.sh prod -i {{ module_prefix }}_new --link-addons
+#   prod-deploy-modules.sh prod -u {{ module_prefix }}_sale -i {{ module_prefix }}_new --link-addons
+#   prod-deploy-modules.sh prod --restart-only --link-addons --pin src/some-repo=1a2b3c4d
+#
+# -u updates installed modules, -i installs new ones, and both together do both
+# in one update run. -i alone updates no installed module, not even one the new
+# module depends on: a dependency whose code the deploy changes goes in -u.
+#
+# --restart-only runs no -u and no -i: pull (and re-link with --link-addons),
+# then restart. It is for code the restart alone loads: a diff that changes no
+# field, view or other data file, manifest version, translation,
+# _sql_constraints, model init() / _auto_init(), nor anything a data file's
+# <function> loads (a code-only re-pin, an import-only change of a module whose
+# update would re-initialize half the database).
 #
 # --link-addons runs `{{ prod_link_addons_cmd }}` on the box: it re-links the addon
 # symlinks and checks each pinned repo out at its revision. Pass it when a module
 # was added or removed in the merged PR, or when the deploy lands a re-pin of
 # repos.yaml or addons.yaml (deploy skill, Step 1).
+#
+# --pin <dir>=<rev>, one per pin the deploy moves, checks after the re-link that
+# the checkout <dir> of the project (src/<key> for an addons.yaml repo, the key
+# itself for a repos.yaml one, ./src/odoo for the core) sits at <rev>, a full or
+# abbreviated commit: the re-link fetches each revision and checks it out, and a
+# checkout left elsewhere would run the update on the old code and still exit 0.
+# A mismatch is PIN_MISMATCH, DEPLOY_EXIT=5, before any update or restart: a
+# failed deploy (the pull and the re-link have run).
 #
 # Refuses to run unless the box's deploy lock is held (deploy skill Step 3.5,
 # prod-deploy-lock.sh beside this file): DEPLOY_LOCK_MISSING, DEPLOY_EXIT=3,
@@ -25,23 +47,51 @@
 #
 # Stamps the deploy's phase on the lock as it goes (deploy-phase.sh beside this
 # file): update before the pull, restart before the restart, up once Odoo
-# answers /web/login again. After the restart it waits for that answer (up to
-# DEPLOY_ODOO_WAIT_SECONDS, default 180): a service that restarted but does not
-# serve is ODOO_NOT_ANSWERING, DEPLOY_EXIT=4, not a deploy.
+# answers /web/login again; --restart-only stamps no update (nothing updates, and
+# its short pull would pull the update eta down). After the restart it waits for
+# that answer (up to DEPLOY_ODOO_WAIT_SECONDS, default 180): a service that
+# restarted but does not serve is ODOO_NOT_ANSWERING, DEPLOY_EXIT=4, not a deploy.
 #
 # Prints the full remote log, then DEPLOY_EXIT=<n>. Exits non-zero if the
 # update failed, so a broken deploy cannot read as success.
 set -euo pipefail
 
-HOST="${1:?usage: prod-deploy-modules.sh <{{ hosts | join('|') }}> <-u|-i> <modules> [--link-addons]}"
-FLAG="${2:?missing -u or -i}"
-MODULES="${3:?missing module list}"
-LINK="${4:-}"
-
+USAGE="usage: prod-deploy-modules.sh <{{ hosts | join('|') }}> [-u <modules>] [-i <modules>] | --restart-only, [--link-addons [--pin <dir>=<rev>]...]"
+HOST="${1:?$USAGE}"
+shift
 case "$HOST" in {{ hosts | join('|') }}) ;; *) echo "refusing unknown host: $HOST" >&2; exit 2 ;; esac
-case "$FLAG" in -u|-i) ;; *) echo "flag must be -u or -i, got: $FLAG" >&2; exit 2 ;; esac
-[[ "$MODULES" =~ ^[a-z0-9_,]+$ ]] || { echo "module list must be comma-separated names: $MODULES" >&2; exit 2; }
-case "$LINK" in ""|--link-addons) ;; *) echo "unknown 4th argument: $LINK" >&2; exit 2 ;; esac
+
+UPDATE="" INSTALL="" LINK="" RESTART_ONLY="" PINS=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -u|-i)
+            [ $# -ge 2 ] || { echo "missing module list after $1" >&2; exit 2; }
+            [[ "$2" =~ ^[a-z0-9_,]+$ ]] || { echo "module list must be comma-separated names: $2" >&2; exit 2; }
+            if [ "$1" = -u ]; then
+                [ -z "$UPDATE" ] || { echo "-u given twice" >&2; exit 2; }
+                UPDATE="$2"
+            else
+                [ -z "$INSTALL" ] || { echo "-i given twice" >&2; exit 2; }
+                INSTALL="$2"
+            fi
+            shift 2 ;;
+        --link-addons) LINK=--link-addons; shift ;;
+        --restart-only) RESTART_ONLY=--restart-only; shift ;;
+        --pin)
+            [ $# -ge 2 ] || { echo "missing <dir>=<rev> after --pin" >&2; exit 2; }
+            [[ "$2" =~ ^(\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*=[0-9a-f]{7,40}$ && "$2" != *..* ]] \
+                || { echo "--pin takes <dir>=<commit>, a project-relative dir and a hex revision: $2" >&2; exit 2; }
+            PINS="${PINS:+$PINS }$2"
+            shift 2 ;;
+        *) echo "unknown argument: $1 ($USAGE)" >&2; exit 2 ;;
+    esac
+done
+if [ -n "$RESTART_ONLY" ]; then
+    [ -z "$UPDATE$INSTALL" ] || { echo "--restart-only takes no -u or -i" >&2; exit 2; }
+else
+    [ -n "$UPDATE$INSTALL" ] || { echo "missing -u or -i, or --restart-only ($USAGE)" >&2; exit 2; }
+fi
+[ -z "$PINS" ] || [ -n "$LINK" ] || { echo "--pin checks what --link-addons checked out: pass both" >&2; exit 2; }
 ODOO_WAIT="${DEPLOY_ODOO_WAIT_SECONDS:-180}"
 [[ "$ODOO_WAIT" =~ ^[0-9]+$ ]] && [ "$ODOO_WAIT" -gt 0 ] || { echo "DEPLOY_ODOO_WAIT_SECONDS must be a positive number: $ODOO_WAIT" >&2; exit 2; }
 
@@ -77,19 +127,37 @@ PHASE_LIB="$(dirname "${BASH_SOURCE[0]}")/deploy-phase.sh"
 # the local `odoo` wrapper always does. Without it a view the update has not
 # reloaded yet is read from the database, and a field the new code removed fails
 # on the box an update every local rehearsal passed. The restart runs without it.
+#
+# -i before -u, both on one odoo-bin line: one update run installs the new
+# modules and updates the installed ones.
 set +e
-{ cat "$PHASE_LIB"; cat <<'REMOTE'; } | ssh -A -o ControlPath=none -F "$SSH_CONFIG" "$HOST" "bash -s -- '$DB' '$FLAG' '$MODULES' '$LINK' '$ODOO_WAIT'"
+{ cat "$PHASE_LIB"; cat <<'REMOTE'; } | ssh -A -o ControlPath=none -F "$SSH_CONFIG" "$HOST" "bash -s -- '$DB' '$UPDATE' '$INSTALL' '$LINK' '$ODOO_WAIT' '$RESTART_ONLY' '$PINS'"
 set -euo pipefail
-DB="$1"; FLAG="$2"; MODULES="$3"; LINK="$4"; ODOO_WAIT="$5"
+DB="$1"; UPDATE="$2"; INSTALL="$3"; LINK="$4"; ODOO_WAIT="$5"; RESTART_ONLY="$6"; PINS="$7"
 [ -d "$DEPLOY_LOCK_DIR" ] || { echo 'DEPLOY_LOCK_MISSING: take the deploy lock first (prod-deploy-lock.sh <host> acquire <PR>)' >&2; exit 3; }
 export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
-deploy_phase update
+[ -n "$RESTART_ONLY" ] || deploy_phase update
 cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }}
 git pull origin {{ odoo_version }} < /dev/null
 if [ "$LINK" = --link-addons ]; then
     (cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}) < /dev/null
+    for pin in $PINS; do
+        dir="${pin%%=*}"; rev="${pin#*=}"
+        head="$(git -C {{ prod_remote_project_dir }}/"$dir" rev-parse HEAD < /dev/null)" || head=none
+        case "$head" in
+            "$rev"*) echo "PIN_OK $dir $head" ;;
+            *) echo "PIN_MISMATCH $dir is at $head, the pin is $rev: nothing updated, nothing restarted" >&2; exit 5 ;;
+        esac
+    done
 fi
-python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d "$DB" "$FLAG" "$MODULES" --stop-after-init --dev=xml --logfile= < /dev/null
+if [ -z "$RESTART_ONLY" ]; then
+    set --
+    [ -z "$INSTALL" ] || set -- "$@" -i "$INSTALL"
+    [ -z "$UPDATE" ] || set -- "$@" -u "$UPDATE"
+    python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d "$DB" "$@" --stop-after-init --dev=xml --logfile= < /dev/null
+else
+    echo 'RESTART_ONLY: no -u or -i, the restart loads the pulled code'
+fi
 deploy_phase restart
 systemctl --user restart odoo{{ service_suffix }}.service < /dev/null
 deploy_wait_odoo "$ODOO_WAIT" || exit 4

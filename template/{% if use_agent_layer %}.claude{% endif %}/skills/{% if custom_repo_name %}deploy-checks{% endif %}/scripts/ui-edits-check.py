@@ -20,7 +20,8 @@
 #   skipped  views whose stored arch equals the arch in their file (saved
 #            without a change); records the update set's data files load only
 #            under noupdate="1" although their row says otherwise, and the
-#            _inherits parents of those (the loader skips them too); assets
+#            _inherits parents of those (the loader skips them too) -- a record
+#            with several xml ids only when the loader skips every one; assets
 #            whose url is a module's static file (the update regenerates them
 #            from the code or the database); models the registry keeps itself
 #            (ir.model*, modules); models without write_uid
@@ -31,12 +32,14 @@
 # cron: only the last writer is kept); what <function> calls and .sql files
 # write; the _inherits parent of a record another module's file loads over.
 #
-# Contract: one line per record, sorted by xml id --
+# Contract: one line per record, sorted by xml id (a record with several names
+# the first, in sort order, that the update does not skip) --
 #   UI_EDIT <model> <xml id> on <write_date> by <user name> (uid <n>)
 # a deleted user as "by a deleted user (uid None)"; one line per data file or
-# view the check could not read (a view and a module's own records stay listed;
-# what an unreadable file loads over another module's xml id is not checked) --
-#   UI_UNREADABLE <module/file | ir.ui.view <id>>
+# view the check could not read, sorted (a view and a module's own records stay
+# listed; what an unreadable file loads over another module's xml id is not
+# checked), a view named by its xml id as UI_EDIT names it --
+#   UI_UNREADABLE <module/file | ir.ui.view <xml id>>
 # then always, last --
 #   UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>
 # No DONE line means the check did not finish: treat it as a stop, not a pass.
@@ -161,8 +164,9 @@ def update_loads(modules):
 
 
 def xmlids(modules, loaded):
-    """{model: {res_id: xml id}} of the records without noupdate that `modules` own or
-    that `loaded` (xml ids) names."""
+    """{model: {res_id: [xml id, ...]}} of the records without noupdate that `modules` own
+    or that `loaded` (xml ids) names, each record's xml ids sorted: a record can have
+    several, and the update rewrites it when it reaches it under any one of them."""
     found = {}
     for model, xmlid, res_id in sql(
         """
@@ -172,7 +176,10 @@ def xmlids(modules, loaded):
         """,
         (list(modules), list(loaded), list(REGISTRY_MODELS)),
     ):
-        found.setdefault(model, {})[res_id] = xmlid
+        found.setdefault(model, {}).setdefault(res_id, []).append(xmlid)
+    for by_id in found.values():
+        for names in by_id.values():
+            names.sort()
     return found
 
 
@@ -219,14 +226,15 @@ def canonical(arch):
     return etree.tostring(root, method="c14n").decode()
 
 
-def view_archs(ids):
-    """{view id: (stored arch, arch in its file)}; the file's is None when the view's
-    file, or its record there, cannot be read."""
+def view_archs(names):
+    """{view id: (stored arch, arch in its file)} of the views `names` maps to the xml id
+    the check names them by; the file's is None when the view's file, or its record
+    there, cannot be read."""
     from odoo.addons.base.models.ir_ui_view import get_view_arch_from_file
     from odoo.tools.misc import file_path
 
     archs = {}
-    for view in env["ir.ui.view"].with_context(lang="en_US").browse(list(ids)):  # noqa: F821
+    for view in env["ir.ui.view"].with_context(lang="en_US").browse(sorted(names)):  # noqa: F821
         from_file = None
         try:
             # read_arch_from_file falls back to the stored arch: only a record found in
@@ -235,15 +243,16 @@ def view_archs(ids):
             if view.arch_fs and xmlid and get_view_arch_from_file(file_path(view.arch_fs), xmlid):
                 from_file = view.with_context(read_arch_from_file=True).arch
         except Exception:
-            UNREADABLE.append("ir.ui.view %s" % view.id)
+            UNREADABLE.append("ir.ui.view %s" % names[view.id])
         archs[view.id] = (view.arch_db, from_file)
     return archs
 
 
-def unchanged(ids):
-    """The ids among view `ids` whose stored arch equals the arch in their file."""
+def unchanged(names):
+    """The ids among the views of `names` ({view id: xml id}) whose stored arch equals the
+    arch in their file."""
     return {
-        view_id for view_id, (stored, from_file) in view_archs(ids).items()
+        view_id for view_id, (stored, from_file) in view_archs(names).items()
         if from_file is not None and canonical(stored or "") == canonical(from_file)
     }
 
@@ -273,23 +282,30 @@ def report_ui_edits(names):
     loads = update_loads(modules)
     foreign = [xmlid for xmlid, scopes in loads.items()
                if "update" in scopes and xmlid.split(".", 1)[0] not in modules]
-    rows = []
+    kept = []  # (xml id, model, write_uid, write_date) of each record the update rewrites
+    skipped = 0
     same = set()
     for model, by_id in sorted(xmlids(modules, foreign).items()):
-        hits = edited(model, by_id)
-        if model == "ir.ui.view" and hits:
-            same = unchanged([row[0] for row in hits])
-            hits = [row for row in hits if row[0] not in same]
-        rows += [(by_id[res_id], model, write_uid, write_date) for res_id, write_uid, write_date in hits]
-    kept = [row for row in rows if not skipped_by_loader(row[0], row[1], loads)]
+        rewritten = {}
+        for res_id, write_uid, write_date in edited(model, by_id):
+            names = [xmlid for xmlid in by_id[res_id] if not skipped_by_loader(xmlid, model, loads)]
+            if names:
+                rewritten[res_id] = (names[0], write_uid, write_date)
+            else:
+                skipped += 1  # every name of it lands in a file only under noupdate
+        if model == "ir.ui.view" and rewritten:
+            same = unchanged({res_id: row[0] for res_id, row in rewritten.items()})
+        kept += [(xmlid, model, write_uid, write_date) for res_id, (xmlid, write_uid, write_date)
+                 in rewritten.items() if not (model == "ir.ui.view" and res_id in same)]
     names_by_uid = users({row[2] for row in kept}) if kept else {}
     for xmlid, model, write_uid, write_date in sorted(kept):
         who = "a deleted user" if write_uid is None else names_by_uid.get(write_uid, "?")
         print("UI_EDIT %s %s on %s by %s (uid %s)" % (model, xmlid, str(write_date)[:19], who, write_uid))
-    for unreadable in UNREADABLE:
-        print("UI_UNREADABLE %s" % unreadable)
+    unreadable = sorted(set(UNREADABLE))
+    for name in unreadable:
+        print("UI_UNREADABLE %s" % name)
     print("UI_EDITS_DONE modules=%d listed=%d unchanged_views=%d noupdate_in_file=%d unreadable=%d" % (
-        len(modules), len(kept), len(same), len(rows) - len(kept), len(UNREADABLE)))
+        len(modules), len(kept), len(same), skipped, len(unreadable)))
 
 
 report_ui_edits(MODULES)

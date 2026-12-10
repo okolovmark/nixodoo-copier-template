@@ -3,8 +3,11 @@
 
 Tags a change set by how much damage it can do on a live database:
   high   -- code that creates/mutates business documents (journal entries,
-            stock moves, payslips), raw SQL writes, stored-field definitions
-            (schema change + recompute on update), migration scripts
+            stock moves, payslips), raw SQL writes (a cr.execute with a statement
+            that is not a read: SELECT ... FOR UPDATE locks rows, it writes
+            nothing; SELECT ... INTO and EXPLAIN ANALYZE of a write do),
+            stored-field definitions (schema change + recompute on update),
+            migration scripts
   medium -- other server-side .py, security rules, data records, manifests
   low    -- views, reports, static assets, docs, tests, translations
 
@@ -16,7 +19,9 @@ Usage (path-only, e.g. from a PR file list, one path per line):
 Extra high-risk models: env BLAST_HIGH_MODELS=my.model,other.model
 
 Output: one "MODULE <name>: <tier> -- <reasons>" line per touched module,
-then "BLAST_RADIUS=<high|medium|low>" (max across modules) for scripting.
+a module the range adds or removes included (its manifest is looked up at both
+ends of the range, not in the working tree), then
+"BLAST_RADIUS=<high|medium|low>" (max across modules) for scripting.
 Always exits 0; parse the last line.
 """
 import argparse
@@ -39,8 +44,20 @@ HIGH_MODELS |= {
 }
 
 MODEL_RE = re.compile(r"['\"](%s)['\"]" % "|".join(re.escape(m) for m in sorted(HIGH_MODELS)))
-SQL_EXEC_RE = re.compile(r"\bcr\.execute\s*\(|\.env\.cr\.execute\s*\(")
+SQL_EXEC_RE = re.compile(r"\b_?cr\.execute\s*\(")
 SQL_WRITE_KW_RE = re.compile(r"\b(INSERT|UPDATE|DELETE|ALTER|TRUNCATE)\b", re.I)
+# Row locks of a read: SELECT ... FOR [NO KEY] UPDATE / FOR [KEY] SHARE write nothing.
+ROW_LOCK_RE = re.compile(r"\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b", re.I)
+# The statement as a literal right after execute(, bare or inside SQL(...) / sql.SQL(...).
+SQL_LITERAL_RE = re.compile(r"""\s*(?:[\w.]*SQL\s*\(\s*)?[rRbBuUfF]{0,2}("{3}|'{3}|"|')""")
+# Statements that only read (a WITH is judged by what its parts do; a SELECT ... INTO
+# creates a table).
+SQL_READ_LEAD_RE = re.compile(r"[\s(]*(SELECT|SHOW|VALUES|TABLE)\b", re.I)
+SELECT_INTO_RE = re.compile(r"\bINTO\b", re.I)
+# EXPLAIN plans a statement; with ANALYZE it runs it.
+EXPLAIN_RE = re.compile(r"[\s(]*EXPLAIN\b(\s*\([^)]*\))?(\s+(ANALYZE|VERBOSE|COSTS|BUFFERS|SETTINGS|WAL|TIMING"
+                        r"|SUMMARY|FORMAT\s+\w+)\b)*", re.I)
+EXEC_LINES = 15  # how far a multi-line execute( call is followed
 STORED_FIELD_RE = re.compile(r"\bstore\s*=\s*True\b")
 
 LOW_DIR_RE = re.compile(r"^(views|report|reports|static|readme|demo|doc|docs|tests|i18n)/")
@@ -66,16 +83,60 @@ def classify_path(relpath):
     return "low", None
 
 
+def execute_call(lines, index, start):
+    """The text of the execute( call opening at lines[index][start:], followed over the
+    next lines until its parentheses balance (at most EXEC_LINES lines)."""
+    text, depth = "", 1
+    for line in lines[index:index + EXEC_LINES]:
+        piece = line[start:] if not text else "\n" + line
+        start = 0
+        for pos, char in enumerate(piece):
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            if depth == 0:
+                return text + piece[:pos]
+        text += piece
+    return text
+
+
+def statement_writes(statement):
+    """Whether one SQL statement writes, judged by its first keyword: a read stays a read
+    whatever its row locks or string values say, but a SELECT ... INTO creates a table and
+    an EXPLAIN ANALYZE runs the statement it explains."""
+    explain = EXPLAIN_RE.match(statement)
+    if explain:
+        if not re.search(r"\bANALYZE\b", explain.group(0), re.I):
+            return False  # a plan only
+        statement = statement[explain.end():]
+    lead = SQL_READ_LEAD_RE.match(statement)
+    if lead:
+        return lead.group(1).upper() == "SELECT" and bool(SELECT_INTO_RE.search(statement))
+    return bool(SQL_WRITE_KW_RE.search(ROW_LOCK_RE.sub(" ", statement)))
+
+
+def is_sql_write(call):
+    """Whether an execute( call writes. A literal is judged statement by statement (it may
+    hold several, split on ";"). A statement held in a variable is judged by the write
+    keywords on the call itself."""
+    literal = SQL_LITERAL_RE.match(call)
+    if literal:
+        quote = literal.group(1)
+        end = call.find(quote, literal.end())
+        statement = call[literal.end():end if end >= 0 else None]
+        return any(statement_writes(part) for part in statement.split(";") if part.strip())
+    return bool(SQL_WRITE_KW_RE.search(ROW_LOCK_RE.sub(" ", call)))
+
+
 def scan_changed_lines(lines):
     """Content markers that raise a .py file to high. Returns list of reasons."""
     reasons = set()
-    for line in lines:
+    for index, line in enumerate(lines):
         if MODEL_RE.search(line):
             reasons.add("touches %s" % ", ".join(sorted(set(MODEL_RE.findall(line)))))
         if STORED_FIELD_RE.search(line):
             reasons.add("stored field definition changed (schema/recompute on update)")
-        if SQL_EXEC_RE.search(line) and SQL_WRITE_KW_RE.search(line):
-            reasons.add("raw SQL write")
+        for call in SQL_EXEC_RE.finditer(line):
+            if is_sql_write(execute_call(lines, index, call.end())):
+                reasons.add("raw SQL write")
     return sorted(reasons)
 
 
@@ -84,6 +145,26 @@ def git(repo, *args):
         ["git", "-C", repo] + list(args),
         check=True, capture_output=True, text=True,
     ).stdout
+
+
+def range_ends(range_):
+    """(base, head) of a git range A..B or A...B; a single revision R, which git diffs
+    against the working tree, as (R, HEAD)."""
+    for sep in ("...", ".."):
+        if sep in range_:
+            base, head = range_.split(sep, 1)
+            return base or "HEAD", head or "HEAD"
+    return range_, "HEAD"
+
+
+def has_manifest(repo, module, revs):
+    """Whether `module` is an addon at any of `revs`: at the head for a module the range
+    adds, at the base for one it removes."""
+    return any(
+        subprocess.run(["git", "-C", repo, "cat-file", "-e", "%s:%s/__manifest__.py" % (rev, module)],
+                       capture_output=True).returncode == 0
+        for rev in revs
+    )
 
 
 def changed_lines(repo, range_, path):
@@ -105,8 +186,18 @@ def main():
     ap.add_argument("--files-from", help="file with changed paths, '-' for stdin")
     args = ap.parse_args()
 
+    added = set()
     if args.repo and args.range_:
-        files = [f for f in git(args.repo, "diff", "--name-only", args.range_).splitlines() if f]
+        files, statuses = [], {}
+        for row in git(args.repo, "diff", "--name-status", "--no-renames", args.range_).splitlines():
+            status, _, path = row.partition("\t")
+            if path:
+                files.append(path)
+                statuses[path] = status
+        added = {path.split("/", 1)[0] for path, status in statuses.items()
+                 if status == "A" and path.count("/") == 1 and path.endswith("/__manifest__.py")}
+        ends = range_ends(args.range_)
+        addon = {}
         content_mode = True
     elif args.files_from:
         src = sys.stdin if args.files_from == "-" else open(args.files_from)
@@ -121,10 +212,15 @@ def main():
         if len(parts) < 2:
             continue  # repo-root file (CI config, README) -- not a module
         module, relpath = parts
-        if content_mode and not os.path.exists(os.path.join(args.repo, module, "__manifest__.py")):
-            continue  # not an addon dir
+        if content_mode:
+            if module not in addon:
+                addon[module] = has_manifest(args.repo, module, ends)
+            if not addon[module]:
+                continue  # not an addon dir
         tier, reason = classify_path(relpath)
         entry = modules[module]
+        if module in added:
+            entry["reasons"].add("new module (install with -i)")
         if reason:
             entry["reasons"].add(reason)
         if TIERS[tier] > TIERS[entry["tier"]]:
