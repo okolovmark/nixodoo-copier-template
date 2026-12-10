@@ -60,4 +60,11 @@ else
     echo "kb-setup: this kb cannot key decision records yet: nix run .#kb-setup -- --upgrade"
 fi
 {% endif %}
+# The glossary, CONTEXT.md on the default branch, one kb record per term (kb sync git): the
+# git source [sources.git.{{ project_name }}] reads it. A kb without `kb scope glossary` predates it.
+if "$KB" scope glossary --help >/dev/null 2>&1; then
+    "$KB" scope glossary "$SCOPE"
+else
+    echo "kb-setup: this kb cannot read the glossary yet: nix run .#kb-setup -- --upgrade"
+fi
 "$KB" status

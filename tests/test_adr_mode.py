@@ -4,7 +4,8 @@
 - copier.yml: odoo needs use_kb and tickets_mcp odoo, kb needs use_kb; adr_key_prefix is the
   ticket prefix in upper case unless answered, and refuses what kb cannot take as a key prefix.
 - kb-setup: in git mode `kb scope adr <scope> <prefix> --git`, in kb mode without --git, in odoo
-  mode nothing; a kb without `kb scope adr` gets one line and the setup goes on. Run on a stub kb.
+  mode nothing; in every mode `kb scope glossary <scope>`; a kb without `kb scope adr` or
+  `kb scope glossary` gets one line each and the setup goes on. Run on a stub kb.
 - domain-modeling: each mode tells where a record is written; adr-number.sh and its section in git
   mode only; reading through kb wherever kb is.
 
@@ -91,7 +92,7 @@ check("the script is still there", pathlib.Path(NUMBER).is_file())
 print("kb-setup")
 STUB = """#!/usr/bin/env bash
 echo "$*" >> "$KB_LOG"
-if [ "$1 $2" = "scope adr" ] && [ "$3" = "--help" ] && [ -n "$KB_OLD" ]; then exit 2; fi
+if [ "$1" = "scope" ] && [ "$3" = "--help" ] && [ -n "$KB_OLD" ]; then exit 2; fi
 exit 0
 """
 with tempfile.TemporaryDirectory() as tmp:
@@ -130,6 +131,15 @@ with tempfile.TemporaryDirectory() as tmp:
             said = "kb-setup: this kb cannot key decision records yet: nix run .#kb-setup -- --upgrade"
             check(f"{label}: the upgrade line {'printed' if old and expected else 'absent'}",
                   (said in proc.stdout) == bool(old and expected), proc.stdout)
+            glossary = [c for c in calls if c.startswith("scope glossary") and not c.endswith("--help")]
+            check(f"{label}: {'no glossary source' if old else 'scope glossary acme-odoo-16'}",
+                  glossary == ([] if old else ["scope glossary acme-odoo-16"]), calls)
+            if not old and expected:
+                check(f"{label}: the glossary after the prefix",
+                      calls.index(expected) < calls.index("scope glossary acme-odoo-16"), calls)
+            said = "kb-setup: this kb cannot read the glossary yet: nix run .#kb-setup -- --upgrade"
+            check(f"{label}: the glossary upgrade line {'printed' if old else 'absent'}",
+                  (said in proc.stdout) == old, proc.stdout)
 
 print("domain-modeling")
 for mode, use_kb in (("git", True), ("git", False), ("odoo", True), ("kb", True)):
@@ -138,6 +148,8 @@ for mode, use_kb in (("git", True), ("git", False), ("odoo", True), ("kb", True)
     check(f"{label}: no jinja left", "{%" not in text and "{{" not in text)
     check(f"{label}: Writing a record", "## Writing a record" in text)
     check(f"{label}: adr-number.sh only in git mode", ("adr-number.sh" in text) == (mode == "git"))
+    check(f"{label}: the glossary through kb only with kb", ("kb search --kind term" in text) == use_kb)
+    check(f"{label}: _Areas_ in the format only with kb", ("_Areas_:" in text) == use_kb)
     check(f"{label}: reading through kb with kb", ("kb search --kind adr" in text) == use_kb)
     check(f"{label}: where it is written", {
         "git": "`$ACME_DIR/docs/adr/NNNN-slug.md`",

@@ -92,7 +92,9 @@ tests, security (ACL/record rules), and error handling are never on it.
 ## Rules
 
 - Complete, working code — never stubs or TODO placeholders.
-- If `${{ project_dir_var }}/CONTEXT.md` exists, Read it first and use its
+- If `${{ project_dir_var }}/CONTEXT.md` exists, read its terms first{% if use_kb %} (the
+  task's terms through `kb context <id>`, a word through `kb search --kind term`;
+  the file itself for a term this branch adds){% endif %} and use its
   canonical terms for model/field/method names, field strings and labels;
   its `_Avoid_` synonyms are red flags. Before "fixing" a surprising design,
   check {{ adr_where }} — it may be deliberate.

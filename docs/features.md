@@ -38,7 +38,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   state rule confirmed by the requester as a table with real examples, the case
   against, an appetite agreed before options are drawn — and
   **domain-modeling**: a `CONTEXT.md` glossary of canonical terms mapped to Odoo
-  models + decision records, both maintained as design conversations resolve; the records live
+  models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
   where `adr_mode` says: `docs/adr/` files with a front matter (git; `adr-number.sh` numbers a
   record across every branch and worktree, so two parallel branches cannot take one number),
   production Odoo (odoo) or kb alone (kb), and agents read them through kb in every mode, git

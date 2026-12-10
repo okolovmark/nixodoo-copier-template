@@ -345,7 +345,8 @@ having higher priority than your defaults.
 <body of feedback_workflow>
 
 ### Rule 4 — Shared language
-If `${{ project_dir_var }}/CONTEXT.md` exists, Read it before starting.
+If `${{ project_dir_var }}/CONTEXT.md` exists, read its terms before starting{% if use_kb %}:
+the task's terms come with `kb context`, a word through `kb search --kind term`{% endif %}.
 Use its canonical terms for model/field/method names, field strings,
 labels and docs; the `_Avoid_` synonyms are red flags. Check
 {{ adr_where }} before changing a surprising design: do not
