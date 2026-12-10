@@ -36,7 +36,10 @@ if [ "${2:-}" = --clean ]; then
 import sys, urllib.parse, urllib.request
 url, tag = sys.argv[1:]
 query = urllib.parse.urlencode({"query": f'tag:"{tag}"'})
-urllib.request.urlopen(urllib.request.Request(f"{url}/api/v1/search?{query}", method="DELETE"), timeout=10)
+try:
+    urllib.request.urlopen(urllib.request.Request(f"{url}/api/v1/search?{query}", method="DELETE"), timeout=10)
+except OSError:  # not answering, or an HTTP error: the WARNING says it, no traceback
+    sys.exit(1)
 PY
     exit 0
 fi

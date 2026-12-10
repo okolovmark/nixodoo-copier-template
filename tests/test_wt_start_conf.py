@@ -3572,17 +3572,22 @@ class FakeSmtp:
         self.server.server_close()
 
 
-def mail_project(root, binary=False, unit=False, active=True, nix=None):
+def mail_project(root, binary=False, unit=False, active=True, nix=None, smtp_default=None):
     """Lay out a project at `root` with the rendered wt-common.sh and wt-mail.sh and an env `x`
     (DB wt_x_110526). psql and systemctl are stubs logging to root/events (psql its -v values and
     the SQL it reads); a mailpit binary sits in the default profile's libexec when `binary`, the
     user unit exists when `unit`; `systemctl is-active` answers `active`; `nix profile list`
-    prints `nix`. Returns the command and its environment."""
+    prints `nix`; `smtp_default` stands in for the machine Mailpit's SMTP address (a free port,
+    so a Mailpit running on this machine stays out of the case). Returns the command and its
+    environment."""
     scripts, bin_dir, env_dir = root / "scripts", root / "bin", root / ".worktrees/_env/x"
     for d in (scripts, bin_dir, env_dir):
         d.mkdir(parents=True)
     (env_dir / "db").write_text("wt_x_110526\n")
-    (scripts / "wt-common.sh").write_text(render_script(COMMON_SRC))
+    common = render_script(COMMON_SRC)
+    if smtp_default:
+        common = common.replace("WT_MAILPIT_SMTP_DEFAULT=127.0.0.1:1025", f"WT_MAILPIT_SMTP_DEFAULT={smtp_default}")
+    (scripts / "wt-common.sh").write_text(common)
     shutil.copy(MAIL_SRC, scripts / "wt-mail.sh")
     events = root / "events"
     stubs = {
@@ -3630,19 +3635,20 @@ def without_mailpit_installed_the_envs_mail_stays_blocked_and_the_install_is_nam
 def the_first_start_writes_the_machines_mailpit_unit_and_a_later_one_leaves_it():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        # nothing answers on 127.0.0.1:1025 here: the unit is written, the mail stays blocked
-        proc, events = run_mail(root, binary=True)
+        # nothing answers on the machine Mailpit's port here: the unit is written, the mail stays blocked
+        dead = f"127.0.0.1:{socket_free_port()}"
+        proc, events = run_mail(root, binary=True, smtp_default=dead)
         unit = (root / ".config/systemd/user/mailpit.service").read_text()
-        assert ("ExecStart=%h/.nix-profile/libexec/wt-browser/mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 "
+        assert (f"ExecStart=%h/.nix-profile/libexec/wt-browser/mailpit --listen 127.0.0.1:8025 --smtp {dead} "
                 "--database %S/mailpit/mailpit.db --smtp-auth-accept-any --smtp-auth-allow-insecure --tags-username") in unit, unit
         assert "StateDirectory=mailpit" in unit and "WantedBy=default.target" in unit, unit
         assert events.splitlines()[:3] == ["systemctl --user daemon-reload", "systemctl --user enable -q mailpit.service",
                                            "systemctl --user is-active -q mailpit.service"], events
-        assert proc.returncode == 0 and "does not answer on 127.0.0.1:1025" in proc.stderr and "psql" not in events
+        assert proc.returncode == 0 and f"does not answer on {dead}" in proc.stderr and "psql" not in events
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         # another project wrote it already: kept as it is, started when it is not running
-        proc, events = run_mail(root, binary=True, unit=True, active=False)
+        proc, events = run_mail(root, binary=True, unit=True, active=False, smtp_default=f"127.0.0.1:{socket_free_port()}")
         assert (root / ".config/systemd/user/mailpit.service").read_text() == "[Service]\nExecStart=/old/mailpit\n"
         assert "daemon-reload" not in events and "systemctl --user start mailpit.service" in events, events
 
@@ -3693,7 +3699,7 @@ def clean_deletes_the_envs_tagged_mail_and_nothing_else():
         (root / ".worktrees/_env/x/mail_tag").write_text("wt_x_110526")
         proc = subprocess.run([*cmd, "--clean"], capture_output=True, text=True,
                               env={**env, "WT_MAILPIT_URL": f"http://127.0.0.1:{socket_free_port()}"})
-        assert proc.returncode == 0 and "stays in Mailpit" in proc.stderr, proc.stderr
+        assert proc.returncode == 0 and "stays in Mailpit" in proc.stderr and "Traceback" not in proc.stderr, proc.stderr
 
 
 CRON_FIXTURE = """
