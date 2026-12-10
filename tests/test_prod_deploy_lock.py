@@ -477,9 +477,13 @@ def _(b):
     rc, out = b.run(b.deploy, "prod", "--restart-only", "--link-addons", "--pin", "src/odoo=fedcba9",
                     FAKE_GIT_HEAD="fedcba98")
     expect(rc == 0 and "PIN_OK src/odoo fedcba98" in out, ("--restart-only checks its pins too", rc, out))
+    rc, out = b.run(b.deploy, "prod", "--restart-only", "--link-addons", "--pin", "./src/odoo=fedcba9",
+                    FAKE_GIT_HEAD="fedcba98")
+    expect(rc == 0 and "PIN_OK ./src/odoo fedcba98" in out and "proj/./src/odoo rev-parse" in b.calls()[-2],
+           ("a repos.yaml key as repos.yaml spells it", rc, out, b.calls()))
 
 
-@case("--pin validation: <dir>=<hex revision>, no .., only with --link-addons")
+@case("--pin validation: <dir>=<hex revision>, ./ allowed, no .., only with --link-addons")
 def _(b):
     b.run(b.lock, "prod", "acquire", "5")
     for args in (("prod", "-u", "a", "--pin", "src/odoo=0123456"), ("prod", "-u", "a", "--link-addons", "--pin"),
@@ -488,6 +492,8 @@ def _(b):
                  ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo=012345"),
                  ("prod", "-u", "a", "--link-addons", "--pin", "../etc=0123456"),
                  ("prod", "-u", "a", "--link-addons", "--pin", "/src/odoo=0123456"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "./../etc=0123456"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", ".src=0123456"),
                  ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo=0123456;true")):
         rc, out = b.run(b.deploy, *args)
         expect(rc == 2, (args, rc, out))

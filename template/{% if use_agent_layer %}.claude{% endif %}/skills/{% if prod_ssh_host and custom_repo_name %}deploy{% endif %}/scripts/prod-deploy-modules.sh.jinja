@@ -22,9 +22,11 @@
 # module depends on: a dependency whose code the deploy changes goes in -u.
 #
 # --restart-only runs no -u and no -i: pull (and re-link with --link-addons),
-# then restart. It is for code the restart alone loads, a diff that changes no
-# field, view, data file or manifest version (a code-only re-pin, an import-only
-# change of a module whose update would re-initialize half the database).
+# then restart. It is for code the restart alone loads: a diff that changes no
+# field, view or other data file, manifest version, translation,
+# _sql_constraints, model init() / _auto_init(), nor anything a data file's
+# <function> loads (a code-only re-pin, an import-only change of a module whose
+# update would re-initialize half the database).
 #
 # --link-addons runs `{{ prod_link_addons_cmd }}` on the box: it re-links the addon
 # symlinks and checks each pinned repo out at its revision. Pass it when a module
@@ -33,10 +35,11 @@
 #
 # --pin <dir>=<rev>, one per pin the deploy moves, checks after the re-link that
 # the checkout <dir> of the project (src/<key> for an addons.yaml repo, the key
-# itself for a repos.yaml one, src/odoo for the core) sits at <rev>, a full or
+# itself for a repos.yaml one, ./src/odoo for the core) sits at <rev>, a full or
 # abbreviated commit: the re-link fetches each revision and checks it out, and a
 # checkout left elsewhere would run the update on the old code and still exit 0.
-# A mismatch is PIN_MISMATCH, DEPLOY_EXIT=5, before any update or restart.
+# A mismatch is PIN_MISMATCH, DEPLOY_EXIT=5, before any update or restart: a
+# failed deploy (the pull and the re-link have run).
 #
 # Refuses to run unless the box's deploy lock is held (deploy skill Step 3.5,
 # prod-deploy-lock.sh beside this file): DEPLOY_LOCK_MISSING, DEPLOY_EXIT=3,
@@ -76,7 +79,7 @@ while [ $# -gt 0 ]; do
         --restart-only) RESTART_ONLY=--restart-only; shift ;;
         --pin)
             [ $# -ge 2 ] || { echo "missing <dir>=<rev> after --pin" >&2; exit 2; }
-            [[ "$2" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*=[0-9a-f]{7,40}$ && "$2" != *..* ]] \
+            [[ "$2" =~ ^(\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*=[0-9a-f]{7,40}$ && "$2" != *..* ]] \
                 || { echo "--pin takes <dir>=<commit>, a project-relative dir and a hex revision: $2" >&2; exit 2; }
             PINS="${PINS:+$PINS }$2"
             shift 2 ;;

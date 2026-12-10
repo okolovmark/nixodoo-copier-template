@@ -140,18 +140,24 @@ RANGE="$MC^1..$MC"
   box's last pull, not only the re-pin: list it first
   (`git -C {{ prod_remote_project_dir }} log --oneline HEAD..origin/<its branch>`
   on the box after a `fetch`) and name what rides along in the plan. A
-  **code-only re-pin** — the pinned repo's diff changes no field, view, data
-  file or manifest version in the modules it touches — needs no `-u` at all:
-  Step 2 with `--restart-only --link-addons` re-links and restarts, and the
-  restart loads the new code.
+  **code-only re-pin** — the pinned repo's diff changes nothing only an update
+  applies (the list below the bullets) in the modules it touches — needs no
+  `-u` at all: Step 2 with `--restart-only --link-addons` re-links and
+  restarts, and the restart loads the new code.
 - **the pin check** — every pin the deploy moves, in `addons.yaml` and in
   `repos.yaml` alike, is checked on the box after the re-link and before the
   update: its checkout (`src/<key>` for an `addons.yaml` repo, the key itself
-  for a `repos.yaml` one, `src/odoo` for the core) must sit at the new
+  for a `repos.yaml` one, `./src/odoo` for the core) must sit at the new
   `revision:`. The re-link fetches each revision and checks it out, and a
   checkout left on another commit runs the update on the old code, exit 0.
   The Step-2 script takes each as `--pin <checkout>=<new revision>`
   (`PIN_MISMATCH`, exit 5, before any update); Step 2b's sequences print it.
+  A mismatch is a failed deploy (Step 7). Its usual cause: the box's checkout
+  of this repo was never fast-forwarded to the merged re-pin, so the
+  `addons.yaml` / `repos.yaml` the re-link read there still name the old
+  revision — check with `git -C {{ prod_remote_project_dir }} log -1 --oneline`
+  and `grep -n revision addons.yaml repos.yaml` in that folder, and say which
+  in the report.
 - **a core re-pin** (`repos.yaml` moves the `revision:` of the Odoo core,
   `src/odoo`) → the module rule above does not fit: the core's top-level dirs
   are `addons`, `odoo`, `doc`. The modules are those whose directory the core
@@ -181,18 +187,36 @@ RANGE="$MC^1..$MC"
   plan{% if status_mcp == 'teams' %} and send the Step-4 message without its Task line{% endif %}; never guess a task.
 {% endif %}
 - **exclusive-lock check** — what the update would run under an
-  AccessExclusiveLock (`deploy-checks` skill, lock risk), for the planned `-u`
-  list (the modules the range touches when you leave `--modules` out):
+  AccessExclusiveLock (`deploy-checks` skill, lock risk), over everything the
+  pull lands (riders included) and for the planned `-u` and `-i` lists. It
+  needs `PROD_HEAD`, so run it after "Derive the module list from the pull"
+  below, and again whenever those lists change (Step 3.5's re-list, a module
+  left out of `-u`):
 
   ```bash
   python3 "${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/lock-risk.py" \
-    --repo "$REPO" --range "$RANGE" --modules <the -u list>
+    --repo "$REPO" --range "$PROD_HEAD..origin/{{ odoo_version }}" --range "$RANGE" \
+    --modules <the -u list> --install <the -i list> \
+    --also "${{ project_dir_var }}/.local/share/Odoo/addons/{{ odoo_version }}"
   ```
 
+  For a merged PR the first range already holds it: drop `--range "$RANGE"`.
+  Leave out a flag whose list is empty. `--also` is the local symlink farm:
+  its manifests tell which modules depend on the `-u` list.
+
   `STEP_2B=yes` → this deploy runs **Step 2b (service stopped)** instead of
-  Step 2. Each `LOCK_RISK <module>: <reason>` line goes into the plan:
-  - `migration DDL in <file>` — a migration or `hooks.py` the range adds to
-    runs `DROP TABLE` / `DROP COLUMN` / `ALTER TABLE` / `TRUNCATE` / `LOCK TABLE`.
+  Step 2. `STEP_2B=unknown` (a `LOCK_RISK_ERROR` line) or no `STEP_2B` line →
+  the check did not run: a Step-3 stop, never a pass. Each
+  `LOCK_RISK <module>: <reason>` line goes into the plan:
+  - `DDL in <file>` — a migration (`migrations/`, `upgrades/`) or a hook
+    (`hooks.py`, `hooks/`, `__init__.py`) the ranges add to runs `DROP TABLE` /
+    `DROP COLUMN` / `DROP INDEX` / `ALTER TABLE` / `TRUNCATE` / `LOCK TABLE`, or
+    a helper that does (openupgradelib's `rename_fields`, `odoo.tools.sql`'s
+    `set_not_null`, …).
+  - `<model>.init runs …` / `<model>._auto_init runs …` — DDL or bulk writes
+    that run on every update of the module, whatever its diff. One a guard
+    keeps from running twice is moot after it has run once: read it, and say
+    which in the plan.
   - `field <model>.<field> removed` — a stored field the diff takes out of a
     model: at the end of the update Odoo drops its column (`ALTER TABLE …
     DROP COLUMN`). With the caveat `unless a module outside this repo defines
@@ -204,12 +228,18 @@ RANGE="$MC^1..$MC"
     inheriting that model while the registry holds only the modules loaded
     before it, so it drops the NOT NULL of every column a later module owns
     (a later pass adds it back), one `ALTER TABLE` each: on a live service the
-    first busy table ends the update in a lock timeout, rolled back whole. Step
-    2b, or — when that module's diff changes no field, view, data file or
-    manifest version (import order, tests, method bodies) — leave it out of
-    `-u` and let the restart load its code (Step 2; `--restart-only` when no
-    module is left to update), and run the check again for the list that is
-    left.
+    first busy table ends the update in a lock timeout, rolled back whole. An
+    install (`-i` list) does the same. Step 2b, or — when that module's diff
+    changes nothing only an update applies (the list below the bullets) — leave
+    it out of `-u` and let the restart load its code (Step 2; `--restart-only`
+    when no module is left to update), and run the check again for the list
+    that is left.
+
+  `LOCK_RISK_NOTE <module>: extends <mixin> …, updated as a dependent of <m> if
+  installed` — Odoo updates every installed module that depends on an updated
+  one, so such a dependent re-initializes the same tables. A warning, not
+  Step 2b: show the lines in the plan, and whether the box has the module
+  installed if you know it.
 - **blast radius** — classify the merged diff (`deploy-checks` skill; extend
   `BLAST_HIGH_MODELS` with the models that carry this business's critical
   documents):
@@ -225,11 +255,15 @@ RANGE="$MC^1..$MC"
 
 `-u`/`-i` is run for every affected module — Python changes can alter DB
 structure (new fields), so an update is the default; never skip it on a guess.
-The one exception is a module whose diff provably changes no field, view, data
-file or manifest version (import order, tests, method bodies): the restart
-loads that code without an update. Leave such a module out of `-u` only when
-its update is costly or risky (Step 1, exclusive-lock check), and with no
-module left to update the deploy is Step 2's `--restart-only`.
+The one exception is a module whose diff provably changes **nothing only an
+update applies**: no field; no view or other data file; no manifest version;
+no translation; no `_sql_constraints`; no model `init()` / `_auto_init()`; and
+nothing a data file's `<function>` loads (a release note's `notes/*.html`,
+which Step 7.5 expects the update to have loaded). Import order, tests and
+method bodies are such a diff: the restart loads that code without an update.
+Leave such a module out of `-u` only when its update is costly or risky (Step
+1, exclusive-lock check), and with no module left to update the deploy is Step
+2's `--restart-only`.
 
 **Derive the module list from the pull, not from the PR.** `git pull origin
 {{ odoo_version }}` fast-forwards the whole branch, so everything merged since prod's last
@@ -302,14 +336,14 @@ bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.s
 - `--pin <checkout>=<revision>` on a re-pin, one per moved pin (Step 1, the pin
   check): after the re-link the script reads the checkout's `HEAD`, prints
   `PIN_OK <checkout> <commit>`, or stops with `PIN_MISMATCH`, `DEPLOY_EXIT=5`,
-  before any update or restart. The pull and the re-link have run by then:
-  re-run the re-link until the checkout is right, then the script again;
-  never leave the box so, since the next restart would load that code without
-  its update.
+  before any update or restart. That is a failed deploy like any non-zero
+  exit (Step 5 → Step 7: the ❌ message, the lock marked failed, STOP). The
+  pull and the re-link have run by then, so the next restart would load that
+  code without its update: the report says so, with the cause Step 1 names.
 - `--restart-only` runs no update: pull, re-link with `--link-addons`, restart.
-  Only for a diff the restart alone loads (Step 1: a code-only re-pin, or every
-  module left out of `-u`); it takes no `-u` or `-i`, and stamps no `update`
-  phase.
+  Only for a diff that changes nothing only an update applies (Step 1: a
+  code-only re-pin, or every module left out of `-u`); it takes no `-u` or
+  `-i`, and stamps no `update` phase.
 - Prints the whole remote log, then `DEPLOY_EXIT=<n>`, and exits non-zero when
   the update failed, so a broken deploy cannot read as success.
 - It runs exactly this on the box (the live service keeps serving during
@@ -425,8 +459,9 @@ deploys on top of it.
 
 The pin check of the first call: each moved pin's commit must start with its
 new `revision:`. One that does not → stop there, before the `stopped` stamp:
-the service still serves the old code; re-run the re-link until the checkout
-is right.
+a failed deploy (Step 7: the ❌ message, the lock marked failed, STOP). The
+service still serves the old code, but the pull and the re-link have run; the
+report names the cause Step 1's pin check gives.
 
 Odoo drops a removed model's table only while the model is still in the
 registry, so a retirement PR must drop it in its own migration — expect these
@@ -442,31 +477,46 @@ service stopped for longer, and with a dump before anything changes. In order:
    of the new core commit so the later checkout downloads nothing:
    `git -C {{ prod_remote_project_dir }}/src/odoo fetch --depth 1 origin <new revision>`.
 2. **Stop.** The `phase <PR> stopped` stamp and the stop, as above.
-3. **Dump, re-link, pin check, update — one detached run.** The update call
-   above, its `bash -c` command led by the dump, the re-link and the core's pin
-   check, each `&&` the next and each logging to the same file, so a failed
-   step updates nothing (no single quote in it: the whole call sits inside
-   one):
+3. **Re-link and pin check, in the foreground.** The first call's re-link and
+   pin-check lines (with its `set -euo pipefail` and `PATH` lines) as a call of
+   their own, `ssh -A` like the others and never detached: the re-link fetches
+   the `addons.yaml` pins over SSH on your forwarded key, which a detached run
+   has lost once the call returns. The pin check reads `./src/odoo` and every
+   other moved pin. The re-link checks the core out first, then empties the
+   symlink folder `{{ prod_remote_project_dir }}/.local/share/Odoo/addons/{{ odoo_version }}`
+   and links every pinned repo into it again. A re-link that fails, or a pin
+   off its revision, leaves the service stopped with that folder half-built
+   and the core perhaps on the new commit: run the re-link again until it
+   exits 0 with every pin right, and never start the service on a half-built
+   folder. If it cannot get there, tell the user at once, go to Step 7's
+   failure path, and leave the service stopped for whoever repairs it.
+4. **Dump and update — one detached run.** The update call above, its
+   `bash -c` command led by the dump, the dump's `&&` before the update, so a
+   failed dump updates nothing. The dump gets a name of its own per attempt: a
+   retry never meets the directory of an earlier one, and never writes over
+   what may be the only copy from before the update. Inside that call `$` is
+   escaped as its `\$?` is, and no single quote may appear:
 
    ```sh
-   pg_dump -Fd -j 4 -f ~/predeploy-pr<PR>.dump {{ prod_db_name }} >> /tmp/deploy-pr<PR>.log 2>&1 && cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }} >> /tmp/deploy-pr<PR>.log 2>&1 && git -C src/odoo rev-parse HEAD | tee -a /tmp/deploy-pr<PR>.log | grep -q ^<new revision> && python ... -u <the core's modules, or all> ...
+   D=~/predeploy-pr<PR>-\$(date -u +%Y%m%dT%H%M%SZ).dump && echo DUMP=\$D >> /tmp/deploy-pr<PR>.log && pg_dump -Fd -j 4 -f \$D {{ prod_db_name }} >> /tmp/deploy-pr<PR>.log 2>&1 && python ... -u <the core's modules, or all> ...
    ```
 
    `pg_dump` connects as Odoo does: set `PGHOST`, `PGPORT`, `PGUSER`,
    `PGPASSWORD` from `{{ prod_remote_odoo_conf }}`'s `db_host`, `db_port`,
    `db_user`, `db_password` when it names them. The dump needs the free disk
-   of a copy of the database; the re-link only touches files. A non-zero
-   `RETRY_EXIT` with no update in the log stopped at the dump, the re-link or
-   the pin check: the database is untouched, but the core checkout may have
-   moved, so put it right before the service starts on any code.
-4. **Poll, read, start, `phase <PR> up`**, as above, and the deploy goes on
+   of a copy of the database; its `DUMP=` line in the log names it. A non-zero
+   `RETRY_EXIT` with no update in the log stopped at the dump: the database is
+   untouched, the checkout and the symlink folder already hold the new pins;
+   fix what stopped the dump and run this call again, the service stopped
+   meanwhile.
+5. **Poll, read, start, `phase <PR> up`**, as above, and the deploy goes on
    from Step 5's result rules, with the T+0 and T+60 checks of a high blast
    radius. The dump stays on the box until the T+60 check passed; deleting it
    is the user's call.
 
-The window is the dump plus an update of every module the core diff touches,
-`-u all` most often: say so in the plan{% if status_mcp == 'teams' %} and in the START message{% endif %}, with the
-last dump's and update's durations if the box has done one before.
+The window is the re-link, the dump and an update of every module the core
+diff touches, `-u all` most often: say so in the plan{% if status_mcp == 'teams' %} and in the START message{% endif %}, with
+the last durations if the box has done one before.
 
 ## Step 3 — Show the plan; the command is the approval
 
@@ -479,6 +529,8 @@ second "go"**:
   earns (T+0 / T+60 / none), including any project write step the check needs,
 - **whether it runs Step 2 (an update, or `--restart-only`) or Step 2b** (a
   core re-pin: its variant, with the dump), and for 2b the expected downtime,
+  with the `LOCK_RISK` lines and the `LOCK_RISK_NOTE` warnings of Step 1's
+  exclusive-lock check,
 - on a re-pin, each moved pin with its old and new revision and the checkout
   the pin check reads,
 - the **full deploy command verbatim**, and the lock and merge commands of
@@ -493,7 +545,8 @@ second "go"**:
 when the plan holds something the command did not imply:
 - **Step 2b** (Step 1's exclusive-lock check: the service goes down for
   minutes), with the `LOCK_RISK` lines, and for an `extends <mixin>` line
-  whether its module can leave `-u` instead;
+  whether its module can leave `-u` instead; an exclusive-lock check that gave
+  `STEP_2B=unknown` or no `STEP_2B` line is the same stop;
 - **riders** — merged PRs the pull carries along that the command did not name;
 - **blast radius high** (the deploy touches this business's critical documents
   and earns the T+60 check);
@@ -504,6 +557,10 @@ when the plan holds something the command did not imply:
   them. A check without its `UI_EDITS_DONE` line is the same stop;
 - a **module never deployed from here** — the permission rule the user must
   paste first (`scripts/README.md`, Permissions);
+- a **call form of the deploy script the project's permission text does not
+  name yet** — `-u` and `-i` together, `--restart-only`, `--pin` — which would
+  otherwise go to the classifier at Step 5, after the merge: the user adds it
+  to that text first (`scripts/README.md`, Permissions);
 - anything in Step 0 or Step 1 that did not add up (a check you could not read,
   a module list that does not match the files).
 
@@ -560,9 +617,11 @@ including this PR. It must read exactly the planned module set; a new module
 means a rider merged while you held the lock (someone merging by hand), and
 that is the Step-3 anomaly again: stop and ask, lock held — the question is
 short and the answer changes the `-u` list. Run the Step-1 UI-edits check for
-the rider's `-u` modules first, so the question carries its lines too. After an
-acquire that waited on another deploy, run the check again in full: records may
-have changed while you waited.
+the rider's `-u` modules first, and the Step-1 exclusive-lock check again over
+`PROD_HEAD..origin/{{ odoo_version }}` (fetched again) for the new lists, so the question
+carries their lines too: a rider can turn the deploy into Step 2b. After an
+acquire that waited on another deploy, run both checks again in full: records
+may have changed while you waited, and the pull may land more.
 
 {% if tickets_mcp == 'odoo' and task_ai_driven %}
 Keep the PR number of every merge commit in that listing (`Merge pull request #<n>`:

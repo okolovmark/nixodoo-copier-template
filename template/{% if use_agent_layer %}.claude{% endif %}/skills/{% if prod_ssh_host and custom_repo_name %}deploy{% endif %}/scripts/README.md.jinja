@@ -45,12 +45,18 @@ Two rule shapes, and the difference matters:
   deploy script needs, and the script validates its own arguments (host,
   `-u` and/or `-i` each once with a `^[a-z0-9_,]+$` module list, or
   `--restart-only` alone; `--link-addons`, and with it any number of
-  `--pin <dir>=<hex revision>`, the dir project-relative without `..`) so the
+  `--pin <dir>=<hex revision>`, the dir project-relative, `./` allowed, no `..`) so the
   prose can describe a closed set.
   The lock script needs the same shape: its PR number changes every deploy, and
   it validates host, action (`acquire|status|release|mark-failed|phase`), a
   numeric PR, a phase name (`update|restart|stopped|up`), a numeric `--wait`
   and `--force`.
+
+The deploy script's call forms grew: `-u` and `-i` in one call, `--restart-only`,
+`--pin <dir>=<revision>`. A project's permission text for it written for
+`<-u|-i> <modules> [--link-addons]` does not cover them, so such a call goes to
+the classifier at Step 5, after the merge. The text must name each form before
+its first use; the deploy skill's Step 3 stops on a form it does not name yet.
 
 **Claude cannot write its own permission file** — by any tool, and the refusal
 is not negotiable. Compose the entry, hand it to the user, and let them paste
