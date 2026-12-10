@@ -53,5 +53,5 @@ if [ -n "${WT_VANILLA:-}" ]; then
 elif [ -n "$SEED_DUMP" ]; then
     echo "STATUS: bootstrap-ok (seed dump: $(basename "$SEED_DUMP")${WT_DUMP:+, from WT_DUMP})"
 else
-    echo "STATUS: bootstrap-ok-NO-DUMP — {% if backup_s3_bucket %}run \`nix run .#download-backup\` once to fetch the prod seed{% else %}put a prod dump into backup/{% endif %} before starting sessions"
+    echo "STATUS: bootstrap-ok-NO-DUMP — {% if backup_s3_bucket %}run \`nix run .#download-backup\` once to fetch the prod seed{% else %}put a prod dump into backup/{% endif %} before starting sessions; with no production yet, seed from a vanilla env: wt-start.sh <slug> --vanilla=<modules>, then wt-seed-dump.sh <slug>"
 fi

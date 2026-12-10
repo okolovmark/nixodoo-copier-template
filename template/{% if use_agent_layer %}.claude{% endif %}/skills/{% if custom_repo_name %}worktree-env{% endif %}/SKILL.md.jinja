@@ -67,6 +67,9 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
 - `wt-bootstrap.sh` — one-time, light: installs the `odoo{{ dev_service_suffix }}-wt@.service` template unit
   and checks the seed dump is present. **No DB work.**
   `wt-start.sh` calls it automatically.
+- **`wt-seed-dump.sh <vanilla-slug> [--force]`** — a project with no production yet: dump a
+  vanilla env's database into `backup/` as the first seed, see
+  [Prerequisite — the seed dump](#prerequisite--the-seed-dump).
 - **`wt-test.sh <slug> <odoo args...>`** — a one-shot run against the session, tests
   above all (`wt-test.sh <slug> -u <module> --test-enable --test-tags /<module>`):
   the session conf and DB, a free port, the IPv4 loopback, a dbfilter naming the DB.
@@ -161,6 +164,13 @@ run it once first.
 Place a prod dump into `backup/` manually (any `*.dump` produced by `pg_dump -Fc`);
 the newest file is used. If `wt-start` reports no dump, ask the user to drop one in.
 {% endif %}
+
+**A project without production yet** has no dump to restore. Make its first seed from a
+vanilla env, which needs none: `wt-start.sh <slug> --vanilla=<modules>`, then
+**`wt-seed-dump.sh <slug>`** dumps that env's database into
+`backup/{{ prod_db_name }}_<YYYY-MM-DD-HH-MM-SS>.dump`, the name a production dump has. It refuses an env
+that is not vanilla (exit 1), and a `backup/` that already holds a dump (exit 3) unless
+`--force`: the newest dump is the one sessions restore.
 
 **Check the dump's name before a restore: it is the only reliable date.** A dump named
 `<db>_YYYY-MM-DD-HH-MM-SS.dump` carries its day (the dump host's clock), and a new env's DB is named
