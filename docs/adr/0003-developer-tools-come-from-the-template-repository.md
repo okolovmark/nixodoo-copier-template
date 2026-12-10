@@ -48,6 +48,8 @@ Pins: nixos-26.05 for everything but entire, which stays at 0.6.2 there: it come
 
 - A tool's version moves only when this repository's `flake.lock` moves and the developer runs
   `nix profile upgrade nixodoo-tools`.
+- The profile's bin usually comes first on PATH, so its tools take over from copies a developer
+  already has, with how those are set up. The README offers the single packages for keeping them.
 - A project generated before this decision has uv, git, ccze and pre-commit in its `dev-server`
   profile. Upgrade that profile (`nix profile upgrade dev-server`, after `copier update`) before
   adding `nixodoo-tools`, or the two clash on `bin/uv` in the same profile.
