@@ -12,7 +12,7 @@ involved. On that throwaway box `git`, `python` and `systemctl` are stubs in
 ~/.nix-profile/bin: the update and the restart only log themselves, and the
 Odoo health probe (`python -c`) answers once the stub restart has run. Every
 case is one claim SKILL.md or scripts/README.md makes about the lock, or about
-the flags prod-deploy-modules.sh takes (-u and -i together, --restart-only).
+the flags prod-deploy-modules.sh takes (-u and -i together, --restart-only, --pin).
 """
 
 import os
@@ -61,6 +61,7 @@ cp "$HOME/proj/.deploy-lock/info" "$HOME/info-during-restart" 2>/dev/null
 STUB_GIT = """#!/usr/bin/env bash
 cat > /dev/null
 echo "git $*" >> "$HOME/calls"
+case "$*" in *" rev-parse HEAD") echo "${FAKE_GIT_HEAD:-0123456789abcdef0123456789abcdef01234567}" ;; esac
 """
 
 FAKE_SSH = """#!/usr/bin/env bash
@@ -455,6 +456,39 @@ def _(b):
                  ("prod", "-u", "a", "-u", "b"), ("prod", "-i", "a", "-i", "b"), ("prod", "--link-addons"),
                  ("prod", "--restart-only", "-u", "a"), ("prod", "-i", "a", "--restart-only"),
                  ("prod", "-u", "a", "--bogus"), ("prod", "-u", "a", "extra"), ("box", "-u", "a")):
+        rc, out = b.run(b.deploy, *args)
+        expect(rc == 2, (args, rc, out))
+    expect(not b.calls(), ("something ran on the box", b.calls()))
+
+
+@case("--pin: the re-linked checkout at its pin goes on; elsewhere PIN_MISMATCH, exit 5, nothing updated")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    rc, out = b.run(b.deploy, "prod", "-u", "foo_sale", "--link-addons", "--pin", "src/odoo=0123456",
+                    "--pin", "src/other=0123456789abcdef0123456789abcdef01234567")
+    expect(rc == 0 and "PIN_OK src/odoo 0123456789abcdef" in out and "PIN_OK src/other " in out, (rc, out))
+    expect([c.split()[0] for c in b.calls()] == ["git", "link-addons", "git", "git", "python", "systemctl"], b.calls())
+    expect("rev-parse HEAD" in b.calls()[2] and "proj/src/odoo" in b.calls()[2], b.calls())
+    (b.home / "calls").unlink()
+    rc, out = b.run(b.deploy, "prod", "-u", "foo_sale", "--link-addons", "--pin", "src/odoo=fedcba9",
+                    FAKE_GIT_HEAD="0123456789abcdef0123456789abcdef01234567")
+    expect(rc == 5 and "PIN_MISMATCH src/odoo is at 0123456789abcdef" in out and "DEPLOY_EXIT=5" in out, (rc, out))
+    expect(not any(c.startswith(("python", "systemctl")) for c in b.calls()), ("updated or restarted", b.calls()))
+    rc, out = b.run(b.deploy, "prod", "--restart-only", "--link-addons", "--pin", "src/odoo=fedcba9",
+                    FAKE_GIT_HEAD="fedcba98")
+    expect(rc == 0 and "PIN_OK src/odoo fedcba98" in out, ("--restart-only checks its pins too", rc, out))
+
+
+@case("--pin validation: <dir>=<hex revision>, no .., only with --link-addons")
+def _(b):
+    b.run(b.lock, "prod", "acquire", "5")
+    for args in (("prod", "-u", "a", "--pin", "src/odoo=0123456"), ("prod", "-u", "a", "--link-addons", "--pin"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo=main"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo=012345"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "../etc=0123456"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "/src/odoo=0123456"),
+                 ("prod", "-u", "a", "--link-addons", "--pin", "src/odoo=0123456;true")):
         rc, out = b.run(b.deploy, *args)
         expect(rc == 2, (args, rc, out))
     expect(not b.calls(), ("something ran on the box", b.calls()))

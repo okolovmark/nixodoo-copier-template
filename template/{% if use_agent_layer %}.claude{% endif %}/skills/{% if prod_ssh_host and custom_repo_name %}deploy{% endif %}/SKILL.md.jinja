@@ -144,6 +144,35 @@ RANGE="$MC^1..$MC"
   file or manifest version in the modules it touches — needs no `-u` at all:
   Step 2 with `--restart-only --link-addons` re-links and restarts, and the
   restart loads the new code.
+- **the pin check** — every pin the deploy moves, in `addons.yaml` and in
+  `repos.yaml` alike, is checked on the box after the re-link and before the
+  update: its checkout (`src/<key>` for an `addons.yaml` repo, the key itself
+  for a `repos.yaml` one, `src/odoo` for the core) must sit at the new
+  `revision:`. The re-link fetches each revision and checks it out, and a
+  checkout left on another commit runs the update on the old code, exit 0.
+  The Step-2 script takes each as `--pin <checkout>=<new revision>`
+  (`PIN_MISMATCH`, exit 5, before any update); Step 2b's sequences print it.
+- **a core re-pin** (`repos.yaml` moves the `revision:` of the Odoo core,
+  `src/odoo`) → the module rule above does not fit: the core's top-level dirs
+  are `addons`, `odoo`, `doc`. The modules are those whose directory the core
+  diff touches, `addons/<module>/` and `odoo/addons/<module>/` (the update
+  skips the ones not installed); with `base` among them the update is `-u all`.
+  Both revisions' trees (the full revisions `repos.yaml` holds), without moving
+  the checkout:
+
+  ```bash
+  CORE="${{ project_dir_var }}/src/odoo"
+  git -C "$CORE" fetch --no-write-fetch-head --depth 1 origin <old revision> <new revision>
+  git -C "$CORE" diff --name-only <old revision> <new revision> \
+    | sed -nE 's#^(odoo/)?addons/([^/]+)/.*#\2#p' | sort -u
+  ```
+
+  A core re-pin always runs Step 2b's core sequence (the service stopped, a
+  dump first), and its blast radius is **high** by hand: `blast-radius.py` and
+  `lock-risk.py` read an addons repo, not the core. Before trusting the range,
+  read what in it this project builds on: the custom overrides of the core
+  methods and models it changes (`find-code`: `lsp.py model <model>`), patches
+  of the front-end components it changes, and `requirements.txt`.
 {% if tickets_mcp == 'odoo' %}
 - **task key(s)** = the `{{ ticket_prefix }}-xxxx` key(s) in the PR title / body / branch.
   Resolve each to its task now, a read before the merge (`odoo-tickets` → Resolve a
@@ -262,14 +291,21 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
 and for the permission-rule shapes.
 
 ```bash
-bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> [-u <modules>] [-i <new modules>] [--link-addons]
-bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> --restart-only [--link-addons]
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> [-u <modules>] [-i <new modules>] [--link-addons [--pin <checkout>=<revision>]...]
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-modules.sh" <prod{% if test_ssh_hosts %}|<test alias>{% endif %}> --restart-only [--link-addons [--pin <checkout>=<revision>]...]
 ```
 
 - `<modules>` comma-separated, no spaces. `-u` and `-i` together run as one
   update that installs the new modules and updates the installed ones; at
   least one of them, each once. `--link-addons` when a module was added or
   removed, or on a re-pin (Step 1); nowhere else.
+- `--pin <checkout>=<revision>` on a re-pin, one per moved pin (Step 1, the pin
+  check): after the re-link the script reads the checkout's `HEAD`, prints
+  `PIN_OK <checkout> <commit>`, or stops with `PIN_MISMATCH`, `DEPLOY_EXIT=5`,
+  before any update or restart. The pull and the re-link have run by then:
+  re-run the re-link until the checkout is right, then the script again;
+  never leave the box so, since the next restart would load that code without
+  its update.
 - `--restart-only` runs no update: pull, re-link with `--link-addons`, restart.
   Only for a diff the restart alone loads (Step 1: a code-only re-pin, or every
   module left out of `-u`); it takes no `-u` or `-i`, and stamps no `update`
@@ -287,6 +323,7 @@ deploy_phase update                                    # stamps the lock: phase,
 cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }}
 git pull origin {{ odoo_version }}
 cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}          # --link-addons only
+git -C {{ prod_remote_project_dir }}/<checkout> rev-parse HEAD              # each --pin: PIN_OK, or PIN_MISMATCH and exit 5
 python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} [-i <new modules>] [-u <modules>] --stop-after-init --dev=xml --logfile=   # not with --restart-only
 deploy_phase restart
 systemctl --user restart odoo{{ service_suffix }}.service
@@ -333,7 +370,8 @@ log needs `2>&1` for that reason; the deploy script does not pipe.
 Use this instead of Step 2 whenever Step 1's exclusive-lock check says
 `STEP_2B=yes`: a migration's `DROP TABLE` / `DROP COLUMN` / `ALTER TABLE` /
 `TRUNCATE` / `LOCK TABLE`, the column of a removed field, or the NOT NULL
-churn of a module that extends a widely inherited model.
+churn of a module that extends a widely inherited model. A core re-pin runs
+its own variant of it (A core re-pin, below).
 
 **Why.** Those statements need an AccessExclusiveLock while a live worker holds
 an AccessShareLock on a related relation, and Postgres resolves it by killing
@@ -357,7 +395,8 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'set -eu
 export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
 cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }} && git pull origin {{ odoo_version }}
 git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>   # re-pin only
-cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}             # re-pin, or a module added/removed'
+cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}             # re-pin, or a module added/removed
+git -C {{ prod_remote_project_dir }}/<checkout> rev-parse HEAD              # re-pin: each moved pin (Step 1, the pin check)'
 
 bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> stopped
 ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user stop odoo{{ service_suffix }}.service'
@@ -384,9 +423,50 @@ down and half-migrated**: do not start the service on old code, fix forward or
 restore, tell the user immediately, and mark the lock failed (Step 7) so nobody
 deploys on top of it.
 
+The pin check of the first call: each moved pin's commit must start with its
+new `revision:`. One that does not → stop there, before the `stopped` stamp:
+the service still serves the old code; re-run the re-link until the checkout
+is right.
+
 Odoo drops a removed model's table only while the model is still in the
 registry, so a retirement PR must drop it in its own migration — expect these
 statements whenever a model or field goes away.
+
+### A core re-pin
+
+A `repos.yaml` move of the Odoo core (Step 1) runs the sequence above with the
+service stopped for longer, and with a dump before anything changes. In order:
+
+1. **Service still up.** The first call without its re-link and pin check
+   (the core checkout must not move under the running service), plus a fetch
+   of the new core commit so the later checkout downloads nothing:
+   `git -C {{ prod_remote_project_dir }}/src/odoo fetch --depth 1 origin <new revision>`.
+2. **Stop.** The `phase <PR> stopped` stamp and the stop, as above.
+3. **Dump, re-link, pin check, update — one detached run.** The update call
+   above, its `bash -c` command led by the dump, the re-link and the core's pin
+   check, each `&&` the next and each logging to the same file, so a failed
+   step updates nothing (no single quote in it: the whole call sits inside
+   one):
+
+   ```sh
+   pg_dump -Fd -j 4 -f ~/predeploy-pr<PR>.dump {{ prod_db_name }} >> /tmp/deploy-pr<PR>.log 2>&1 && cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }} >> /tmp/deploy-pr<PR>.log 2>&1 && git -C src/odoo rev-parse HEAD | tee -a /tmp/deploy-pr<PR>.log | grep -q ^<new revision> && python ... -u <the core's modules, or all> ...
+   ```
+
+   `pg_dump` connects as Odoo does: set `PGHOST`, `PGPORT`, `PGUSER`,
+   `PGPASSWORD` from `{{ prod_remote_odoo_conf }}`'s `db_host`, `db_port`,
+   `db_user`, `db_password` when it names them. The dump needs the free disk
+   of a copy of the database; the re-link only touches files. A non-zero
+   `RETRY_EXIT` with no update in the log stopped at the dump, the re-link or
+   the pin check: the database is untouched, but the core checkout may have
+   moved, so put it right before the service starts on any code.
+4. **Poll, read, start, `phase <PR> up`**, as above, and the deploy goes on
+   from Step 5's result rules, with the T+0 and T+60 checks of a high blast
+   radius. The dump stays on the box until the T+60 check passed; deleting it
+   is the user's call.
+
+The window is the dump plus an update of every module the core diff touches,
+`-u all` most often: say so in the plan{% if status_mcp == 'teams' %} and in the START message{% endif %}, with the
+last dump's and update's durations if the box has done one before.
 
 ## Step 3 — Show the plan; the command is the approval
 
@@ -397,8 +477,10 @@ second "go"**:
   it closes (key + link, or that it names none),{% endif %} affected modules,
 - the **blast radius** (tier + per-module reasons) and which invariant checks it
   earns (T+0 / T+60 / none), including any project write step the check needs,
-- **whether it runs Step 2 (an update, or `--restart-only`) or Step 2b**, and
-  for 2b the expected downtime,
+- **whether it runs Step 2 (an update, or `--restart-only`) or Step 2b** (a
+  core re-pin: its variant, with the dump), and for 2b the expected downtime,
+- on a re-pin, each moved pin with its old and new revision and the checkout
+  the pin check reads,
 - the **full deploy command verbatim**, and the lock and merge commands of
   Step 3.5,
 {% if status_mcp == 'teams' %}
@@ -645,10 +727,11 @@ expected there and a finding at T+60.
     errors don't fail the deploy). Post ✅ to the chat as normal, but show the
     user (not the chat) those lines as warnings.
 - **Non-zero deploy exit** -> name the failing step (`ODOO_NOT_ANSWERING`,
-  exit 4, is `restart`), paste the last error lines, STOP:
+  exit 4, is `restart`; `PIN_MISMATCH`, exit 5, is `pin check`), paste the last
+  error lines, STOP:
   ```html
   <p>❌ <strong>Deploy FAILED: {PR title}</strong></p>
-  <p><strong>Step:</strong> {git pull | link-addons | module update | restart}</p>
+  <p><strong>Step:</strong> {git pull | link-addons | pin check | module update | restart}</p>
   <p>{last error lines, HTML-escaped}</p>
   <p>Prod may be in a partial state and needs a manual look.</p>
   ```

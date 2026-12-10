@@ -8,7 +8,7 @@ belongs here, not inline in `SKILL.md`.
 | Script | Deploy step | Writes | Success marker |
 |---|---|---|---|
 | `prod-deploy-lock.sh` | Step 3.5 (acquire), Step 2b (phase), Step 7 (release / mark-failed) | the lock directory `{{ prod_remote_project_dir }}/.deploy-lock` on the box | `LOCK_ACQUIRED` / `LOCK_PHASE` / `LOCK_RELEASED` / `LOCK_MARKED_FAILED` |
-| `prod-deploy-modules.sh` | Step 2, every deploy that keeps the service up | pulls `{{ odoo_version }}`, installs (`-i`) and updates (`-u`) modules in one run, or none with `--restart-only`, restarts the service, waits for it to serve; stamps the phases | `DEPLOY_EXIT=0` |
+| `prod-deploy-modules.sh` | Step 2, every deploy that keeps the service up | pulls `{{ odoo_version }}`, re-links and checks the moved pins (`--link-addons`, `--pin`), installs (`-i`) and updates (`-u`) modules in one run, or none with `--restart-only`, restarts the service, waits for it to serve; stamps the phases | `DEPLOY_EXIT=0` |
 | `deploy-phase.sh` | (sent to the box by both scripts above) | the phase stamp on the lock, `.deploy-history` | `DEPLOY_PHASE <phase>` |
 {% if use_queue_job %}| `prod-requeue-jobs.sh` | Step 6, after a clean deploy | `queue.job` enqueued/started → pending | `REQUEUED <n>` |
 {% endif %}
@@ -44,7 +44,9 @@ Two rule shapes, and the difference matters:
   authorize *this script with any valid module list* — that is the entry the
   deploy script needs, and the script validates its own arguments (host,
   `-u` and/or `-i` each once with a `^[a-z0-9_,]+$` module list, or
-  `--restart-only` alone; `--link-addons`) so the prose can describe a closed set.
+  `--restart-only` alone; `--link-addons`, and with it any number of
+  `--pin <dir>=<hex revision>`, the dir project-relative without `..`) so the
+  prose can describe a closed set.
   The lock script needs the same shape: its PR number changes every deploy, and
   it validates host, action (`acquire|status|release|mark-failed|phase`), a
   numeric PR, a phase name (`update|restart|stopped|up`), a numeric `--wait`
