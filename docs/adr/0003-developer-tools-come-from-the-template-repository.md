@@ -34,7 +34,7 @@ own flake:
   decides nothing a project commits.
 
 Pins: nixos-26.05 for everything but entire, which stays at 0.6.2 there: it comes from its own
-0.11.5 release archives, `git-remote-entire` included, by the hashes in the release's
+0.13.6 release archives, `git-remote-entire` included, by the hashes in the release's
 `checksums.txt`. node is that release's `nodejs_26`, the LTS line since 2026-10-28, not its
 default `nodejs` (24).
 

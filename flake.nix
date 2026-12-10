@@ -12,10 +12,10 @@
             forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
 
             # entire's own release archives (static Go builds), as checksums.txt of the release lists them
-            entireVersion = "0.11.5";
+            entireVersion = "0.13.6";
             entireArchives = {
-                x86_64-linux = { arch = "amd64"; hash = "sha256-wgR2xLqWibGAD+jVkGAXkuK288idA6lSgNiEhAKdfro="; };
-                aarch64-linux = { arch = "arm64"; hash = "sha256-vNO0mX7x7RkdOMbZhYbPSx6vzOEdmtup4G7GcLsdvfI="; };
+                x86_64-linux = { arch = "amd64"; hash = "sha256-F4AT7X346XhKEs7zOz+JJ/HXmUisVmrcd7PPF3hwhj0="; };
+                aarch64-linux = { arch = "arm64"; hash = "sha256-UgH7v8zSPvv9k4Gu9Ie5eUMtT0psHmY1aEJLIt86uew="; };
             };
 
             # The session browser a generated project's worktree-env/scripts/wt-browser.sh drives.
