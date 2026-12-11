@@ -44,7 +44,10 @@ INDEX = "\n".join(
 )
 INDEX_NO_PINS = "\n".join([f"# kb index 2026-10-22 ({SCOPE}) — generated", "", "## Recent", *RECENT[:3]])
 TASKS = [{"id": i, "level": 3 if i < 4 else 2, "title": f"task {i}"} for i in range(9)]
-STATUS_OK = {"bolt_reachable": True, "schema_ok": True, "upgrade_pending": False}
+STATUS_OK = {"reachable": True, "schema_ok": True}
+# a kb from before the team server: its status says bolt_reachable
+STATUS_OLD_KB = {"bolt_reachable": True, "schema_ok": True, "upgrade_pending": False}
+DOWN = {"reachable": False, "schema_ok": None}
 
 COMPACT_LINE = "kb: the context was just compacted"
 SCHEMA_LINE = "kb: schema stale or incomplete; run kb-setup"
@@ -115,8 +118,6 @@ if args[:2] == ["scope", "which"]:
         sys.exit(3)
     print("someone-else" if mode == "other" else "acme-odoo-16")
     sys.exit(0)
-if args[:2] == ["service", "start"]:
-    sys.exit(1 if env("KB_STUB_START_FAILS") else 0)
 if args[:2] == ["sync", "odoo"]:
     print(env("KB_STUB_SYNC", "odoo: 9 open tasks, 0 new, 0 updated, 0 closed"))
     sys.exit(0)
@@ -421,14 +422,16 @@ def main():
         if expected:
             check(f"schema: {name}, inside the preview", proc.stdout.find(SCHEMA_LINE) < PREVIEW)
 
-    # Neo4j down: started, the status read again (its schema then counts); or NO MEMORY, no schema line
-    proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None})
-    check("down: service started", ["service", "start"] in calls, calls)
-    check("down: status read again", calls.count(["--json", "status"]) == 2, calls)
-    check("down: unknown schema is not stale", SCHEMA_LINE not in proc.stdout)
-    proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None}, KB_STUB_START_FAILS="1")
-    check("down for good: NO MEMORY", "kb: NO MEMORY" in proc.stdout and proc.returncode == 0, proc.stdout)
-    check("down for good: stops there", not opens(calls) and SCHEMA_LINE not in proc.stdout, calls)
+    # the server out of reach: NO MEMORY, nothing to start, no schema line, no session opened
+    proc, calls = rig.run(payload(), status=DOWN)
+    check("down: NO MEMORY", "kb: NO MEMORY" in proc.stdout and proc.returncode == 0, proc.stdout)
+    check("down: names the server, not a local service",
+          "kb server" in proc.stdout and "service" not in " ".join(sum(calls, [])), calls)
+    check("down: status read once", calls.count(["--json", "status"]) == 1, calls)
+    check("down: stops there", not opens(calls) and SCHEMA_LINE not in proc.stdout, calls)
+    # a kb from before the server, still answering: no false alarm
+    proc, calls = rig.run(payload(), status=STATUS_OLD_KB)
+    check("old kb: no NO MEMORY", "kb: NO MEMORY" not in proc.stdout and opens(calls), proc.stdout[:300])
 
     # a status that is no JSON at all: no crash, no false alarm
     proc, _ = rig.run(payload(), status="not json")
@@ -495,8 +498,7 @@ def main():
     proc, _ = rig.run(payload(), KB_STUB_IDENTITY="error")
     check("identity: another kb error says nothing",
           "user_identity" not in proc.stdout and "routing" not in proc.stdout, proc.stdout[:400])
-    proc, calls = rig.run(payload(), status={"bolt_reachable": False, "schema_ok": None}, KB_STUB_START_FAILS="1",
-                          KB_STUB_IDENTITY="missing")
+    proc, calls = rig.run(payload(), status=DOWN, KB_STUB_IDENTITY="missing")
     check("identity: NO MEMORY, no lookup", not any(c[:1] == ["show"] for c in calls), calls)
     shutil.rmtree(rig.dir, ignore_errors=True)
 

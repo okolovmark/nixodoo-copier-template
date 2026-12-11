@@ -79,17 +79,14 @@ context() {
         echo "kb: this checkout is not registered as the kb scope $SCOPE, so records made here land elsewhere and .kb/tags.toml is not read. To fix: nix run .#kb-setup"
     fi
 
+    # kb lives on the team's server: nothing to start here. Unreachable (the VPN, the network, the
+    # server) means no memory this session. A kb from before the server says bolt_reachable.
     status=$(kb --json status 2>/dev/null || true)
-    if [ "$(json_field "$status" bolt_reachable)" != "true" ]; then
-        echo "kb: neo4j-kb.service was not answering at session start; starting it (up to start_timeout)."
-        if ! kb service start >/dev/null 2>&1; then
-            echo "kb: NO MEMORY. Neo4j did not come up. Tell the user before anything else; then: kb status; journalctl --user -u neo4j-kb.service -n 100"
-            return 0
-        fi
-        status=$(kb --json status 2>/dev/null || true)
+    if [ "$(json_field "$status" reachable)" != "true" ] && [ "$(json_field "$status" bolt_reachable)" != "true" ]; then
+        echo "kb: NO MEMORY. The kb server did not answer (the VPN, the network, or the server). Tell the user before anything else; then: kb status"
+        return 0
     fi
-    [ "$(json_field "$status" upgrade_pending)" = "true" ] && echo "kb: the unit runs an older neo4j than the installed package; run kb-setup."
-    # schema_ok is null while Neo4j is unreachable (unknown, not stale); schema_stale is newer than some kb
+    # schema_ok is null while the server is unreachable (unknown, not stale); schema_stale is an older kb's
     stale=$(json_field "$status" schema_stale)
     if [ "$(json_field "$status" schema_ok)" = "false" ] || { [ -n "$stale" ] && [ "$stale" != "[]" ]; }; then
         echo "kb: schema stale or incomplete; run kb-setup"

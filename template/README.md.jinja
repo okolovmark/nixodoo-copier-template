@@ -131,20 +131,23 @@ project holds a prod credential.
 {% endif %}
 
 Claude's persistent memory for this project lives in
-[kb](https://github.com/okolovmark/kb): records, tasks and one record per session, in Neo4j.
-The SessionStart hook opens the session and prints the pinned rules and a one-line standup count;
-`kb today` and `kb index` list the rest. kb is user-level:
-one binary in your nix profile, one Neo4j user service and one database for every project on the
-machine. One command makes sure of all of it for this checkout:
+[kb](https://github.com/okolovmark/kb): records, tasks and one record per session, on the team's
+kb server, where every developer writes their own kb and reads the others'. The SessionStart hook
+opens the session and prints the pinned rules and a one-line standup count; `kb today` and
+`kb index` list the rest. kb is user-level: one binary in your nix profile and one database on the
+server for every project. One command makes sure of all of it for this checkout:
 
 ```bash
+nix run .#kb-setup -- --host <server> --user <handle> --sslrootcert server.crt   # the first time
 nix run .#kb-setup                # install kb when missing, run kb-setup, register this checkout
 nix run .#kb-setup -- --upgrade   # the same, taking the latest kb first
 ```
 
-It installs `github:okolovmark/kb` into your user profile when kb is missing. Then it runs kb's
-own `kb-setup`, which starts the `neo4j-kb` user service (about 1.4 GB of RAM) and puts kb's Claude
-Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
+The server's admin gives you, in person, the handle, a password and a copy of the server's
+certificate, `server.crt` (kb's docs/server.md). The
+script installs `github:okolovmark/kb` into your user profile when kb is missing. Then it runs kb's
+own `kb-setup`, which connects kb to the server as you (asking for the password the first time)
+and puts kb's Claude Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
 `{{ project_name }}` with `kb scope add`, so records made here land in it and `.kb/tags.toml` is read.
 `kb scope glossary` makes this checkout the source of the scope's glossary: `kb sync git`, which the
 session start runs, reads `CONTEXT.md` on the default branch into one read-only kb record per term.
