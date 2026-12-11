@@ -117,6 +117,19 @@ def one_dump_is_restored_neutralized_and_renamed_into_place():
 
 
 @case
+def the_fresh_staging_database_is_restored_without_clean():
+    # --clean on a database created empty the line before only adds a "does not exist" error per
+    # object of the dump to pg_restore.log (some 13,000 on a production dump), which bury the real ones
+    with scratch() as tmp:
+        root = pathlib.Path(tmp)
+        run(root, files=(NEW,))
+        lines = calls(root, "")
+        create = next(i for i, c in enumerate(lines) if "CREATE DATABASE odoo_restoring" in c)
+        restore = next(i for i, c in enumerate(lines) if c.startswith("pg_restore"))
+        assert create < restore and "--clean" not in lines[restore].split(), lines
+
+
+@case
 def the_projects_own_dev_fixups_run_after_the_templates_when_it_has_them():
     for project_sql, expected in (("/p/dev-fixup-project.sql", ["/dev/null", "/p/dev-fixup-project.sql"]),
                                   ("", ["/dev/null"]), (None, ["/dev/null"])):
