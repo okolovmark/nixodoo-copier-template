@@ -9,7 +9,7 @@
 #   DB        wt_<slug>_<MMDDYY>             (independent restore of the prod dump, its day)
 #   service   odoo{{ dev_service_suffix }}-wt@<slug>.service         (own Odoo on its own port)
 #   env repo  .worktrees/_envrepo/<slug>/   (wt-start --env-repo only: this project's own
-#                                             repo on branch <slug>, for the task's scripts/ADRs)
+#                                             repo on branch <slug>, for the task's ADRs and skills)
 # A vanilla env (wt-start --vanilla, marked by .worktrees/_env/<slug>/vanilla) has no
 # worktree and no dump: its DB wt_<slug> is a fresh init of Odoo's own addons only.
 # Nothing is shared between sessions except the read-only seed dump, the

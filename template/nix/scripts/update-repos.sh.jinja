@@ -141,4 +141,52 @@ for doc_idx in $(seq 0 "$doc_count"); do
     done
 done
 
+echo ""
+
+# === Part 3: the scripts repo (ticket scripts and their run records) into scripts/ ===
+# A developer machine's clone, which prod-run-odoo-script.sh records runs in. A server (prod or a
+# test box: setup-prod and setup-test write odoo.conf here) gets no clone: a script reaches it
+# piped over SSH from a developer machine. Without access to the repo the rest still stands.
+SCRIPTS_DIR="scripts"
+SCRIPTS_URL="{{ scripts_repo_url }}"
+get_git_env "$(basename "{{ scripts_repo }}")"
+if [ -f odoo.conf ]; then
+    echo "Skipping the scripts repo: this checkout is a server (odoo.conf), scripts reach it over SSH."
+elif [ -d "$SCRIPTS_DIR/.git" ]; then
+    echo "Updating $SCRIPTS_DIR..."
+    if [ -d "$SCRIPTS_DIR/.git/rebase-merge" ] || [ -d "$SCRIPTS_DIR/.git/rebase-apply" ]; then
+        echo "WARNING: a rebase is in progress in $SCRIPTS_DIR — left alone, not pulled" >&2
+    elif ! git -C "$SCRIPTS_DIR" pull --rebase --autostash -q origin main; then
+        # a run record of this machine that conflicts upstream: left for the runner, which rebuilds RUNS.md
+        git -C "$SCRIPTS_DIR" rebase --abort 2>/dev/null || true
+        echo "WARNING: git pull failed for $SCRIPTS_DIR — still on the old revision" >&2
+    fi
+    PENDING="$(git -C "$SCRIPTS_DIR" rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
+    [ "$PENDING" = "0" ] \
+        || echo "NOTE: $SCRIPTS_DIR has $PENDING commit(s) not on origin/main (a run record kept offline?): git -C $SCRIPTS_DIR push origin HEAD:main"
+elif [ -n "$(git ls-files -- "$SCRIPTS_DIR" 2>/dev/null)" ]; then
+    # Its removal from this repo has not reached this checkout: a clone made now would lose every
+    # file when that removal is pulled.
+    echo "WARNING: this repo still tracks $SCRIPTS_DIR/; pull the commit that removes it, then run update-repos again" >&2
+elif [ -d "$SCRIPTS_DIR" ]; then
+    # scripts/ left over from the time this repo tracked it: the clone takes the folder over in
+    # place, and a file that differs from the repo stays as a local change.
+    echo "Turning $SCRIPTS_DIR into a clone of $SCRIPTS_URL..."
+    if git -C "$SCRIPTS_DIR" init -q -b main \
+        && git -C "$SCRIPTS_DIR" remote add origin "$SCRIPTS_URL" \
+        && git -C "$SCRIPTS_DIR" fetch -q origin main \
+        && git -C "$SCRIPTS_DIR" reset -q origin/main \
+        && git -C "$SCRIPTS_DIR" branch -q --set-upstream-to=origin/main main; then
+        git -C "$SCRIPTS_DIR" ls-files -d -z | xargs -0 -r git -C "$SCRIPTS_DIR" checkout --
+        git -C "$SCRIPTS_DIR" status --short
+    else
+        rm -rf "$SCRIPTS_DIR/.git"
+        echo "WARNING: could not fetch $SCRIPTS_URL into $SCRIPTS_DIR (access?); left as it was" >&2
+    fi
+else
+    echo "Cloning $SCRIPTS_URL to $SCRIPTS_DIR..."
+    git clone -q -b main "$SCRIPTS_URL" "$SCRIPTS_DIR" \
+        || echo "WARNING: could not clone $SCRIPTS_URL (access?); the ticket scripts are not here" >&2
+fi
+
 echo "Repos updated and third-party addons aggregated successfully."

@@ -144,6 +144,27 @@ custom_repo_name:
   default: "{{ project_name }}-addons"
   validator: "{% if not custom_repo_name %}Give the repo key of your addons repo{% endif %}"
 
+# Ticket scripts and their run records live in a repo of their own, never in this one: the env repo
+# changes only with the environment. update-repos clones it into scripts/ (ignored here), so the
+# paths scripts/<TICKET>/ stay; prod-run-odoo-script.sh pushes each run's record to its main.
+scripts_repo:
+  type: str
+  help: "owner/name of the private repo holding the ticket scripts and their run records, cloned into scripts/ (default: the addons repo's owner)"
+  default: "{{ custom_repo_pattern.split('/{}')[0].split('/')[-1].split(':')[-1] }}/{{ project_name }}-scripts"
+  validator: "{% if not (scripts_repo | regex_search('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')) %}Give the scripts repo as owner/name{% endif %}"
+
+# The scripts repo's clone URL: custom_repo_pattern's host part (ssh or https) with scripts_repo.
+scripts_repo_url:
+  type: str
+  when: false
+  default: "{% set base = custom_repo_pattern.split('/{}')[0] %}{% set owner = base.split('/')[-1].split(':')[-1] %}{{ base[:(base | length) - (owner | length)] }}{{ scripts_repo }}{{ custom_repo_pattern.split('{}')[-1] }}"
+
+# Its web address, for the commit link of a run record; empty off GitHub.
+scripts_repo_web:
+  type: str
+  when: false
+  default: "{% if 'github.com' in custom_repo_pattern %}https://github.com/{{ scripts_repo }}{% endif %}"
+
 module_prefix:
   type: str
   help: Technical prefix of your custom modules (used across the Claude skills and examples)

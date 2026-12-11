@@ -90,13 +90,15 @@ validated arguments is one reviewable permission decision; inline
 classifier and is unreviewable anyway.
 
 ```bash
-bash "${{ project_dir_var }}/.claude/skills/prod-ops/scripts/prod-run-odoo-script.sh" <prod{% if prod_local_ssh_host %}|prod-local{% endif %}{% if test_ssh_hosts %}|<test alias>{% endif %}> <script.py> [dry|commit]
+bash "${{ project_dir_var }}/.claude/skills/prod-ops/scripts/prod-run-odoo-script.sh" <prod{% if prod_local_ssh_host %}|prod-local{% endif %}{% if test_ssh_hosts %}|<test alias>{% endif %}> scripts/<TICKET>/<name>.py [dry|commit]
 ```
 
 The runner pipes the file into `odoo-bin shell` on the box (superuser), passes
 the mode as `SCRIPT_MODE`, and **exits non-zero unless the script printed its
 `SCRIPT_DONE mode=<mode>` marker**, so a script that died mid-way cannot read
-as success.
+as success. It runs only a committed file of the scripts repo (exit 3 before any
+SSH otherwise), a commit run only the file as pushed to `origin/main`, and it
+records every run it makes (see "The run record" below).
 
 Script contract:
 
@@ -130,38 +132,45 @@ before writing.
 
 ## Audit trail
 
-Every script run against prod for a task — read-only included — is **attached
-to that task** when you run it, not at close, paired with an internal note:
-model, records affected, dry-run vs committed, counts. Mechanics (`begin_upload`
-→ `message_post` with `attachment_ids`): `odoo-tickets` skill, Attachments.
+A ticket script run through `prod-run-odoo-script.sh` is recorded in the scripts
+repo, beside the script (see "The run record" below), dry runs included; a
+**commit run on production** also gets one short **Deploy** note on its task (see
+there). Anything else that changes production data for a task (a shell or a
+bulk RPC write outside the runner) is **attached to that task** when you run it,
+paired with an internal note: model, records affected, dry-run vs committed,
+counts. Mechanics (`begin_upload` → `message_post` with `attachment_ids`):
+`odoo-tickets` skill, Attachments.
 
 ## Ticket scripts: layout, header, run record
 
 A script a ticket runs against data (a fix, a backfill, a one-time setup, a
-read-only listing) lives in the repo, so the next person can see what touched
-which database.
+read-only listing) lives in the scripts repo, `{{ scripts_repo }}`, beside the
+record of every run it made, so the next person can see what touched which
+database. That repo is cloned at `scripts/` by `nix run .#update-repos` (a repo of
+its own, ignored by this one), so the paths stay `scripts/<TICKET>/`. The prod
+box needs no clone: the runner pipes the file over SSH.
 
 **Where.** `scripts/<TICKET>/<descriptive_snake_case>.py` (`swap_po_line_part.py`,
-not `fix.py`); a multi-step run appends `_step1`, `_step2`. A one-off probe you
-will not run again stays in `/tmp`.
+not `fix.py`), right in the ticket's folder; a multi-step run appends `_step1`,
+`_step2`. Every script that runs on production has a task, and its folder is
+named by the task's key. A one-off probe you will not run again stays in `/tmp`.
 
-**Landing.** Branch `<TICKET>-<slug>` off `origin/main`, push, `gh pr create`,
-and the user merges - also for a lone file, and especially once it has touched
-prod: the PR is the review record of what ran there. Commit messages:
-`[ADD] scripts: <TICKET> <what it does>` for the script, `[DOC] scripts:
-<TICKET> <which run>` for a run-record update. Once the script PR is merged, a
-later run-record update goes on its own small PR (`<TICKET>-runs`). In a
-worktree env the branch is the env's own: `wt-start.sh <slug> --env-repo`
-checks this repo out at `.worktrees/_envrepo/<slug>` on branch `<slug>`
-(worktree-env skill). Write, commit and push the script there, never by
-switching the base checkout's branch under other sessions; the dry run reads
-it from there (`< .worktrees/_envrepo/<slug>/scripts/<TICKET>/<name>.py`).
+**Landing.** Straight to the scripts repo's `main`, no branch and no pull request:
+`git -C scripts add <TICKET>/<name>.py && git -C scripts commit -m "[ADD] <TICKET>
+<what it does>" && git -C scripts push` (`git -C scripts pull --rebase` first when
+the push is refused). Commit only your own paths: the clone is shared by every
+session on the machine, each in its own ticket folder, on `main`. A fix to a
+script is a commit of its own (`[FIX] <TICKET> <what>`). Nobody reviews it before
+it runs: the dry run on a copy, the side-effects runner and the runner's sha1
+check are the guard. The `scripts/` clone sits in the base checkout and is used
+from there, from a worktree env too (`--env-repo` is for this repo's own files,
+never for a ticket script).
 
-**Running the merged file on prod.** Run what was reviewed: extract it from the
-merged ref (`git fetch -q origin && git show origin/main:scripts/<TICKET>/<name>.py
-> <name>.py`), check its sha1 against the copy that ran dry, and pass that file
-to `prod-run-odoo-script.sh`. The prod checkout (`{{ prod_remote_project_dir }}`)
-does not have to move for it.
+**Running on prod.** Pass the clone's file to `prod-run-odoo-script.sh`. It
+refuses a script that is not committed or has uncommitted changes, pushes what
+the clone has not pushed yet, and runs a **commit** only when the file equals
+`origin/main`'s (sha1): what runs on production is what everyone can read. A dry
+run of a file that differs from `origin/main` goes ahead with a warning.
 
 **Header.** The module docstring is the script's manual:
 
@@ -217,34 +226,47 @@ SQL writes inside a savepoint show only in the table counts, and the
 PostgreSQL sequences the run advanced do not roll back (it names them).
 
 {% endif %}
-**The run record: `RUNS.html` beside the scripts.** Every ticket folder whose
-scripts ran anywhere carries a `RUNS.html` answering *what has run, where, and
-what has not*. A folder of scripts without one cannot be acted on safely,
-because "is this already on prod?" has no answer. It states at least:
+**The run record: `RUNS.md` and `runs/` beside the scripts, written by the
+runner.** Every run `prod-run-odoo-script.sh` makes, on production or a test box,
+dry or commit, is recorded in the ticket's folder and pushed to the scripts
+repo's `main` in one commit (`[RUN] <TICKET>: <name>.py on <db>, <mode>, <outcome>`):
 
-- **Production status first**: not run, dry only, or LIVE with date and
-  outcome.
-- **Every script**, its target and scope, and where it ran, **by database
-  name** (`LIVE on wt_<slug>_<MMDDYY>`, `NOT on {{ prod_db_name }} (production)`), dry
-  and committed runs told apart in the label.
-- **A run history table**: date and time, database by name, dry or commit,
-  outcome. Production times come from the data: `MIN`/`MAX(write_date)` of
-  the touched rows, or, when the script wrote by SQL and left `write_date`
-  alone, the `create_date` of its `ir.logging` rows. Write zones as an offset
-  or UTC (`09:01 +08`, `01:01:30 UTC`), never a local abbreviation: `PST`
-  names two zones 16 hours apart.
-- **The dev databases by name** and the dump they were restored from.
-- **The sequence** when order matters, including steps outside this repo (a
-  deploy, a decision, a manual step on the floor), and what breaks if it is not
-  kept. The script enforces the order by refusing; the page only explains it.
-- **What was left undone on purpose**, and why.
-- **Incidents**: a guard that fired, a run that misreported, a surprise in the
-  data, two sentences each.
-- **The full logs, embedded** in `<details>` blocks, so the file stands alone.
+- `runs/<UTC>_<db>_<dry|commit>.log`: the run's whole output under a header
+  (ticket, script, its sha1, start and end in UTC, who, host, database, mode,
+  outcome);
+- `RUNS.md`: the production status first (`not run`; `not live`, with the last
+  production run; `LIVE`, with the last commit's date and outcome), then a row per
+  run (time, who, host, database, mode, outcome, script, sha1, log), between
+  the `runs:begin` and `runs:end` markers. The runner rebuilds that block from
+  `runs/` (`runs_md.py`); everything below it is written by hand.
 
-Self-contained HTML (inline CSS, no external fonts, scripts or images),
-readable in light and dark, since it is opened from disk and from GitHub.
-Update it in the same commit as the run it records, production included.
+A push that loses a race rebases and rebuilds `RUNS.md` from both sides' logs;
+offline, the record stays committed in `scripts/` (`RECORD_PENDING`) and the next
+run, or `git -C scripts push origin HEAD:main`, sends it. Runners on one machine
+take turns for their git work in the shared clone, and leave a rebase a person has
+in progress there alone (the record then waits on disk, `RECORD_PENDING`). A run
+whose ssh executed nothing on the box (no connection, a refused key) is no run and
+leaves no record (`NOT_RECORDED`). Runs on a worktree env's copy
+(`{{ dev_odoo_cmd }} shell`{% if odoo_version == '16.0' %}, `dry-run-side-effects.sh`{% endif %}) are not recorded.
+
+**By hand, below the block**, what a reader needs that a log cannot say: the
+sequence when order matters (including steps outside the repo: a deploy, a
+decision, a manual step on the floor) and what breaks if it is not kept; what
+was left undone on purpose, and why; **incidents** (a guard that fired, a run
+that misreported, a surprise in the data), two sentences each. Times as UTC or
+an offset (`09:01 +08`), never a local abbreviation: `PST` names two zones 16
+hours apart. Commit and push it like a script (`[DOC] <TICKET> <what>`).
+
+**A commit run on production** also gets one short **Deploy** note on its task
+(`odoo-tickets` skill, Internal notes), once its record is pushed: when (UTC),
+the database, the mode, the outcome and the record's commit, which the runner
+prints as `RECORD_COMMIT=`{% if scripts_repo_web %} and links as `RECORD_URL=`{% endif %}. A record still pending gets
+its note when it is pushed. Only that run: a dry run on production, a run on a test
+box or on a copy gets no note.
+
+```html
+<p><b>Deploy</b> — <code>scripts/<TICKET>/<name>.py</code> ran on <code>{{ prod_db_name }}</code> (production), commit, ok, 2026-12-11 02:20 UTC. Run record: {% if scripts_repo_web %}<a href="<RECORD_URL>">commit <sha></a>{% else %}commit <code><RECORD_COMMIT></code> of {{ scripts_repo }}{% endif %}.</p>
+```
 
 ## Service ops
 

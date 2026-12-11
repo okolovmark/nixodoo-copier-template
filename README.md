@@ -82,6 +82,7 @@ These are the ones worth a thought:
 | --- | --- | --- |
 | `odoo_version` | `20.0` | `16.0` or `20.0`; everything else follows from it |
 | `custom_repo_pattern` / `custom_repo_name` | required / `<project_name>-addons` | your own addons repo, which every project has |
+| `scripts_repo` | `<owner of the addons repo>/<project_name>-scripts` | the private repo of the ticket scripts and their run records, cloned into `scripts/` |
 | `odoo_prod_url` | required | the production Odoo the tickets and decision records live in |
 | `service_suffix` | empty | set it to run two generated projects on one test or production server |
 | `dev_service_suffix` | `service_suffix`, else `-` and the first word of `project_name` | never empty: a developer machine runs each project's own units and nix profile |

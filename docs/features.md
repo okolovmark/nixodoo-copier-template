@@ -72,8 +72,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   queue jobs, stuck crons, negative stock), **prod-ops** (working with the prod box outside a
   deploy: read-channel choice — RPC vs local prod-dump DB vs live odoo shell —
   prod forensics, a named-script runner with a dry → commit → read-back
-  ladder, and the ticket-script conventions: `scripts/<TICKET>/` layout,
-  docstring header, landing via PR and a `RUNS.html` run record), **deploy** (the prod runbook itself: check the PR is mergeable,
+  ladder, and the ticket-script conventions: `scripts/<TICKET>/` in a scripts repo of the
+  project's own (cloned into `scripts/`, pushed straight to its main), the docstring header, and
+  the run record the runner writes and pushes: a log per run and a `RUNS.md` line), **deploy** (the prod runbook itself: check the PR is mergeable,
   derive the `-u` list from what the pull actually lands, stop on UI edits the
   update would overwrite, show the plan, take
   the box's deploy lock — waiting on another developer's deploy instead of

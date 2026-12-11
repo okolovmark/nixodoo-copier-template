@@ -17,6 +17,9 @@ odoo.log*
 .logrotate.state
 .worktrees
 backup
+# The ticket scripts and their run records: a repo of their own (scripts_repo), cloned here by
+# update-repos.
+/scripts/
 
 src/*/
 !src/.empty

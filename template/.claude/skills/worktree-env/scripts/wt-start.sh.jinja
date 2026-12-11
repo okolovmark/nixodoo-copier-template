@@ -10,8 +10,9 @@
 #   WT_DUMP     restore that dump instead of the newest in backup/ (a new env's DB only;
 #               it is named wt_<slug>_<MMDDYY> from the dump's name either way)
 #   --env-repo  also check out the project's own repo at .worktrees/_envrepo/<slug> on branch
-#               <slug> (off origin's default branch), for the task's ticket scripts, ADRs and
-#               skill edits. Later runs, with the flag or without, keep the one that exists.
+#               <slug> (off origin's default branch), for the task's ADRs, skill edits and
+#               CONTEXT.md (ticket scripts go to the scripts repo at scripts/). Later runs, with
+#               the flag or without, keep the one that exists.
 #   --vanilla   no prod copy and no addons worktree: DB wt_<slug> is a fresh init of Odoo's own
 #               addons only (the custom and third-party repos stay off the path), no demo data,
 #               neutralized; =<modules> (comma-separated) installs those, now or on a later run.
