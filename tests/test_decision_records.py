@@ -6,6 +6,8 @@
   on a stub kb.
 - domain-modeling: a record is a project.decision.record in production Odoo, read through kb, with
   the project roles that may accept one; the glossary is read through kb with its _Areas_.
+- every skill and agent that reads decision records names kb adr check and says an unreadable copy
+  is "decision records unavailable", never "none".
 
 Usage: uv run --no-project --with jinja2 python tests/test_decision_records.py
 """
@@ -98,6 +100,33 @@ for server in ("", "shop-odoo"):
     check(f"{label}: _Areas_ in the glossary format", "_Areas_:" in text)
     check(f"{label}: the project roles named", "Editor or Admin role" in text)
     check(f"{label}: the tools named", f"`{'mcp__shop-odoo__' if server else ''}create` `project.decision.record`" in text)
+
+print("an unreadable copy is said, never read as none")
+# Every paragraph of a skill or an agent that reads decision records (kb search --kind adr) names
+# kb adr check and what an unavailable copy means, so an empty search is never taken for "none".
+readers = []
+for path in sorted(pathlib.Path("template/.claude").rglob("*")):
+    if path.suffix not in (".jinja", ".md") or not path.is_file():
+        continue
+    for i, paragraph in enumerate(path.read_text().split("\n\n")):
+        if "--kind adr" in paragraph:
+            readers.append(path)
+            check(f"{path.relative_to('template/.claude')} paragraph {i}: kb adr check, decision records unavailable",
+                  "kb adr check" in paragraph and "decision records unavailable" in paragraph, paragraph[:300])
+for expected in ("agents/dev.md.jinja", "agents/review.md.jinja", "agents/verify.md.jinja",
+                 "skills/code-patterns/SKILL.md.jinja", "skills/pre-pr-checklist/SKILL.md.jinja",
+                 "skills/pipeline/SKILL.md.jinja", "skills/domain-modeling/SKILL.md.jinja"):
+    check(f"{expected}: reads decision records", pathlib.Path("template/.claude", expected) in readers)
+grill = pathlib.Path(f"{SKILLS}/grill/SKILL.md.jinja").read_text()
+check("grill: an unavailable copy reported, never taken for none",
+      "decision records kb says are unavailable are reported as such, never taken for none" in grill)
+pipeline = pathlib.Path(f"{SKILLS}/pipeline/SKILL.md.jinja").read_text()
+check("pipeline: the task start's kb context needs kb adr check before 'none apply'",
+      "No decision record in the list\n     counts only once `kb adr check` passes" in pipeline)
+text = render(DOMAIN)
+check("domain-modeling: the rule rendered",
+      'say "decision records unavailable" and leave that judgement open, never "no decision record covers it"'
+      in text)
 
 print(f"{'FAIL' if failures else 'ok'}: decision records corpus, {len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

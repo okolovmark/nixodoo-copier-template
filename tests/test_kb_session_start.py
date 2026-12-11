@@ -79,10 +79,25 @@ BUSY_SYNC = "\n".join(
 )
 NO_SUMMARY = [{"id": i, "slug": f"2026-10-2{i}-1", "session_id": f"sid-{i}", "closed_at": None} for i in range(5)]
 
+# kb adr check's lines: the copy cannot be read; the last sync failed, the copy is young
+ADR_UNAVAILABLE = ("decision records unavailable: no source of decision records is set for acme-odoo-16, so kb "
+                   "holds none and every ADR search comes back empty. Fix: add a [sources.odoo.<name>] (or a "
+                   "[sources.git.<name>] with a prefix) bound to this scope to ~/.config/kb/config.toml "
+                   "(kb docs/configuration.md), then kb sync odoo")
+ADR_OUT_OF_DATE = ("decision records may be out of date: the last sync of the Odoo source acme failed at "
+                   "2026-10-22 01:15Z (connection refused); reads use the copy from 2026-10-22 00:02Z, 1 h old")
+ADR_RULE = ("kb: until then, where a decision record would decide a judgement (review, verify, grill, a "
+            "surprising design), say \"decision records unavailable\" and leave it open; never \"no decision "
+            "record covers it\"")
+ADR_OLD = ("kb: this kb cannot check its decision records (it predates kb adr check), so an empty ADR search "
+           "may mean a missing copy, not \"no record\". Fix: nix run .#kb-setup -- --upgrade")
+
 # The stub: answers from the KB_STUB_* environment and logs every call, one JSON argv a line.
 # It answers `kb --json notices` as a current kb does, so a hook that asked would get a count.
 STUB = r'''#!/usr/bin/env python3
 import json, os, sys
+ADR_UNAVAILABLE = os.environ.get("KB_STUB_ADR_UNAVAILABLE", "")
+ADR_OUT_OF_DATE = os.environ.get("KB_STUB_ADR_OUT_OF_DATE", "")
 args = sys.argv[1:]
 with open(os.environ["KB_STUB_LOG"], "a") as log:
     log.write(json.dumps(args) + "\n")
@@ -107,6 +122,23 @@ if args[:2] == ["sync", "odoo"]:
     sys.exit(0)
 if args[:2] == ["sync", "git"]:
     print(env("KB_STUB_SYNC_GIT", "git: 3 decision records, 0 new, 0 updated, 0 archived"))
+    sys.exit(0)
+if args[:2] == ["adr", "check"]:
+    mode = env("KB_STUB_ADR", "ok")
+    if mode == "old":
+        print("Usage: kb [OPTIONS] COMMAND [ARGS]...\nTry 'kb --help' for help.\n\nError: No such command 'adr'.", file=sys.stderr)
+        sys.exit(2)
+    if mode == "error":
+        print("Error: Unable to retrieve routing information", file=sys.stderr)
+        sys.exit(1)
+    if mode == "unavailable":
+        print(ADR_UNAVAILABLE)
+        sys.exit(1)
+    if mode == "out-of-date":
+        print(ADR_OUT_OF_DATE)
+        sys.exit(0)
+    if "--quiet" not in args:
+        print("decision records available: 78 of acme-odoo-16")
     sys.exit(0)
 if args[:2] == ["--json", "notices"]:
     if env("KB_STUB_OLD"):
@@ -189,6 +221,8 @@ class Rig:
             "KB_STUB_INDEX": str(self.dir / index),
             "KB_STUB_STATUS": status if isinstance(status, str) else json.dumps(status),
             "KB_STUB_TASKS": json.dumps(TASKS),
+            "KB_STUB_ADR_UNAVAILABLE": ADR_UNAVAILABLE,
+            "KB_STUB_ADR_OUT_OF_DATE": ADR_OUT_OF_DATE,
             **stub_env,
         }
         data = payload if isinstance(payload, str) else json.dumps(payload)
@@ -472,6 +506,42 @@ def main():
     check("glossary: kb sync git called", ["sync", "git"] in calls, calls)
     check("glossary: after the Odoo pull", ["sync", "git"] in calls
           and calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
+    shutil.rmtree(rig.dir, ignore_errors=True)
+
+    # Whether the decision records can be read: kb adr check after both syncs, its lines first
+    rig = Rig()
+    proc, calls = rig.run(payload())
+    adr_call = ["adr", "check", "--scope", SCOPE, "--quiet"]
+    check("adr: checked after both syncs", adr_call in calls
+          and calls.index(["sync", "git"]) < calls.index(adr_call), calls)
+    check("adr: nothing wrong, no line", "kb: decision records" not in proc.stdout, proc.stdout[:600])
+    proc, _ = rig.run(payload(), KB_STUB_ADR="unavailable")
+    out = proc.stdout
+    lines = out.splitlines()
+    check("adr unavailable: the line, prefixed", f"kb: {ADR_UNAVAILABLE}" in lines, out[:1200])
+    rule_at = lines.index(ADR_RULE) if ADR_RULE in lines else len(lines)
+    check("adr unavailable: the rule for the agent after it",
+          f"kb: {ADR_UNAVAILABLE}" in lines and rule_at == lines.index(f"kb: {ADR_UNAVAILABLE}") + 1, out[:1200])
+    check("adr unavailable: before the syncs' lines",
+          rule_at < next(i for i, line in enumerate(lines) if line.startswith("kb: odoo:")), out[:1200])
+    check("adr unavailable: exit 0, nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)
+    proc, _ = rig.run(payload(), KB_STUB_ADR="out-of-date")
+    check("adr out of date: the line, no rule", f"kb: {ADR_OUT_OF_DATE}" in proc.stdout.splitlines()
+          and ADR_RULE not in proc.stdout, proc.stdout[:1200])
+    proc, _ = rig.run(payload(), KB_STUB_ADR="old")
+    check("adr old kb: one line naming the upgrade", proc.stdout.splitlines().count(ADR_OLD) == 1
+          and "No such command" not in proc.stdout and ADR_RULE not in proc.stdout, proc.stdout[:1200])
+    proc, _ = rig.run(payload(), KB_STUB_ADR="error")
+    check("adr kb error: says nothing", "kb: decision records" not in proc.stdout and "routing" not in proc.stdout
+          and "this kb cannot" not in proc.stdout, proc.stdout[:1200])
+    # a busy start: the lines stay inside the preview, ahead of a long sync
+    proc, _ = rig.run(payload(source="compact"), index="index-busy.txt", KB_STUB_TASKS=json.dumps(BUSY_TASKS),
+                      KB_STUB_SYNC=BUSY_SYNC, KB_STUB_SCOPE="none", KB_STUB_ADR="unavailable",
+                      KB_STUB_STATUS=json.dumps({**STATUS_OK, "schema_stale": ["record_text"]}))
+    out = proc.stdout
+    check("adr busy: the line and the rule inside the preview",
+          0 <= out.find(ADR_UNAVAILABLE) and out.find(ADR_RULE) + len(ADR_RULE) < PREVIEW, out[:PREVIEW])
+    check(f"adr busy: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
     shutil.rmtree(rig.dir, ignore_errors=True)
 
     print(f"{'FAIL' if fails else 'ok'}: kb-session-start corpus, {fails} failure(s)")
