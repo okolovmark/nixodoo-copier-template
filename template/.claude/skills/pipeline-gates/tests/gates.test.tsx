@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import type { BlockTask } from '../types'
-import { HAS_STATUS_GATE, KB_TASKS, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
+import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
   addTasks,
   blockLine,
@@ -151,9 +151,9 @@ describe('rules', () => {
     expect(taskKeyIn(`run the pipeline for ${K}-1834 please`)).toBe(`${K}-1834`)
   })
 
-  test('a release note file is a doc path where the project runs release notes, and only the note', () => {
-    const note = `${WT}${RELEASE_NOTES_DIR || '/acme_release_notes/notes/'}proj_12.html`
-    expect(isDocPath(note)).toBe(RELEASE_NOTES_DIR !== '')
+  test('a release note file is a doc path, and only the note', () => {
+    const note = `${WT}${RELEASE_NOTES_DIR}proj_12.html`
+    expect(isDocPath(note)).toBe(true)
     expect(isDocPath(note.replace('/notes/', '/models/'))).toBe(false)
     expect(isDocPath(note.replace('.html', '.py'))).toBe(false)
   })
@@ -197,10 +197,10 @@ describe('rules', () => {
     if (TICKET_PREFIXES.includes('KB')) expect(isKbKey('KB-1')).toBe(false)
     if (!HAS_PREFIX || TICKET_PREFIXES.includes('KB')) return
     const block = `KB-1881 KB-1885 ${K}-1909, NOT JAN-2026`
-    expect(taskKeysIn(block)).toEqual(KB_TASKS ? ['KB-1881', 'KB-1885', `${K}-1909`] : [`${K}-1909`])
-    expect(taskKeyIn('kb-1874 theme trial'.toUpperCase())).toBe(KB_TASKS ? 'KB-1874' : '')
+    expect(taskKeysIn(block)).toEqual(['KB-1881', 'KB-1885', `${K}-1909`])
+    expect(taskKeyIn('kb-1874 theme trial'.toUpperCase())).toBe('KB-1874')
     // a kb task has no record in Odoo to open by its key
-    expect([isKbKey('KB-1881'), isKbKey(`${K}-1909`)]).toEqual([KB_TASKS, false])
+    expect([isKbKey('KB-1881'), isKbKey(`${K}-1909`)]).toEqual([true, false])
   })
 
   test('the PR guard reads the command the shell runs, not the text it carries', () => {
@@ -710,16 +710,16 @@ test('a block task given its record URL gets an open link in the pane', async ($
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
   const record = `${ODOO_WEB_URL}#id=1&model=project.task&view_type=form`
   await $.tool.call({ tool: 'mcp__pipeline-gates__tasks', add: [`${K}-1 first ${record}`, `${K}-2 second`, 'KB-3 third'] })
-  // KB-3 joins the block where it is a key; it is an Odoo task, with a link, unless the project keeps kb
-  // and has no KB ticket prefix: then it is a kb task, with no record in Odoo
+  // KB-3 joins the block where it is a key; it is an Odoo task, with a link, where KB is a ticket
+  // prefix; else a kb task, with no record in Odoo
   const isKbKeyed = taskKeyIn('KB-3') !== ''
-  const isOdooKb = isKbKeyed && !(KB_TASKS && !TICKET_PREFIXES.includes('KB'))
+  const isOdooKb = isKbKeyed && TICKET_PREFIXES.includes('KB')
   for (const surface of ['desktop', 'mobile'] as const) {
     const pane = await $.ui.mount({ ...PANE, surface })
     const links = await pane.findAll({ type: 'Link' })
-    // the record URL where one was given, else the key's route where the project has it
-    const byKey = TASK_URL_BASE === '' ? [] : [`${TASK_URL_BASE}${K}-2`, ...(isOdooKb ? [`${TASK_URL_BASE}KB-3`] : [])]
-    expect(links.map(link => link.props.href)).toEqual([...(ODOO_WEB_URL === '' ? [] : [record]), ...byKey])
+    // the record URL where one was given, else the key's route
+    const byKey = [`${TASK_URL_BASE}${K}-2`, ...(isOdooKb ? [`${TASK_URL_BASE}KB-3`] : [])]
+    expect(links.map(link => link.props.href)).toEqual([record, ...byKey])
     expect(await pane.find({ text: 'second' })).toBeDefined()
     if (isKbKeyed) expect(await pane.find({ text: 'third' })).toBeDefined()
     await pane.unmount()
@@ -839,7 +839,7 @@ test("a mother closes Phase 7 on its child's PR and names the run it closed on",
 })
 
 test("a mother of a block of kb tasks has their keys and closes Phase 7 on its child's QC pass", async ($, on) => {
-  if (!KB_TASKS || !HAS_PREFIX) return
+  if (!HAS_PREFIX) return
   const child = openGate(childRun('KB-1885'), 'qc', 'pass: QC gate: PASS', 7)
   engine(on, [], undefined, { 'run:sid-child': child })
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
