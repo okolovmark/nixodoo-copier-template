@@ -186,11 +186,10 @@ async function confirmGrill($: EngineInterface, how: string): Promise<void> {
   $.ui.toast(`pipeline-gates: grill gate open (${how})`)
 }
 
-// a block task's link: the record URL it was given, else its key's /tasks/<key> where the project has one
-// (a kb task has none)
+// a block task's link: the record URL it was given, else its key's /tasks/<key> (a kb task has none)
 function taskLink(task: BlockTask): string {
   if (task.url !== undefined && task.url !== '') return task.url
-  return TASK_URL_BASE === '' || isKbKey(task.key) ? '' : `${TASK_URL_BASE}${task.key}`
+  return isKbKey(task.key) ? '' : `${TASK_URL_BASE}${task.key}`
 }
 
 // one grill dialog at a time: a call blocked while it is open waits for the same answer

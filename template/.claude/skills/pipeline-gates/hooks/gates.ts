@@ -1,5 +1,5 @@
 import type { BlockTask, Gate, GateName, Run, TaskState } from '../types'
-import { KB_TASKS, RELEASE_NOTES_DIR, TICKET_PREFIXES } from './config'
+import { RELEASE_NOTES_DIR, TICKET_PREFIXES } from './config'
 
 export const PHASES = [
   'Memory bootstrap',
@@ -42,12 +42,12 @@ const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/
 // A task key is one of the ticket prefixes and a number, so prose naming a month column (JAN-2026),
 // a standard (ISO-9001) or a project the prefixes do not name stays out of the block; without a
 // prefix, any word-dash-number. Task keys number a project's tasks from an unpadded sequence, so a
-// key's number never starts with 0: product codes are zero-padded (RAW-000123, ASM-004567). A
-// project that keeps kb takes a kb task as KB-<its id>, unless KB is one of its ticket prefixes. A key
+// key's number never starts with 0: product codes are zero-padded (RAW-000123, ASM-004567). Every
+// project keeps kb and takes a kb task as KB-<its id>, unless KB is one of its ticket prefixes. A key
 // followed by a file extension or a path separator names a task's files (scripts/KB-1890/check.py,
 // KB-1890.md), not a task, so it is none; a separator before another key or number (KB-1/KB-2,
 // KB-1/2) still parts two keys, and a key that ends a link (/tasks/KB-1) is one.
-const ARE_KB_KEYS_KB_TASKS = KB_TASKS && !TICKET_PREFIXES.includes('KB')
+const ARE_KB_KEYS_KB_TASKS = !TICKET_PREFIXES.includes('KB')
 export const TASK_PREFIXES: readonly string[] =
   TICKET_PREFIXES.length > 0 && ARE_KB_KEYS_KB_TASKS ? [...TICKET_PREFIXES, 'KB'] : TICKET_PREFIXES
 const KEY_PREFIX =
@@ -113,9 +113,9 @@ export function isDocPath(path: string): boolean {
   return DOC_PATH.test(path) || isReleaseNotePath(path)
 }
 
-// a task's release note, where the project runs release notes: text for the users, written after the QC pass
+// a task's release note: text for the users, written after the QC pass
 export function isReleaseNotePath(path: string): boolean {
-  return RELEASE_NOTES_DIR !== '' && path.includes(RELEASE_NOTES_DIR) && path.endsWith('.html')
+  return path.includes(RELEASE_NOTES_DIR) && path.endsWith('.html')
 }
 
 // One simple command of a shell line: its words with the quotes taken off, and the here-documents fed

@@ -1,7 +1,7 @@
 // This project's answers to the template: the one file of the mod copier renders.
 // Without a Teams status flow in the pipeline skill there is no status gate to wait for.
 export const HAS_STATUS_GATE: boolean = {{ 'true' if status_mcp == 'teams' else 'false' }}
-// The production web client: a block task's link opens only a record there ('' takes none). The
+// The production web client: a block task's link opens only a record there. The
 // {{ odoo_channel | default('Odoo connector') }} returns a _url on odoo_prod_url, so that answer wins over prod_web_url.
 export const ODOO_WEB_URL: string = {{ (odoo_prod_url.rstrip('/') ~ '/web') | tojson }}
 // A task without a record URL opens by its key at /tasks/<key>, which project_ai_driven serves.
@@ -9,8 +9,6 @@ export const TASK_URL_BASE: string = {{ (odoo_prod_url.rstrip('/') ~ '/tasks/') 
 // A task key is one of the ticket prefixes (ticket_prefix, then extra_ticket_prefixes) and a number:
 // any other word-dash-number in a prompt is not a task. None: any word-dash-number is.
 export const TICKET_PREFIXES: readonly string[] = {{ ([ticket_prefix | default('')] + (extra_ticket_prefixes | default('') | replace(',', ' ')).split()) | map('trim') | map('upper') | reject('equalto', '') | unique | list | tojson }}
-// A project that keeps kb takes a kb task into the pipeline as KB-<its id> (gates.ts, TASK_PREFIXES).
-export const KB_TASKS: boolean = true
-// The folder of the addons worktree a task's release note is written to ('' takes none).
+// The folder of the addons worktree a task's release note is written to.
 // The release_notes loader skips a note it cannot read, so writing one is no code change: it voids no QC pass.
 export const RELEASE_NOTES_DIR: string = {{ ('/' ~ module_prefix ~ '_release_notes/notes/') | tojson }}
