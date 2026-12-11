@@ -1,11 +1,13 @@
 ---
-state: accepted
+state: superseded
 date: 2026-10-22
 areas: [workflow]
 ---
 # The pipeline runs in a mother session and child sessions
 
-Status: accepted (grill of 2026-10-22, recorded in the maintainer's kb)
+Status: accepted (grill of 2026-10-22, recorded in the maintainer's kb). **Superseded by
+[0009](0009-a-pipeline-run-is-handed-over-one-way.md)**: the mother ends at the hand-off, and the
+child carries the run through the PR, the deploy and the closure.
 
 One pipeline run used to live in one session, from reading the ticket to closing it, so the
 grill, the ticket work, every dev and QC round and the deploy all sat in one context that each

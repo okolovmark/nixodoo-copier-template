@@ -406,7 +406,7 @@ on an AI-driven project.
 | `user_id` | Who worked (default the writer). |
 | `outcome` | One line: what the session did for the task. |
 
-- **Write** when a session closes (`pipeline` Phase 7 Step 0b, a child before its report):
+- **Write** when a session closes (`pipeline` Phase 7 Step 0b, a mother at its hand-off):
   `create` `project.task.session` `{"task_id": <id>, "session_id": "<id>", "outcome": "<line>"}`
   with `<quiet>`. One row per task and session: a `create` naming a task and session that already
   have a row updates that row with the values given (`date` now unless given) and returns it. Editing a

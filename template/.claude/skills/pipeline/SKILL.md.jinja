@@ -5,7 +5,7 @@
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
 ---
 name: pipeline
-description: "Full Odoo development lifecycle orchestrator, in two sessions: a mother (task reading, kb context, grill, status, ticket with test cases, brief) starts a child session (worktree env -> dev -> QC gate (review + validation, loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR) and afterwards verifies the PR, deploys on the user's command and closes the ticket. Without a session tool the whole pipeline runs in one session. Subagents: dev (writes code), review (read-only QC/review), documenter (writes module docs)."
+description: "Full Odoo development lifecycle orchestrator: task reading, kb context, grill, status, ticket with test cases -> worktree env -> dev -> QC gate (review + validation, loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR -> review comments and CI -> deploy on the user's command -> closure. After a grill, or for independent groups run in parallel, a mother session hands the run to a child session per group, which carries it to the end; otherwise one session runs it all. Subagents: dev (writes code), review (read-only QC/review), documenter (writes module docs)."
 argument-hint: "[task URL or description] | child <TASK-KEYS>"
 ---
 
@@ -21,51 +21,52 @@ $ARGUMENTS
 
 ## Sessions: mother and child
 
-A run is split over two sessions so that neither carries the other's context: the grill
-and the ticket work stay out of the dev rounds, and the dev rounds stay out of the session
-that deploys and closes.
+A run that grilled is split so that the grill and the ticket work stay out of every dev and QC
+call: a **mother** session runs Phase 0 and Phase 1 and hands the run to a **child** session,
+which carries it from its env to the end. The run never comes back to the mother.
 
-| Session | Runs | Hands over |
-|---------|------|------------|
-| **mother** | Phase 0, Phase 1 (the task, what kb knows, the grill, the status, the ticket with test cases), then the brief and the child's start; afterwards the PR and CI check, the deploy on the user's command, Phase 7 | the brief |
-| **child** | its own worktree env, Phase 2 dev, 3 QC gate, 4 docs, 4b release note, 5 demo video, 6 PR, a session note and its session row | the report |
+| Case | Run |
+|------|-----|
+| The grill ran: an Alignment Summary (feature-shaped) | mother, then a child per group |
+| Several independent groups, no grill | mother, then a child per group, started in parallel |
+| One group, no grill (mechanical; a Rule tables round alone is no grill) | one session, Phases 0 to 7 |
+| No session tool | one session, Phases 0 to 7 |
 
 - **Which one is this session?** A child is started with a pipeline brief: its title starts
-  with `[child] `, and it loads this skill with `child <TASK-KEYS>`. A child follows
-  [Child session](#child-session) and skips Phase 0's kb task, Phase 1 and Phase 7. Every other
-  start of this skill is a mother, or a single session (next point).
-- **No session tool, one session.** When `mcp__ccd_session__start_session` is neither loaded
-  nor listed as a deferred tool (terminal `claude`, a teammate without the desktop app), the whole pipeline runs in this one session, Phases 0 to 7 in order, as
-  written below. Say so in one line ("No session tool here: the whole pipeline runs in this
-  session.") and skip the hand-off.
+  with `[child] `, and it loads this skill with `child <TASK-KEYS>`. It follows
+  [Child session](#child-session). Every other start of this skill is a mother or a single
+  session, as the table says.
+- **No session tool.** When `mcp__ccd_session__start_session` is neither loaded nor listed as
+  a deferred tool (terminal `claude`, a teammate without the desktop app), or the app refuses
+  both starting the child and its card (over Remote Control), the whole pipeline runs in this
+  one session, on the user's word in the last case. Say so in one line ("No session tool here:
+  the whole pipeline runs in this session.") and skip the hand-off.
 - **Grouping is the mother's call.** Related tickets (the same module or the same files) go
   to ONE child: one worktree env, one PR. Independent tickets go to separate children,
-  started in parallel, each with its own brief.
-- **Questions go up, never sideways.** A child that meets an ambiguity asks the mother with
-  `SendMessage` (the session that started it) and waits; it never guesses one of the user's
-  decisions. The mother asks the user, records the answer on the ticket (a `Design Decision`
-  note per `odoo-tickets`), and replies.
-- **After the PR the mother forwards, the child fixes.** Review comments and CI failures on
-  the PR go from the mother to the child that opened it (`SendMessage` to its session id);
-  the child fixes them in its env and reports again.
+  started in parallel, each with its own brief; at most two heavy children run at once (more hit
+  the usage limit): the user starts the next card when one is done.
+- **The mother ends at the hand-off** ([Hand-off](#hand-off-the-brief-and-the-child-mother)) and
+  stays open only to answer its children. A merge or deploy go typed in the mother is not acted
+  on there: the mother tells the user it belongs to the child, named with its link.
+- **Questions go child → mother → user.** A child that meets an ambiguity asks the mother
+  first (`SendMessage` to the session that started it), ends its turn and says in its last line
+  that it waits for the mother. The mother answers from its context: what the grill decided,
+  the facts, the options and its recommendation; it asks the user nothing. What the grill
+  decided is not asked again: the child follows it and names it under Decisions in its session
+  record. What the grill
+  did not cover, the child asks the user itself with the mother's answer, and records the
+  answer on the ticket: a question row (round "Child question, <date>", addressed to the user,
+  `odoo-tickets` → Technical Solution tab), and a `Design Decision` note when it changes scope
+  or a design choice. A mother that cannot be reached (archived, stopped, a `SendMessage`
+  error) leaves the child to ask the user directly, saying so. It never guesses one of the
+  user's decisions.
 
 ---
 
-## Commit Message Format (MANDATORY)
+## Commit messages
 
-Every commit MUST follow the Odoo git guidelines — use the `commit` skill (`/commit`), or follow its format:
-
-```
-[TAG] module_name: short description (< 50 chars)
-
-WHY this change is needed (not WHAT — the diff shows WHAT).
-
-{{ ticket_prefix }}-XXX
-```
-
-Tags: `[FIX]`, `[IMP]`, `[ADD]`, `[REM]`, `[REF]`, `[PERF]`, `[CLN]`, etc.
-Module name = technical name (e.g. `{{ module_prefix }}_project_ai_driven`).
-Imperative mood. Task key in body. See `commit` skill for full reference.
+Every commit follows the `commit` skill (Odoo git guidelines): `[TAG] module_name: short
+description`, the WHY in the body, the task key in the body (Phase 6 spells it out).
 
 ---
 
@@ -102,8 +103,6 @@ Maintain running lists across ALL phases:
 - `ALL_DECISIONS` — every DECISION returned, any phase
 
 These feed Phase 7 (Memory Closure). If a subagent forgets the closing block, ask it again — do not guess.
-In a split run the child keeps the lists and hands them to the mother in its report, which
-the mother's Phase 7 reads in their place.
 
 ## Agent economy
 
@@ -125,8 +124,7 @@ grows and how long it lives:
   in as `--stat` unless the hunk is the point.
 - **One run per session.** The next task starts in a new session: the ticket, kb and the PR
   carry the state, and a session holding several runs re-reads all of them on every call. In a
-  split run the mother holds the run's ends (grill, deploy, closure) and the child its middle;
-  a block of tasks is one run for both.
+  split run the mother holds the grill and the child the rest; a block of tasks is one run.
 - **Subagents, not agent teams.** The phases are sequential and share one worktree and one
   database. A teammate is a long-lived context by design, spawns only in an interactive CLI
   session (the desktop app runs a named agent as a subagent), ignores the definition's `skills:`
@@ -134,7 +132,7 @@ grows and how long it lives:
 
 ---
 
-## Change Tracking (via Odoo Internal Notes + Checklist)
+## Change Tracking (via Odoo Internal Notes)
 
 {% if odoo_mcp_server %}
 Track all changes/progress in the Odoo production task — **over the `{{ odoo_mcp_server }}` MCP server (local, the user's own account), never claude-in-chrome**, and {{ odoo_mcp_not_connector }}. All calls, field conventions, context flags and gotchas live in the **`odoo-tickets` skill** — read it once at pipeline start, follow it for every prod task op below. Its first call: {{ odoo_mcp_first_call }}. The server stays on that production profile for the whole run: never `connect` it to a session. Phase-3 verification targets THIS session through `{{ dev_odoo_cmd }} shell -c <CONF>` (and `psql -d <DB>`), so a check can never land on production by a parked connection.
@@ -147,13 +145,6 @@ On user feedback, a design decision, or an applied fix, post an **internal note*
 - Category prefix: `Requirement Change` / `Design Decision` / `Bug Fix` / `Review Fix` / `User Feedback` / `Progress`
 - What was changed and why
 - Affected files (if applicable)
-
-### Task Checklist
-The Checklist tab = `project.task.checklist.item` records (see `odoo-tickets`):
-1. At the start of Phase 1, read the existing checklist: it is in the task's `brief` field (Phase 1, step 0)
-2. **If empty**, populate with implementation steps derived from requirements (`create` with `task_id`, `name`, `user_id`)
-3. As each step completes, `write {"state": "done"}`
-4. Add new steps discovered during development
 
 ### Sub-tasks & Blockers (task↔task links)
 
@@ -197,26 +188,13 @@ needs from it:
   with `--env-repo` `<ENVREPO>` (this project's own repo on branch `<slug>`).
   Re-running `wt-start.sh <slug>` refreshes the env (idempotent). A mother never brings
   up an env of its own.
-- **Phases 2–6** edit/test/PR using those: `git -C <WT> …`, `{{ dev_odoo_cmd }} -c <CONF> …`,
+- **Phases 2–7** edit/test/PR using those: `git -C <WT> …`, `{{ dev_odoo_cmd }} -c <CONF> …`,
   the session's browser on `<URL>`. All code/git happens in `<WT>`, never in `src/{{ custom_repo_name }}`.
 - **The session's UI** is driven through `wt-browser.sh <slug>` (worktree-env skill, "The
   session browser"): the env's own headless Chrome, no pane to keep visible. It serves
   UI validation, the phone check, the `dev` agent's look at its change and the demo
   video. The built-in browser is for production, tickets and other sites, and for a
   session env only when `wt-browser.sh` exits 5 (Check 2, step 5).
-- **Phase 7** does NOT tear the env down on its own — the worktree is kept so
-  the task can continue. `wt-stop.sh <slug>` runs ONLY when the user says the
-  session is finished, and only after you ask (see Phase 7 Step 0).
-- A session is verified from its own conf: `{{ dev_odoo_cmd }} shell -c <CONF> --no-http` with a script
-{% if odoo_mcp_server %}
-  on stdin (a given user: `with_user()`), or `psql -d <DB>` for plain reads. The
-  `{{ odoo_mcp_server }}` MCP server is production only.
-{% else %}
-  on stdin (a given user: `with_user()`), or `psql -d <DB>` for plain reads. The Odoo
-  connector is production only.
-{% endif %}
-- Prereq: a seed dump in `backup/` ({% if backup_s3_bucket %}`nix run .#download-backup` to fetch/refresh{% else %}drop a `pg_dump -Fc` file in manually{% endif %}) —
-  if `wt-start` reports none, ask the user to {% if backup_s3_bucket %}run it once{% else %}provide it{% endif %} first.
 
 ---
 
@@ -239,33 +217,35 @@ text:
   until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`
   agent and a green test run (more than 0 tests) since the last code change; a later code change
   voids it.
-- A fix round is `dev` work handed out after a `review` finished, in Phases 2–3. It goes to a fresh
-  `dev` agent (a `SendMessage` into an old one is refused), and a fourth round is refused until the
-  user grants three more.
+- A fix round is `dev` work handed out after a `review` finished, in Phases 2–3. A `SendMessage`
+  into an old `dev` agent is refused, and a fourth round waits for the user's
+  `/pipeline-gate open rounds <reason>` (three more), typed in the session that develops.
 - A block of tasks is one run (one status, one grill alignment): start it with all the keys, or
   call `mcp__pipeline-gates__tasks` with `add` (`"{{ ticket_prefix }}-1234 short title <its _url>"`, the `_url` the
   {{ odoo_channel }} returns for the task: the pane gives it an open-in-Odoo link) before the first phase
   that names another task of the block. Mark each task `active` when you start on it and `done`
   when it is finished (in the PR, or closed without code; several may share one PR): the user
-  follows the block's progress in the pipeline pane and band. Phase 7 ends the run, so every `done`
-  goes in before it: a `tasks` call after Phase 7 changes nothing.
+  follows the block's progress in the pipeline pane and band.
 - Only the user opens a gate or ends a run by hand: `/pipeline-gate open <{% if status_mcp == 'teams' %}status|{% endif %}grill|qc|rounds> <reason>`,
   `/pipeline-gate end`. Never ask for that to get past a refusal you can satisfy.
-- **A split run** keeps a run in each session. The mother calls `phase` for 0, 1 and 7, the
-  child for 2 to 6, and each marks the block's tasks it works on. The child, loaded as
-  `child <TASK-KEYS>`, runs on the {% if status_mcp == 'teams' %}status and {% endif %}grill gates opened in the mother's run for that
-  task, and only on gates opened there, never on ones that run took from another. Each
-  gate's row names the run it came from ("…, taken from the <KEY> run of session <id>"). Its
-  QC gate is its own, so its `gh pr create` waits for its own pass. The mother's Phase 7
-  opens once a run for its tasks in another session recorded a QC pass or a PR, and the run
-  says which one it closed on. A child refused for a closed {% if status_mcp == 'teams' %}status or {% endif %}grill gate tells
-  the mother: the gate missing is the mother's.
+- **A split run** keeps a run in each session. The mother calls `phase` for 0 and 1 (and 2,
+  only to have the grill confirmed), then `mcp__pipeline-gates__hand_off` once its children are
+  started: that ends its run, and it is refused while the {% if status_mcp == 'teams' %}status or {% endif %}grill gate is closed. After it
+  the mother's session spawns no `dev`, edits no code, opens no PR and starts no run, until the
+  user releases it with `/pipeline-gate end`. The
+  child, loaded as `child <TASK-KEYS>`, runs on the {% if status_mcp == 'teams' %}status and {% endif %}grill gates opened in the mother's
+  run for that task (in progress or handed off), never on ones that run took from another;
+  each gate's row names the run it came from ("…, taken from the <KEY> run of session <id>").
+  It calls `phase` for 2 to 7 and marks the block's tasks. Its QC gate is its own: its
+  `gh pr create` and its Phase 7 wait for its own pass. A child that finds no mother run to take
+  its gates from (a released hand-off, another key) says so and leaves the way on to the user:
+  {% if status_mcp == 'teams' %}a status sent from the child, {% endif %}the grill dialog, or `/pipeline-gate open <gate> <reason>`.
 
 ### Phase 0: Memory Bootstrap
 
-The mother (or a single session) runs every step. A child runs Steps 1–3 only, for the
-subagents it spawns, and adds the rule records its brief names to the blob; the run's
-kb task is the mother's, and the brief names it.
+The mother (or a single session) runs every step. A child runs Steps 1–3, for the subagents
+it spawns, and adds the rule records its brief names to the blob; the brief names its group's
+kb task, `WIP_ID`, which the child closes in Phase 7.
 
 Subagents spawn with fresh context and do NOT inherit the session's standup or feedback rules. Load the rules from kb, build a **Project Rules Blob** to inject into subagent prompts, and give the run its kb task so it shows in the standup.
 
@@ -356,15 +336,7 @@ take that id. Otherwise add it again with `--distinct`.
 Remember its id as `WIP_ID` — you close it in Phase 7 — and `kb append <WIP_ID> "Pipeline started."`,
 which links it to this session's record.
 
-#### Step 5: Initialize running collection lists
-
-Hold in scratch for the rest of the pipeline; Phases 2–4 append from subagent closing blocks, Phase 7 flushes to memory:
-
-- `ALL_FILES_CHANGED = []`
-- `ALL_OPEN_THREADS = []`
-- `ALL_DECISIONS = []`
-
-#### Step 6: Report
+#### Step 5: Report
 
 > Phase 0: Memory bootstrap complete — N feedback rules loaded, WIP task [WIP_ID] (created / the ticket's record)
 
@@ -404,9 +376,8 @@ Before spawning any subagent:
      work reaches this task only through its type tag.
    - **A tag change runs it again.** Every change to the tags of the run's record or of a
      block task's record, area or type (`kb edit <id> --tag <tag>`), is followed at once by
-     `kb context <id>` and `kb show` of each knowledge record the new list adds. After a
-     child has started, those records go to it with `SendMessage`, and
-     `kb append <WIP_ID> "rules [<ids>] sent to child <session id>"`.
+     `kb context <id>` and `kb show` of each knowledge record the new list adds. After the
+     hand-off a tag change is the child's, and so is that read.
 
 1. **Take the ticket into work** (start-work flow from `odoo-tickets`) —
    after step 0, because the status ETA needs `{{ hours }}` /
@@ -428,18 +399,11 @@ Before spawning any subagent:
      re-estimates and shifts the `date_deadline` of the user's other open
      assigned tasks to absorb this one). See `my-status`.
 {% endif %}
-   - **Send the Teams status — and treat it as a HARD GATE: do NOT start
-     Phase 2 until the status is actually sent.** Run the `my-status` `send`
-     flow (current ticket + ETA + next up, draft → explicit user go → IT team
-     chat). **If Teams is not reachable** (`mcp__claude_ai_Microsoft_365__get_me`
-     is not the identity-node account, or the send errors on auth): **PAUSE the
-     pipeline here.** The Microsoft 365 connector's auth is managed on the
-     claude.ai side, so there is no command you can run — show the
-     ready-to-send draft and ask the user to reconnect the connector in their
-     claude.ai under Customize → Connectors. Then re-check `get_me`, send the
-     status, and only **after the send succeeds** proceed to Phase 2. The stage
-     move + the *sent* status are a mandatory pair — an unsent status blocks the
-     run. The pipeline-gates mod opens its status gate on that successful send.
+   - **Send the Teams status — a HARD GATE: Phase 2 waits until it is sent.**
+     Run the `my-status` `send` flow (current ticket + ETA + next up, draft →
+     the user's go → the team chat). When Teams is not reachable, `my-status`
+     says what the user does; the run pauses until the send succeeds. The
+     pipeline-gates mod opens its status gate on that send.
 {% endif %}
 
 2. **Grill gate — align before building.** Classify the task:
@@ -489,56 +453,23 @@ Before spawning any subagent:
    d. Write to the task: `write [id] {"solution": "<html>"}` with the quiet context (per `odoo-tickets`)
    e. Post an internal note: "Technical Solution auto-generated by pipeline based on task description and codebase analysis"
 
-   **Structured Template** (use as HTML for Odoo's rich text field):
-
-   ```
-   ## Affected Models
-   - `model.name` — what changes (new model / extend existing)
-     - New fields: `field_name` (type) — purpose
-     - Modified fields: `field_name` — what changes
-     - New methods: `method_name()` — purpose
-     - Modified methods: `method_name()` — what changes
-
-   ## Views
-   - `view_xml_id` — what changes (add field / new button / modify tree)
-   - New views: purpose and type (form/tree/search/kanban)
-
-   ## Security
-   - Access rights: which groups get CRUD on which models
-   - Record rules: any new domain-based restrictions
-
-   ## Business Logic
-   - Computed fields and their dependencies
-   - Constraints (SQL / Python)
-   - Onchange methods
-   - Workflow / state transitions
-   - Scheduled actions (crons)
-
-   ## Dependencies
-   - Module dependencies to add to `__manifest__.py`
-   - External libraries (if any)
-
-   ## Migration Notes
-   - Data migration considerations
-   - Backward compatibility concerns
-   - Impact on existing records
-   ```
-
-   **Important**: Adapt the template — skip/add sections as needed. Goal is actionable technical clarity, not filling every section.
+   **Sections**, as HTML for the rich text field, adapted to the task (skip what does not apply;
+   the goal is actionable technical clarity): Affected Models (new or extended models, new and
+   modified fields with type and purpose, new and modified methods), Views (view xml ids and what
+   changes, new views), Security (access rights per group, record rules), Business Logic (computed
+   fields and their dependencies, constraints, onchanges, state transitions, crons), Dependencies
+   (manifest `depends`, external libraries), Migration Notes (data migration, backward
+   compatibility, impact on existing records).
 
 4. **Populate Test Cases** — when the Test Cases tab is empty or has fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, create comprehensive `project.task.testcase` records over the {{ odoo_channel }}:
 
    a. Derive test cases from the Description + Technical Solution. Every
       confirmed row of a grill rule table is a case of its own, its example
       record in the steps
-   b. Cover ALL of these categories:
-      - **Happy path**: Normal usage flow, expected inputs, correct results
-      - **Edge cases**: Empty values, boundary values, max limits, special characters
-      - **Negative cases**: Invalid inputs, unauthorized access, missing required data
-      - **Access control**: Different user roles (admin, manager, regular user, outsider)
-      - **Data integrity**: Computed fields update correctly, constraints fire, cascading effects
-      - **UI/UX**: Fields visible/hidden based on conditions, buttons enabled/disabled, correct labels
-      - **Regression**: Existing functionality still works after changes
+   b. Cover the happy path, edge cases (empty, boundary and maximum values, special
+      characters), negative cases (invalid input, unauthorized access, missing data), access
+      control per role (admin, manager, user, outsider), data integrity (computes, constraints,
+      cascades), the UI (visibility, buttons, labels) and regression.
 
    c. Each test case MUST have:
       - **Name**: Short, descriptive (e.g. "Verify stage change blocked for outsider")
@@ -554,9 +485,10 @@ Before spawning any subagent:
 
    **Aim for 8-15 test cases** depending on complexity — more for security/access-control features, fewer for simple UI tweaks.
 
-5. **Initialize the checklist**:
-   - If empty, populate with implementation steps derived from the (now-available) Technical Solution
-   - If it has items, read them as part of the requirements
+5. **The checklist** (`project.task.checklist.item`, read in step 0): when empty, populate it with
+   the implementation steps of the Technical Solution (`create` with `task_id`, `name`,
+   `user_id`); when it has items, they are part of the requirements. The session that develops
+   marks each `done` as it completes (`write {"state": "done"}`) and adds the steps it finds.
 
 6. **Identify scope**: which modules will be affected. If the task looks too
    big to ship as one clean PR, propose a **sub-task** split now (see "Sub-tasks
@@ -591,8 +523,8 @@ Report: "Starting pipeline for: <TASK-KEY> — <task summary>". Add the grill-ga
 
 ### Hand-off: the brief and the child (mother)
 
-In a split run the mother's Phase 1 ends here and a child takes Phases 2–6; a single
-session goes on to Phase 2.
+In a split run the mother's Phase 1 ends here and a child carries the run from Phase 2 to
+Phase 7; a single session goes on to Phase 2.
 
 **Group the tasks.** Tickets on the same module or the same files are one group: one child,
 one worktree env, one PR. An independent ticket is a group of its own. Several groups start
@@ -603,13 +535,15 @@ its brief says and what it reads itself, so the brief carries the decisions, not
 conversation:
 
     # Pipeline child: <TASK-KEYS> <one-line goal>
-    You are a child session of the pipeline. Load the pipeline skill with
-    `child <TASK-KEYS>` and follow its "Child session" part. Questions go to the
-    mother, the session that started you, with SendMessage; never guess the user's call.
+    You are a child session of the pipeline: you carry this run from your env to
+    Phase 7. Load the pipeline skill with `child <TASK-KEYS>` and follow its
+    "Child session" part. Questions go first to the mother, the session that
+    started you, with SendMessage; never guess the user's call.
 
     ## Task
     <each key with its ticket link and title>; the goal in two to four sentences;
-    slug <{{ ticket_prefix.lower() }}-key-lower>-<short-kebab-desc>; the run's kb task [<WIP_ID>].
+    slug <{{ ticket_prefix.lower() }}-key-lower>-<short-kebab-desc>; the group's kb task [<id>]
+    (its first ticket's kb record, with the mother's hours for the group).
     <the Phase-1 scope summary: modules, Technical Solution highlights>
 
     ## Alignment Summary
@@ -630,7 +564,7 @@ conversation:
       what the grill ruled out>
 
     ## Report
-    End with the child report, in the format of the pipeline skill.
+    End with the pipeline's final summary.
 
 **Start the child** with `mcp__ccd_session__start_session`, one call per child:
 
@@ -645,67 +579,51 @@ conversation:
 - `initiation: "own_initiative"`, so the user starts the child from its card and the click is
   their go for development; `"user_asked"` when they said in words to start it now.
 
-Report "Hand-off: child <name> for <TASK-KEYS> (card shown / started)" and `kb append <WIP_ID> "child <session id> for <TASK-KEYS>"`.
-Then wait: a child's report reaches the mother as a note when its turn ends. Never poll it.
+Report "Hand-off: child <name> for <TASK-KEYS> (card shown / started)".
 
-**While a child works**, the mother answers its questions: ask the user, post the answer on
-the ticket as a question row with its answer (round "Child question, <date>", addressed to the user,
-`odoo-tickets` → Technical Solution tab), and as a `Design Decision` note when the answer changes scope
-or a design choice, reply to the child with `SendMessage`. What the user
-says about the task in the mother goes to the child the same way, and so do the knowledge
-records a tag change adds to `kb context` (Phase 1, step 0).
+**End the mother** once its children are started (or their cards shown):
 
-**After a child's report**, the mother:
+1. `mcp__pipeline-gates__hand_off` (with the mod): it ends the mother's run, and the children
+   take its {% if status_mcp == 'teams' %}status and {% endif %}grill gates.
+2. The session row on each task of the block (Phase 7 Step 0b), its outcome line about the
+   mother's part: the grill, the ticket, the brief, the children.
+3. On each group's kb task, `kb append <id> "mother <session id>: <h>h; child <session id> for <TASK-KEYS>"`:
+   the mother's focused hours, split over the groups by their tickets' anchor prices (Phase 7
+   Step 1){% if ai_estimate %}; the child adds them to its tickets' actual hours{% endif %}.
+4. The open threads of its own part, asked as Phase 7 Step 2 asks, then its session record
+   (`kb session close`, in Phase 7 Step 3's shape): the grill, the ticket, the brief, the
+   children.
 
-1. Checks the PR itself; a report is not proof: `gh pr view <url> --json
-   state,mergeable,statusCheckRollup` and `gh pr checks <url>`.
-2. Forwards what needs a fix: a red check with its failing log lines, or the PR's review
-   comments verbatim, with `SendMessage` to the child's session id. The child fixes in its
-   env, runs the QC gate again, pushes and reports again. The mother never edits a child's
-   worktree.
-{% if prod_ssh_host %}
-3. Deploys only on the user's command ("merge PR N and deploy"), with the `deploy` skill.
-{% else %}
-3. Merges only on the user's command.
-{% endif %}
-4. Runs Phase 7, with the lists from the child's report in place of its own.
+From then on the mother only answers its children's questions (Sessions: mother and child), and
+waits for nothing: it never polls a child, opens no PR, edits no worktree, merges and deploys
+nothing.
 
 ---
 
 ### Child session
 
-A child starts from a brief, loads this skill with `child <TASK-KEYS>`, and runs:
+A child starts from a brief, loads this skill with `child <TASK-KEYS>`, and carries the run to
+its end:
 
 1. **Rules.** Phase 0, Steps 1–3: the Project Rules Blob for its subagents, with every rule
-   record the brief lists added. No kb task of its own: the brief names the run's.
+   record the brief lists added. No kb task of its own: the brief names its group's, `WIP_ID`.
 2. **Its env.** Phase 1 step 8 with the brief's slug, which captures `<WT>`, `<CONF>`, `<URL>`,
    `<DB>` and `<PORT>`; `kb append <WIP_ID> "env <slug>"`.
-3. **Phases 2–6** as written below: dev, the QC gate (every test case of the brief), docs, the
-   demo video (the child asks the user itself), the PR.
-4. **An ambiguity** → one short question to the mother with `SendMessage`, then end the turn
-   and carry on when the answer comes. Never re-open the Alignment Summary on your own.
-5. **A session note** before the report: `kb session note "<intent; PR and gate outcome;
-   decisions; open threads>"`. The run's record is the mother's Phase 7.
-   Then **the session row** on each task of the brief, as the mother's Phase 7 Step 0b writes
-   it, its outcome line about this child's part.
-6. **The child report** is its last message. The mother's note quotes its first 400
-   characters, so the PR comes first:
-
-       PR <url> · CI <green | running | red: <check>> · QC <the gate report line>
-       Tasks: <KEY> done | partial: <what is left> | blocked: <why>
-       Env: <slug>, kept at <WT>
-       Demo video: attached | skipped (<reason>)
-       FILES_CHANGED: <ALL_FILES_CHANGED>
-       OPEN_THREADS: <ALL_OPEN_THREADS, or "none">
-       DECISIONS: <ALL_DECISIONS, or "none">
-
-After the report the child stays available. A review comment or a red check the mother
-forwards is a fix round: a fresh `dev` agent, the Phase 3 gate again, a push, a new report.
-A child never merges, deploys, closes the ticket or drops its env.
+3. **Phases 2–7** as written below: dev, the QC gate (every test case of the brief), docs, the
+   release note, the demo video, the PR and what follows it (review comments, CI, the merge and
+   deploy on the user's command), Phase 7.
+4. **Questions**: the mother first, then the user with the mother's answer (Sessions: mother
+   and child). Never re-open the Alignment Summary on your own.
 
 ---
 
 ### Phase 2: Development
+
+**A bug fix starts from a run.** Before the `dev` agent, run the reproduction the brief or the
+ticket gives on the untouched worktree (`{{ dev_odoo_cmd }} shell -c <CONF>` with the script on
+stdin, rolled back). One that does not fail as described is varied until something does, and
+`dev` is briefed on the reproduction measured; a description of how a bug fails is a hypothesis
+until it ran.
 
 Spawn the **`dev`** subagent:
 
@@ -718,7 +636,9 @@ Spawn the **`dev`** subagent:
 > Write complete, production-ready code following the project rules above.
 > Write the tests ALONGSIDE the code (project Rule 2 — every change ships
 > with tests): `TransactionCase` tagged `('post_install', '-at_install')`,
-> in the module's `tests/` dir, `tests/__init__.py` updated.
+> in the module's `tests/` dir, `tests/__init__.py` updated. Write each new test before
+> the fix and run it once without it: every new test must fail on the pre-fix code; report the
+> outcome per test.
 > Run only the test classes you touch (your definition, "Token economy"); the
 > whole suite and the tours run in the QC gate.
 > The env is `<slug>`: any look at the UI, the phone check included, goes through
@@ -735,7 +655,7 @@ Report: "Development complete. Files changed: <list>"
 
 ### Phase 3: QC Gate (review + validation, loops back to dev)
 
-The quality gate. Two checks run here; either one failing sends the code back to `dev`, then the gate re-runs. **Max 3 fix rounds**: every `dev` round after a review counts, whatever it fixes. This is the only quality gate — the code is reviewed here, before the PR, so the PR is clean and there is no post-PR review round.
+The quality gate. Two checks run here; either one failing sends the code back to `dev`, then the gate re-runs. This is the only quality gate — the code is reviewed here, before the PR, so there is no review agent after the PR; a reviewer's comment or a red check on the PR is a fix round of this gate (Phase 6, After the PR).
 
 Before each review, snapshot the tree it will see:
 `git -C <WT> add -A && git -C <WT> write-tree` → `<REVIEWED_TREE>`. The next round's delta is
@@ -844,7 +764,8 @@ returns no closing block. The fix brief waits for every verdict.
    module is updated), and the whole suite runs in the background for the record, its result in
    the gate report. Two modules that pass 10 minutes together go one per call.
 3. Check for ERROR, CRITICAL, test failures, tracebacks.
-4. Start this session's Odoo: `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`
+4. Start this session's Odoo: `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`,
+   also when step 2 or 3 failed and the gate loops back to `dev`
 5. **Browser UI testing** in the session's own browser (worktree-env skill, "The session
    browser"):
    ```bash
@@ -882,22 +803,28 @@ returns no closing block. The fix brief waits for every verdict.
 - **BLOCKING** — any CONFIRMED or PLAUSIBLE CRITICAL review finding, any
   CONFIRMED MAJOR (a PLAUSIBLE Major and a REFUTED finding never block), OR a
   test/validation failure, OR a
-  failed test case: report to the user, spawn a **fresh** `dev` agent to fix — never
-  `SendMessage` the previous one (Agent economy). Its brief: `<PROJECT_RULES_BLOB>`,
+  failed test case: report to the user, spawn a **fresh** `dev` agent to fix (Agent
+  economy). Its brief: `<PROJECT_RULES_BLOB>`,
   the "work in `<WT>`" instruction, the verified findings with their decisive lines,
   the Check 1 list of behaviour changed on purpose (the only tests it may edit),
   and `git -C <WT> diff --cached --stat <REVIEWED_TREE>` as what earlier rounds
   changed. Append its returns to the running lists, post a `Bug Fix` internal note,
   then **loop back and re-run this whole gate**.
-- **STOP after 3 fix rounds** that still leave it blocking: report to the user what
-  still blocks, what keeps coming back, and the choice — narrow the design, split
-  the rest into a follow-up task, or more rounds. Recurring findings after three
-  rounds point at the design, not at the last fix. With the pipeline-gates mod a
-  fourth `dev` round is refused until the user types
-  `/pipeline-gate open rounds <reason>` (three more).
+- **STOP after 3 fix rounds** that still leave it blocking (every `dev` round after a
+  review counts, whatever it fixes): report to the user what still blocks, what keeps
+  coming back, and the choice — narrow the design, split the rest into a follow-up
+  task, or more rounds. Recurring findings after three rounds point at the design,
+  not at the last fix.
 - **NON-BLOCKING** — only PLAUSIBLE MAJOR / MINOR / low-confidence review findings: report
   them, add MINOR or low-confidence items to OPEN_THREADS instead of fixing them now
   (the user decides on each in Phase 7). Proceed.
+
+**Pre-PR checklist, before the pass.** Once nothing blocks, walk the `pre-pr-checklist` skill
+over the full diff (`git -C <WT> diff`), the repo's reviewer standard; its commit-message and
+PR-description items wait for Phase 6, whose commit and PR body follow them. Fix one-line items by hand;
+a design call goes to the user. A fix is a code change: the round-delta review and a short
+foreground run of the classes it touches follow it before the pass, so the pass covers the code
+the PR carries and no fix after it voids it.
 
 Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · test cases <X/Y> — PASS (after <k> fix loops)."
 With the pipeline-gates mod, record the decision with `mcp__pipeline-gates__qc_verdict`: `pass`
@@ -1020,8 +947,8 @@ about and no real person's data. Past 5 min, cut steps or pauses.
 
 **A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
 Read the failed take's last frames, then decide which side is wrong. The change: mark the
-case `failed` with the take's finding in `comments` (per `odoo-tickets`), run a fix round as the QC
-gate does (a fresh `dev` agent, then the whole gate again), and record again after it. The
+case `failed` with the take's finding in `comments` (per `odoo-tickets`), run a fix round of the
+QC gate (`phase` 3, a fresh `dev` agent, then the whole gate again), and record again after it. The
 scenario (a locator, a wait, a wrong reading of the case): fix it and record again. The
 failed take goes nowhere. A scenario that breaks off for another reason is fixed and
 recorded again.
@@ -1072,12 +999,8 @@ Report: "Demo video: attached (N of N expectations met)" · "Demo video: skipped
 
 ### Phase 6: Pull Request
 
-**First, walk the `pre-pr-checklist` skill** over the full diff — the
-repo's reviewer standard (the diff + any fixes are in the worktree `<WT>` —
-`git -C <WT> diff`). Fix one-line items inline (directly or via a quick `dev`
-spawn), surface design calls to the user. Only then create the PR.
-
-Spawn a **general-purpose** subagent:
+The `pre-pr-checklist` walk ran before the QC pass (Phase 3). Spawn a **general-purpose**
+subagent:
 
 > Create a GitHub pull request for the addons changes.
 >
@@ -1103,30 +1026,22 @@ Spawn a **general-purpose** subagent:
 > 4. Push: `git push -u origin <slug>`
 >
 {% if use_entire %}
->    Then check the provenance trailer once:
->    `git -C <WT> log -1 --format=%B | tail -5`
->    **A trailer is what you should see.** The addons repo is nested inside the
->    project and `entire` binds its session to the outer repo, so addons commits
->    would come out bare; `.claude/hooks/entire-fanout.sh` replays each hook
->    payload into both repos so they carry one too (GitHub merge commits carry
->    none: no hook touches them). Report the outcome either way — a **missing**
->    trailer means the fanout hook has stopped firing, which is worth saying
->    loudly, because the hook is installed so that it swallows its own errors and
->    nothing else will warn.
+>    Then check the provenance trailer once (`git -C <WT> log -1 --format=%B | tail -5`):
+>    `.claude/hooks/entire-fanout.sh` replays each hook payload into the nested addons repo
+>    too, so a trailer should be there (GitHub merge commits carry none). Report it either
+>    way: a missing one means the fanout hook stopped firing, and the hook swallows its own
+>    errors, so nothing else warns.
 {% else %}
->    If this project layers a commit-provenance tool on top of git (a hook that
->    stamps a trailer, a session recorder, an audit signer), verify it actually
->    fired on this commit and report the outcome:
->    `git -C <WT> log -1 --format=%B | tail -5`
->    The addons repo is a **repo nested inside the project**, and such tools
->    routinely bind to the outer repo only: the commit succeeds, the stamp is
->    missing, and the hook is usually installed so that it swallows its own
->    errors, so nothing warns. Whatever the outcome, say it in the phase report -
->    a provenance gap found weeks later, on the one commit somebody needed to
->    explain, is the expensive version of this.
+>    If the project stamps commits with a provenance tool (a trailer hook, a session
+>    recorder, an audit signer), check it fired on this commit
+>    (`git -C <WT> log -1 --format=%B | tail -5`) and report it: the addons repo is nested
+>    inside the project, such tools often bind to the outer repo only, and their hooks
+>    swallow their own errors.
 {% endif %}
-> 5. Create PR (title = the commit header; body = the documenter's
->    PR_DESCRIPTION below, verify the {{ ticket_prefix }} key is in it):
+> 5. Create PR in a Bash call of its own (title = the commit header; body = the
+>    documenter's PR_DESCRIPTION below, verify the {{ ticket_prefix }} key is in it): when the
+>    pipeline-gates mod refuses it, it refuses the whole call, a commit and push chained
+>    before it included:
 >    ```
 >    gh pr create -R {{ repo_org }}/{{ custom_repo_name }} --base {{ odoo_version }} \
 >      --title "[TAG] module_name: short description" \
@@ -1137,7 +1052,7 @@ Spawn a **general-purpose** subagent:
 > PR_DESCRIPTION (from the documentation phase; if absent, write What / Why /
 > Test plan yourself): <PR_DESCRIPTION>
 
-Wait for completion. Collect PR URL and number. The code was already reviewed in the Phase-3 gate, so there is no post-PR review step — the PR ships clean.
+Wait for completion. Collect PR URL and number.
 
 **Record the pull request on its tasks**, in this session and right after the PR is open,
 over the {{ odoo_channel }}: for each task the PR belongs to (every task of the block that
@@ -1162,20 +1077,37 @@ way, after its deploy.{% endif %}
 
 Report: "PR created: <URL>; recorded on <TASK-KEYS>, modules <names or none>"
 
+**After the PR** this session carries it to the merge:
+
+- **Watch it**: `mcp__ccd_pr__get_status`, and `mcp__ccd_pr__bind_pr` when it does not report
+  this PR; then read its CI once and offer Auto-fix. Where the app does not bind it (a PR in
+  another repository than this checkout's), read its checks once after each push and when the
+  user asks; never poll.
+- **A review comment or a red check** is a fix round of the Phase 3 gate (`phase` 3): a fresh
+  `dev` agent with the comment verbatim or the failing log lines, the gate again, a push. It
+  counts toward the gate's rounds; more rounds are opened in this session.
+{% if prod_ssh_host %}
+- **Merge and deploy** only on the user's command typed in this session ("merge PR N and
+  deploy"), with the `deploy` skill.
+{% else %}
+- **Merge** only on the user's command typed in this session.
+{% endif %}
+
 ---
 
 ### Phase 7: Memory Closure
 
 After the pipeline completes — success, abort, or user-interrupted — close out memory state. **Non-negotiable**; skipping it leaves WIP entries stale and loses session history.
 
-In a split run the mother runs this phase, after the last child report it waits for (the PR
-merged and deployed, or awaiting review, or the run blocked). `ALL_FILES_CHANGED`,
-`ALL_OPEN_THREADS` and `ALL_DECISIONS` are the child reports' lists, `<slug>` and `<WT>` the
-child's env. A child never runs Phase 7.
+Phase 7 runs once the PR is merged{% if prod_ssh_host %} and deployed{% endif %}, or the user ends the run with the PR
+awaiting review, or the run is blocked; until then review comments and red checks come back as
+fix rounds (Phase 6, After the PR). In a split run the child runs it; the mother ended at the
+hand-off.
 
 When `mcp__pipeline-gates__tasks` is listed, mark the block's finished tasks `done` with it
 **before** you call `mcp__pipeline-gates__phase` for Phase 7: Phase 7 ends the run, and a `tasks`
-call after it changes nothing.
+call after it changes nothing. Mark the checklist items the run completed `done` over the
+{{ odoo_channel }} (`project.task.checklist.item` → `write {"state": "done"}`).
 
 #### Step 0: Keep the session env — never tear it down on your own
 
@@ -1204,15 +1136,16 @@ ported to yet) skips this step.
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
   draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
-  focused hours, mother and child sessions together, overlaps counted once, waits
-  excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
+  focused hours, the mother's share (on the group's kb task, `kb show <WIP_ID>`) and this session's
+  together, overlaps counted once, waits excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
   `estimate_coefficient`, or `{{ hours }}` where the coefficient is empty; `estimate` →
   Calibration loop).{% endif %} No `pr_uri` write here: Phase 6
   recorded the pull request on the task, and the closing rule sets Resolution `code`
   for a task that has one. A task of the block that ends without a pull request closes
   with its `resolution` (`odoo-tickets` → Lifecycle)
 - **Pipeline succeeded + PR awaiting review** → `kb append <WIP_ID> "PR <url> awaiting review"`;
-  the task stays open, the ticket stays in Development and closes when the merged PR deploys.
+  the task stays open and the ticket in Development; the session that later merges{% if prod_ssh_host %} and deploys{% endif %}
+  the PR closes both, as the bullet above does.
 - **Pipeline aborted** → `kb append <WIP_ID> "BLOCKED: <reason>"`; a blocker with a record of
   its own gets `kb link <blocker> BLOCKS <WIP_ID>`. Post an internal note to the ticket
   (`Progress` category) with the reason; if a specific task blocks it, create + link that blocker
@@ -1255,10 +1188,9 @@ Its key goes into the body of the run's PR, under a `Decision records:` line (`g
 --body-file <f>`, merged or not), so the change names the decision it carries; a public
 repository's PR names none (`gh repo view <owner/name> --json visibility`).
 Most runs produce zero records — that is the intended shape.
-Also flush any glossary terms that resolved during the run but were not yet
-written to `<ENVREPO>/CONTEXT.md`. A run with something to write here and no
-`<ENVREPO>` yet gets one first: `wt-start.sh <slug> --env-repo` (the DB is reused; in a split
-run `<slug>` is the child's).
+Also flush the glossary terms the grill resolved (the brief's Alignment Summary) and any that
+resolved during the run but were not yet written to `<ENVREPO>/CONTEXT.md`. A run with something to write here and no
+`<ENVREPO>` yet gets one first: `wt-start.sh <slug> --env-repo` (the DB is reused).
 
 A decision that misses the ADR test but should outlive the chat → `kb add "<decision>" --kind decision --summary "<one line>" --tag <area> --link RELATED:<WIP_ID>`.
 
@@ -1298,27 +1230,22 @@ past the run, carry this block into that close.
 > — worktree: kept at <WT> (not dropped — ask the user before teardown)
 > — pipeline complete
 
+In a split run, offer to archive this child, and the mother once none of its other children
+still works (`mcp__ccd_session_mgmt__list_sessions` `{"linked": true}`); archive
+(`mcp__ccd_session_mgmt__archive_session`) only on the user's yes.
+
 ---
 
 ## Handling User Feedback Mid-Pipeline
 
-1. **Post internal note** to the Odoo task documenting feedback
-2. **Capture clarifying Q&A**: if the feedback answered a question you asked,
-   record the answer on that question's row, or add the question as a row of
-   a new round and then its answer, per `odoo-tickets` (Phase 1 step 2
-   convention) — don't leave it only in chat
-3. **Determine impact**: a *requirement change* (the domain model shifted, not
-   just a bug) → run a focused `grill` round first and update
-   `CONTEXT.md`/ADRs per `domain-modeling`; a code change -> spawn `dev`,
-   re-run the Phase 3 gate
-4. **Apply the change** via a fresh `dev` agent with a brief; `SendMessage` only
-   reaches a `dev` whose job is still running
-5. **Update checklist** in Odoo task if steps changed
-6. **Report** what was changed
+Feedback is a clarifying exchange: an internal note on the task and its question row (Phase 1,
+step 2), never chat only. A requirement change (the domain model shifted, not just a bug) runs a
+focused `grill` round first and updates `CONTEXT.md` and the decision records per
+`domain-modeling`; a code change goes to a fresh `dev` agent and the Phase 3 gate again. The
+checklist follows when steps change; report what changed.
 
-In a split run, feedback that reaches the mother after the hand-off is recorded there (steps
-1–2) and goes on to the child with `SendMessage`, which applies it (steps 3–4). Feedback the
-user gives the child directly is applied there and named in its report.
+In a split run the child applies feedback; feedback the user gives the mother after the
+hand-off is pointed to the child.
 
 ---
 
@@ -1327,23 +1254,24 @@ user gives the child directly is applied there and named in its report.
 - If a subagent fails, report the error and ask whether to retry or abort
 - An agent cut off by a usage limit is not resumed after the reset (its cache is gone): a
   fresh one gets a brief with where it stopped (`git -C <WT> status --short`, its last report)
-- Max 3 fix rounds in the Phase 3 gate, then stop and report (Phase 3, Gate decision)
-- Always restart this session's service (`odoo{{ dev_service_suffix }}-wt@<slug>.service`) after validation;
-  other sessions are never stopped
-- On abort, do Phase 7 memory closure but **keep the worktree** — do NOT run
-  `wt-stop.sh`; the env stays so work can resume, and teardown waits for the
-  user's explicit go (Phase 7 Step 0)
-- A child that stops for good (a usage limit, a crash, a session the user stopped) is not
-  revived by messages: the mother starts a fresh child with the same brief plus where the
-  last one stopped (its last report, `git -C <WT> status --short` and `git -C <WT> log --oneline -5`).
+- On abort, run Phase 7; the env stays (Phase 7 Step 0). Without a QC pass its `phase` call is
+  refused: the user opens it (`/pipeline-gate open qc <reason>`) or ends the run
+  (`/pipeline-gate end`), as the refusal says
+- A child that stopped (a usage limit, a crash, a session the user stopped): check it first
+  (`mcp__ccd_session_mgmt__get_session`: running, last activity). It keeps its context: revive it
+  in its own session (the user's `/model` or "Try again" there, or a `SendMessage` with its
+  remaining steps). Only one that cannot be revived is replaced: the mother starts a fresh child
+  (it takes the hand-off's gates while the user has not released it) with the same brief plus
+  where the last one stopped (`git -C <WT> status --short`,
+  `git -C <WT> log --oneline -5`), never while the old one runs (two writers on one worktree).
   The env is reused: `wt-start.sh <slug>` is idempotent
 
 ## Reporting
 
 After each phase: `Phase X/7: <Name> — <STATUS> + 1-2 sentence summary`
 
-A child ends with the child report (see [Child session](#child-session)); the mother ends with
-the final summary below, built from the child reports.
+The session that runs Phase 7, a single session or the child, ends with the final summary
+below; the mother ends with its hand-off.
 
 Final summary:
 ```
@@ -1355,7 +1283,11 @@ Final summary:
 - Release note: <notes/<key>.html — title / none — why>
 - Demo video: <attached / skipped (<reason>)>
 - PR: <URL>
+{% if prod_ssh_host %}
+- Deploy: <deployed / merged / awaiting the user's command>
+{% else %}
+- Merge: <merged / awaiting the user's command>
+{% endif %}
 - Odoo task: checklist updated, pull request recorded, internal notes posted
 ```
 
-At the end, mark all completed checklist items over the {{ odoo_channel }} (`project.task.checklist.item` → `write {"state": "done"}`).

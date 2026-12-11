@@ -20,14 +20,17 @@ import {
   enterPhase,
   filePathOf,
   grantRounds,
-  closesOn,
   grillQuestion,
+  handOff,
+  handOffBar,
+  handedOffRefusal,
   hasTask,
   isActive,
   isAwayGrillAnswer,
   isChildArgs,
   isCodeEdit,
   isDocPath,
+  isHandedOff,
   isKbKey,
   isMotherRunFor,
   isNewRound,
@@ -46,8 +49,6 @@ import {
   roundsLeft,
   roundsLine,
   roundsRefusal,
-  runKeys,
-  runName,
   startRound,
   takeGates,
   taskCounts,
@@ -102,9 +103,11 @@ async function change($: EngineInterface, apply: (current: Run) => Run): Promise
 
 // A run for another task is a new run with its gates closed again: an earlier run left open (stopped
 // halfway, never ended) must not lend its open gates to the next one. A block is one run: a task of the
-// block keeps it, and `block` (the keys a pipeline started with) joins it.
+// block keeps it, and `block` (the keys a pipeline started with) joins it. A run handed off stays: the
+// store keeps one run per session, and its children take their gates from it.
 async function start($: EngineInterface, task: string, block: readonly string[] = []): Promise<void> {
   const current = await read($, run)
+  if (isHandedOff(current)) return
   const now = await $.clock.now()
   if (isActive(current) && (task === '' || current.task === '' || task === current.task || hasTask(current, task))) {
     const named = task !== '' && current.task === '' ? { ...current, task } : current
@@ -147,17 +150,6 @@ async function startPipeline($: EngineInterface, args: string): Promise<void> {
   if (isChildArgs(args)) {
     for (const key of keys) if (await adoptMother($, key)) break
   }
-}
-
-// What a run with no QC pass of its own closes on at Phase 7: another session's run for its tasks that
-// recorded a QC pass or a PR, named for the person; '' when there is none.
-async function closureFor($: EngineInterface, current: Run): Promise<string> {
-  const keys = runKeys(current)
-  for (const other of await otherRuns($)) {
-    const what = closesOn(other.run, keys)
-    if (what !== '') return `${what} of ${runName(other.run, other.id)}`
-  }
-  return ''
 }
 
 async function restore($: EngineInterface): Promise<void> {
@@ -227,9 +219,44 @@ function waitForGrill($: EngineInterface, current: Run, what: string): Promise<s
   return asking
 }
 
-// how a run that is over ended: Phase 7 ends it, and so does the person's /pipeline-gate end
+// A step of the run the gates may refuse (a phase, the hand-off): refused while the grill gate alone is
+// shut, it asks the person (when the step `waitsOnGrill`) and tries again on the run their answer left.
+// A refusal is kept in the run's blocks; a step taken is saved and described.
+async function gatedStep(
+  $: EngineInterface,
+  what: string,
+  waitsOnGrill: (current: Run) => boolean,
+  take: (current: Run, now: number) => Run | string,
+): Promise<{ result: string }> {
+  const current = await read($, run)
+  if (!isActive(current)) return { result: describe(current) }
+  let taken = take(current, await $.clock.now())
+  let asked = ''
+  if (typeof taken === 'string' && waitsOnGrill(current) && mayAskGrill(current)) {
+    const answer = await waitForGrill($, current, what)
+    const fresh = await read($, run)
+    if (!isActive(fresh)) return { result: describe(fresh) }
+    taken = take(fresh, await $.clock.now())
+    if (typeof taken === 'string' && !isOpen(fresh.grill)) asked = askedNote(answer)
+  }
+  if (typeof taken === 'string') {
+    const latest = await read($, run)
+    if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+    return { result: asked === '' ? taken : `${taken} ${asked}` }
+  }
+  await save($, taken)
+  return { result: describe(taken) }
+}
+
+// how a run that is over ended: Phase 7 ends it, and so do the mother's hand-off and the person's
+// /pipeline-gate end
 function endedLine(current: Run): string {
-  const how = current.phase === PHASES.length - 1 ? 'ended at' : 'was ended by you at'
+  const how =
+    current.handedOffAt !== undefined
+      ? 'was handed off to its child sessions at'
+      : current.phase === PHASES.length - 1
+        ? 'ended at'
+        : 'was ended by you at'
   return `the pipeline run for ${current.task || '(task not set)'} ${how} Phase ${current.phase} ${PHASES[current.phase]}`
 }
 
@@ -251,11 +278,15 @@ function describe(current: Run | null): string {
   if (current === null) return 'pipeline-gates: no pipeline run in this session.'
   if (current.isDone) {
     return [
-      `pipeline-gates: ${endedLine(current)}; nothing is gated any more.`,
+      `pipeline-gates: ${endedLine(current)}${isHandedOff(current) ? '.' : '; nothing is gated any more.'}`,
       ...(blockLine(current) === '' ? [] : [`tasks: ${blockLine(current)}`]),
       `PR: ${current.pr ?? 'no gh pr create seen in this run'}`,
-      ...((current.closedOn ?? '') === '' ? [] : [`closed on the ${current.closedOn}`]),
-      'A new pipeline (the pipeline skill, Phase 0, or tasks with `add` naming another task) starts a new run.',
+      ...(isHandedOff(current)
+        ? [
+            'A child session (the pipeline skill loaded as `child <TASK-KEYS>`) takes its status and grill gates and carries the run to its PR and Phase 7.',
+            'This session only answers its children: no dev agent, code edit or gh pr create, and no new run, until the person releases it with /pipeline-gate end.',
+          ]
+        : ['A new pipeline (the pipeline skill, Phase 0, or tasks with `add` naming another task) starts a new run.']),
     ].join('\n')
   }
   const evidence = qcEvidence(current)
@@ -287,6 +318,13 @@ async function runCommand($: EngineInterface, args: string, isPerson: boolean): 
     return describe(await read($, run))
   }
   if (verb === 'end') {
+    // a run handed off is released: its children keep the gates they took, no new child takes any
+    if (isHandedOff(current)) {
+      const released: Run = { ...current }
+      delete released.handedOffAt
+      await save($, released)
+      return 'pipeline-gates: the hand-off is released; no child takes its gates any more, and nothing is gated in this session.'
+    }
     if (!isActive(current)) return describe(current)
     await save($, { ...current, isDone: true })
     return 'pipeline-gates: the run is ended; nothing is gated any more.'
@@ -311,7 +349,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'phase',
       description:
-        "Records that the pipeline enters a phase (0 memory bootstrap ... 7 memory closure), with the task key once known. Call it at the start of every phase. Refused for Phase 2 and later while the Teams status gate or the grill gate is closed, and for Phase 6 and later until the QC verdict passed; the refusal says what is missing. A child session (the pipeline skill loaded as `child <TASK-KEYS>`) runs on the status and grill gates the person opened in its mother's run for the task, each naming that run; its QC gate stays its own. A run without a QC pass of its own (the mother's) enters Phase 7 once a run for its task in another session recorded a QC pass or a PR. Starts the run when none is active.",
+        "Records that the pipeline enters a phase (0 memory bootstrap ... 7 memory closure), with the task key once known. Call it at the start of every phase. Refused for Phase 2 and later while the Teams status gate or the grill gate is closed, and for Phase 6 and later until the QC verdict passed; the refusal says what is missing. A child session (the pipeline skill loaded as `child <TASK-KEYS>`) runs on the status and grill gates the person opened in its mother's run for the task, each naming that run; its QC gate stays its own. Phase 7 ends the run. Starts the run when none is active.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -320,6 +358,12 @@ export const register: Register = on => {
         },
         required: ['phase'],
       },
+    })
+    await $.tool.register({
+      name: 'hand_off',
+      description:
+        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a code change, or a phase past 2): that run carries on to its own PR and Phase 7.",
+      inputSchema: { type: 'object', properties: {} },
     })
     await $.tool.register({
       name: 'qc_verdict',
@@ -378,27 +422,13 @@ export const register: Register = on => {
     const before = await read($, run)
     if (phase !== 0 && isOfEnded(before, task === '' ? [] : [task])) return { result: describe(before) }
     await start($, task)
-    const current = await read($, run)
-    if (!isActive(current)) return { result: describe(current) }
-    // a mother's closure rests on its child's run: the QC pass or the PR it recorded
-    const closure = phase === PHASES.length - 1 && !qcHolds(current) ? await closureFor($, current) : ''
-    let entered = enterPhase(current, phase, task, await $.clock.now(), closure)
-    let asked = ''
-    if (typeof entered === 'string' && phase >= 2 && mayAskGrill(current)) {
-      const answer = await waitForGrill($, current, `Phase ${phase}`)
-      const fresh = await read($, run)
-      if (!isActive(fresh)) return { result: describe(fresh) }
-      entered = enterPhase(fresh, phase, task, await $.clock.now(), closure)
-      if (typeof entered === 'string' && !isOpen(fresh.grill)) asked = askedNote(answer)
-    }
-    if (typeof entered === 'string') {
-      const latest = await read($, run)
-      if (isActive(latest)) await save($, withBlock(latest, `Phase ${String(input.phase)}`, await $.clock.now()))
-      return { result: asked === '' ? entered : `${entered} ${asked}` }
-    }
-    await save($, entered)
-    return { result: describe(entered) }
+    return gatedStep($, `Phase ${String(input.phase)}`, () => phase >= 2, (current, now) => enterPhase(current, phase, task, now))
   })
+
+  // the grill is asked for only when the gates are all that stands in the hand-off's way
+  on('tool.call', { tool: 'mcp__pipeline-gates__hand_off' }, async $ =>
+    gatedStep($, 'the hand-off', current => handOffBar(current) === '', handOff),
+  )
 
   on('tool.call', { tool: 'mcp__pipeline-gates__qc_verdict' }, async ($, e) => {
     const input = e as unknown as Record<string, unknown>
@@ -465,9 +495,15 @@ export const register: Register = on => {
     const path = filePathOf(tool, input)
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     const isPr = command !== '' && isPrCreate(command)
+    const isDev = tool === 'Agent' && input.subagent_type === 'dev'
+    const isWorktreeEdit = path !== null && isCodeEdit(path)
+    // a session that handed its run off develops nothing more: its children do
+    if (isHandedOff(current) && (isDev || isWorktreeEdit || isPr)) {
+      const what = isDev ? 'spawning the dev agent' : isPr ? 'gh pr create' : `editing ${path}`
+      $.ui.toast(`pipeline-gates: ${what} blocked`)
+      return { deny: handedOffRefusal(what) }
+    }
     if (isActive(current)) {
-      const isDev = tool === 'Agent' && input.subagent_type === 'dev'
-      const isWorktreeEdit = path !== null && isCodeEdit(path)
       if ((isDev || isWorktreeEdit) && closedForDev(current).length > 0) {
         const what = isDev ? 'spawning the dev agent' : `editing ${path}`
         const answer = mayAskGrill(current) ? await waitForGrill($, current, what) : null
@@ -592,7 +628,11 @@ export const register: Register = on => {
               <Link href={current.pr} label={current.pr} />
             </Box>
           )}
-          <Text key="pipeline-ended-next" dimColor>Nothing is gated. The next pipeline starts a new run; /pipeline-gate start [TASK] starts one by hand.</Text>
+          <Text key="pipeline-ended-next" dimColor>
+            {isHandedOff(current)
+              ? 'Its child sessions carry the run. This session only answers them: no dev agent, code edit or gh pr create, and no new run, until you release it with /pipeline-gate end.'
+              : 'Nothing is gated. The next pipeline starts a new run; /pipeline-gate start [TASK] starts one by hand.'}
+          </Text>
         </Box>
       )
     }

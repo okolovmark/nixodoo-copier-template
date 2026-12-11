@@ -40,9 +40,10 @@ export type Run = {
   pr?: string
   // a child's run: the mother session whose open status and grill gates it took (absent elsewhere)
   mother?: string
-  // a run closed at Phase 7 on another run's QC pass or PR, named for the person (absent otherwise)
-  closedOn?: string
-  // Phase 7 ends a run, and so does the person's /pipeline-gate end; the run stays, to say how it ended
+  // a mother's run: when it ended at the hand-off to its children, who take its gates (absent elsewhere)
+  handedOffAt?: number
+  // Phase 7 ends a run, and so do the hand-off and the person's /pipeline-gate end; the run stays, to
+  // say how it ended
   isDone: boolean
 }
 
