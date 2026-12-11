@@ -544,6 +544,13 @@ a truncated or re-typed copy.
 
 ### Always attach scripts you run against prod
 
+{% if prod_ssh_host %}
+A ticket script run through `prod-run-odoo-script.sh` is the exception: the
+scripts repo keeps the file and every run's log beside it, and a commit run on
+production gets one short `Deploy` note with the record's commit link (`prod-ops`
+skill, "The run record"). Nothing of it is attached. Everything else below holds.
+
+{% endif %}
 Ran a script as part of a task? Attach it. Covers any **Odoo shell**
 (`{{ dev_odoo_cmd }} shell` locally, `{{ odoo_cmd }} shell` over SSH on prod, `odoo-bin shell`) and any
 **multi-record data-mutating RPC** (bulk `write`/`unlink`, `_merge`, mass state
@@ -664,7 +671,7 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
 - **Close as done** → [revise the title and description](#revise-title-and-description-before-delivered)
   to what the work found, then the closing write (`<quiet>` + `tracking_disable`).
   Before closing a task that ran prod shell / bulk-data scripts, confirm each is
-  attached (see Attachments).
+  attached (see Attachments){% if prod_ssh_host %}, or recorded in the scripts repo for a ticket script{% endif %}.
 {% if ai_estimate %}
   - **Actual Hours go in the closing write**, in every case below: the focused hours
     the `estimate` skill's Calibration loop counts. A stage under

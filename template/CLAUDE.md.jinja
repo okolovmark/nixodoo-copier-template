@@ -16,7 +16,7 @@
 
 ```bash
 # A worktree env per pipeline run: start (idempotent), list, stop; --env-repo adds this repo's
-# own worktree on branch <slug> at .worktrees/_envrepo/<slug> (ticket scripts, skills)
+# own worktree on branch <slug> at .worktrees/_envrepo/<slug> (skills, CONTEXT.md)
 bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> [--env-repo]
 # A vanilla env: standard Odoo, its own addons only, no prod data (--country for a chart of accounts)
 bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> --vanilla=purchase,account --country=<code>
@@ -57,6 +57,7 @@ src/
 ```
 
 - **Custom modules** live in `src/{{ custom_repo_name }}/` (prefix `{{ module_prefix }}_*`)
+- **Ticket scripts** (data fixes, backfills) and the record of every run live in the scripts repo `{{ scripts_repo }}`, cloned at `scripts/` by `nix run .#update-repos` and ignored by this repo: `scripts/<TICKET>/<name>.py`, pushed straight to its `main`, no pull request{% if prod_ssh_host %}. `prod-run-odoo-script.sh` runs one on a server and records the run there (`runs/` and `RUNS.md`); layout, header, run record: `prod-ops` skill, "Ticket scripts"{% endif +%}
 - **Third-party repos** are pinned in `addons.yaml`
 - **Addon symlinks** are managed at `.local/share/Odoo/addons/{{ odoo_version }}/` by `nix run .#update-repos`
 - **Before typing `grep -r` over `src/`**: if the pattern is an identifier — method, field, model name, XML id — that is a `find-code` question, not a grep (`python3 .claude/skills/find-code/lsp.py sym|def|refs|model`). It is MRO-aware and answers over the whole tree at once, while a hand-scoped grep silently misses the repos you did not list in the command. grep stays right for plain strings: comments, log lines, data files, message text

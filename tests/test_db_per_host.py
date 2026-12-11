@@ -46,7 +46,7 @@ ANSWERS = dict(
     odoo_version="16.0", module_prefix="foo", nix_profile_rel=".nix-profile",
     custom_repo_name="addons", prod_remote_odoo_conf="~/proj/odoo.conf",
     prod_db_name="odoo", test_db_name="{short}", prod_link_addons_cmd="true",
-    service_suffix="", deploy_status_file="",
+    service_suffix="", deploy_status_file="", scripts_repo="acme/proj-scripts", scripts_repo_web="",
 )
 
 FAKE_SSH = """#!/usr/bin/env bash
@@ -69,8 +69,18 @@ class Run:
         fakebin.mkdir()
         (fakebin / "ssh").write_text(FAKE_SSH)
         (fakebin / "ssh").chmod(0o755)
-        self.script = self.tmp / "probe.py"
+        # prod-run-odoo-script.sh runs only a committed, pushed file of the scripts repo at
+        # <project>/scripts, and records the run there (tests/test_prod_run_records.py)
+        origin = self.tmp / "scripts.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        repo = project / "scripts"
+        subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+        (repo / "T-1").mkdir()
+        self.script = repo / "T-1" / "probe.py"
         self.script.write_text("print('SCRIPT_DONE mode=dry')\n")
+        for args in (["config", "user.name", "t"], ["config", "user.email", "t@t"], ["add", "-A"],
+                     ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "probe"], ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
         self.log = self.tmp / "ssh.log"
         env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
         self.rendered = {}
@@ -81,6 +91,7 @@ class Run:
             self.rendered[name] = out
         for name, src in HELPERS.items():
             (self.tmp / name).write_text(env.from_string(src.read_text()).render(**{**ANSWERS, **answers}))
+        shutil.copy(OPS / "runs_md.py", self.tmp / "runs_md.py")
         self.env = dict(os.environ, PATH=f"{fakebin}:{os.environ['PATH']}",
                         TEST_PROJECT_DIR=str(project), FAKE_SSH_LOG=str(self.log))
 

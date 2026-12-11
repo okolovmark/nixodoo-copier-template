@@ -38,9 +38,10 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
   `WORKTREE:` / `BRANCH:` / `URL:` / `CONF:` / `DB:` / `PORT:` — capture these.
   **`--env-repo`** also checks out this project's own repo at `.worktrees/_envrepo/<slug>`
   on branch `<slug>` (an existing local branch of that name as it is, else a new one off
-  origin's default branch, freshly fetched), for what the task changes outside the addons:
-  a ticket script under `scripts/<TICKET>/`, an ADR, a skill. Commit and push from there, and
-  open that PR from there: the base checkout stays on its branch for every other session.
+  origin's default branch, freshly fetched), for what the task changes in this repo outside
+  the addons: an ADR, a skill, `CONTEXT.md`. Commit and push from there, and open that PR
+  from there: the base checkout stays on its branch for every other session. A ticket script
+  is not this repo's: it goes to the scripts repo, cloned at `scripts/` in the base checkout.
   Use it when the task needs it; a later run without the flag keeps the one that exists, and
   every run prints `ENVREPO:` while it does. The flag needs the project to be a git clone
   with an `origin` (exit 1 before anything is made); an unknown option or a second slug is

@@ -1,23 +1,35 @@
 {% set prod_hosts = ['prod'] + (['prod-local'] if prod_local_ssh_host else []) %}
 {% set hosts = prod_hosts + (test_ssh_hosts | list) %}
 #!/usr/bin/env bash
-# Run a LOCAL odoo-shell script on the prod/test box: pipes the named file into
-# `odoo-bin shell` over SSH. The shell runs as SUPERUSER; the dry/commit
-# discipline is the script contract (see the prod-ops skill), not a guard here.
+# Run a ticket script of the scripts repo on the prod/test box, and record the run there:
+# pipes the named file into `odoo-bin shell` over SSH. The shell runs as SUPERUSER; the
+# dry/commit discipline is the script contract (see the prod-ops skill), not a guard here.
 #
-# Usage: prod-run-odoo-script.sh <{{ hosts | join('|') }}> <script.py> [dry|commit]
+# Usage: prod-run-odoo-script.sh <{{ hosts | join('|') }}> scripts/<TICKET>/<name>.py [dry|commit]
 #
 # The script must read SCRIPT_MODE (default "dry"), only env.cr.commit() in
 # commit mode, and end with: print("SCRIPT_DONE mode=%s" % MODE)
 # This runner exits non-zero when that marker is missing, so a script that died
 # mid-way cannot read as success.
+#
+# The script is a committed file of the scripts repo ({{ scripts_repo }}, cloned at
+# scripts/ by update-repos), and a commit run runs it only as pushed to origin/main (sha1 check).
+# Each run is recorded there: its output in scripts/<TICKET>/runs/<UTC>_<db>_<mode>.log, its row
+# (and on production the status line) in scripts/<TICKET>/RUNS.md (runs_md.py), committed and
+# pushed to main. A push that loses a race rebases, rebuilds a RUNS.md both sides changed and
+# retries; offline, the record stays committed locally and the next run sends it.
+#
+# Exit: the run's own (0 ok, 1 marker missing, else the shell's), 2 usage, 3 refused before
+# anything ran. Recording never changes it: a record that could not be made says RECORD_FAILED.
 set -euo pipefail
 
 HOST="${1:-}"
 SCRIPT="${2:-}"
 MODE="${3:-dry}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-usage() { echo "usage: $0 <{{ hosts | join('|') }}> <script.py> [dry|commit]" >&2; exit 2; }
+usage() { echo "usage: $0 <{{ hosts | join('|') }}> scripts/<TICKET>/<name>.py [dry|commit]" >&2; exit 2; }
+refuse() { echo "REFUSED: $*" >&2; exit 3; }
 
 case "$HOST" in
   {{ hosts | join('|') }}) ;;
@@ -36,19 +48,161 @@ case "$HOST" in
 {% endfor %}
 esac
 
+# --- The script: a committed file of the scripts repo, right in its ticket folder ---
+REPO="${{ project_dir_var }}/scripts"
+[ -d "$REPO/.git" ] \
+  || refuse "$REPO is not a clone of the scripts repo ({{ scripts_repo }}): run \`nix run .#update-repos\` in ${{ project_dir_var }}"
+REPO="$(cd "$REPO" && pwd -P)"
+SCRIPT_ABS="$(cd "$(dirname "$SCRIPT")" && pwd -P)/$(basename "$SCRIPT")"
+case "$SCRIPT_ABS" in
+  "$REPO"/*/*) ;;
+  *) refuse "$SCRIPT is not in the scripts repo: write it at scripts/<TICKET>/<name>.py, commit and push it, run that file" ;;
+esac
+REL="${SCRIPT_ABS#"$REPO"/}"
+TICKET="${REL%%/*}"
+NAME="${REL#*/}"
+case "$NAME" in */*) refuse "$REL: a ticket script sits right in its folder, scripts/<TICKET>/<name>.py" ;; esac
+git -C "$REPO" ls-files --error-unmatch -- "$REL" >/dev/null 2>&1 \
+  || refuse "$REL is not committed: git -C scripts add $REL && git -C scripts commit && git -C scripts push"
+git -C "$REPO" diff --quiet HEAD -- "$REL" \
+  || refuse "$REL has uncommitted changes: the record names a committed file, so commit (and push) them first"
+SHA1="$(sha1sum < "$SCRIPT_ABS" | cut -d' ' -f1)"
+RUNS_MD_ARGS=(--prod-db "{{ prod_db_name }}" --prod-hosts "{{ prod_hosts | join(',') }}")
+
+# Rebase the local commits onto origin/main. A RUNS.md both sides changed is rebuilt from the
+# upstream file and the folder's runs/ (runs_md.py) with the replayed commit's own log; a
+# conflict on any other file aborts the rebase and leaves the local commits as they were.
+rebasing() {
+  [ -d "$(git -C "$REPO" rev-parse --path-format=absolute --git-path rebase-merge)" ] \
+    || [ -d "$(git -C "$REPO" rev-parse --path-format=absolute --git-path rebase-apply)" ]
+}
+rebase_onto_origin() {
+  local f added guard=0
+  git -C "$REPO" rebase -q --autostash origin/main >/dev/null 2>&1 && return 0
+  while rebasing; do
+    guard=$((guard + 1))
+    if [ "$guard" -gt 100 ]; then git -C "$REPO" rebase --abort; return 1; fi
+    for f in $(git -C "$REPO" diff --name-only --diff-filter=U); do
+      case "$f" in
+        */RUNS.md)
+          git -C "$REPO" checkout -q --ours -- "$f"
+          added="$(git -C "$REPO" diff --name-only --diff-filter=A REBASE_HEAD~1 REBASE_HEAD -- "$(dirname "$f")/runs" | sed -n '1p')"
+          if [ -n "$added" ]; then
+            python3 "$HERE/runs_md.py" "$REPO/$(dirname "$f")" "${RUNS_MD_ARGS[@]}" --run "$REPO/$added"
+          else
+            python3 "$HERE/runs_md.py" "$REPO/$(dirname "$f")" "${RUNS_MD_ARGS[@]}"
+          fi
+          git -C "$REPO" add -- "$f" ;;
+        *)
+          echo "WARN: rebasing the scripts repo stopped on $f, which someone else changed too: rebase aborted, your commits are kept as they were (git -C scripts pull --rebase, resolve, push)" >&2
+          git -C "$REPO" rebase --abort
+          return 1 ;;
+      esac
+    done
+    GIT_EDITOR=true git -C "$REPO" rebase --continue >/dev/null 2>&1 || true
+  done
+  git -C "$REPO" merge-base --is-ancestor origin/main HEAD
+}
+
+# Send the local commits to origin/main: 0 sent (or nothing to send), 1 not sent (offline, or a
+# rebase that needs a person). Always leaves origin/main as fresh as the network allows.
+push_records() {
+  local try
+  for try in 1 2 3; do
+    git -C "$REPO" fetch -q origin main 2>/dev/null || return 1
+    [ "$(git -C "$REPO" rev-list --count origin/main..HEAD)" = 0 ] && return 0
+    if ! git -C "$REPO" merge-base --is-ancestor origin/main HEAD; then
+      rebase_onto_origin || return 1
+    fi
+    if git -C "$REPO" push -q origin HEAD:main 2>/dev/null; then
+      git -C "$REPO" fetch -q origin main 2>/dev/null || true
+      return 0
+    fi
+    if [ "$try" -lt 3 ]; then sleep "$try"; fi
+  done
+  return 1
+}
+
+# Earlier records kept offline go first; then the sha1 check against the pushed file.
+push_records || echo "WARN: the scripts repo could not be synced with origin (offline?): checked against origin/main as last fetched" >&2
+PUSHED=""
+if git -C "$REPO" cat-file -e "origin/main:$REL" 2>/dev/null; then
+  PUSHED="$(git -C "$REPO" show "origin/main:$REL" | sha1sum | cut -d' ' -f1)"
+fi
+if [ "$PUSHED" != "$SHA1" ]; then
+  if [ "$MODE" = commit ]; then
+    refuse "$REL is not on origin/main as it is here (sha1 $SHA1, pushed: ${PUSHED:-none}): a commit run runs only the pushed file; push it (or pull the newer one) first"
+  fi
+  echo "WARN: $REL is not on origin/main as it is here (sha1 $SHA1, pushed: ${PUSHED:-none}); a dry run goes ahead" >&2
+fi
+
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 set +e
 OUT=$(ssh -F "${{ project_dir_var }}/.ssh/config" "$HOST" \
   "export PATH=\"\$HOME/{{ nix_profile_rel }}/bin:\$PATH\"; SCRIPT_MODE=$MODE python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d $DB --no-http" \
-  < "$SCRIPT" 2>&1)
+  < "$SCRIPT_ABS" 2>&1)
 SSH_EXIT=$?
 set -e
+FINISHED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 printf '%s\n' "$OUT"
+if [ "$SSH_EXIT" -ne 0 ]; then
+  OUTCOME="failed (exit $SSH_EXIT)"
+elif ! printf '%s' "$OUT" | grep -q "SCRIPT_DONE mode=$MODE"; then
+  OUTCOME="marker missing"
+else
+  OUTCOME="ok"
+fi
+
+# The record: the log, RUNS.md, one commit, pushed. Never changes the run's exit code.
+record_run() {
+  local dir="$REPO/$TICKET" stamp log n=2 who sha
+  stamp="$(date -u -d "$STARTED" +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$dir/runs" || return 1
+  log="$dir/runs/${stamp}_${DB}_${MODE}.log"
+  while [ -e "$log" ]; do log="$dir/runs/${stamp}_${DB}_${MODE}-$n.log"; n=$((n + 1)); done
+  who="$(git -C "$REPO" config user.name || true)"
+  {
+    echo "# prod-run-odoo-script.sh run record"
+    echo "# ticket:   $TICKET"
+    echo "# script:   $NAME"
+    echo "# sha1:     $SHA1"
+    echo "# started:  $STARTED"
+    echo "# finished: $FINISHED"
+    echo "# who:      ${who:-${USER:-unknown}}"
+    echo "# host:     $HOST"
+    echo "# database: $DB"
+    echo "# mode:     $MODE"
+    echo "# outcome:  $OUTCOME"
+    echo "# ---"
+    printf '%s\n' "$OUT"
+  } > "$log" || return 1
+  python3 "$HERE/runs_md.py" "$dir" "${RUNS_MD_ARGS[@]}" --run "$log" || return 1
+  git -C "$REPO" add -- "$log" "$dir/RUNS.md" || return 1
+  git -C "$REPO" commit -q -m "[RUN] $TICKET: $NAME on $DB, $MODE, $OUTCOME" -- "$log" "$dir/RUNS.md" || return 1
+  if push_records; then
+    sha="$(git -C "$REPO" rev-parse HEAD)"
+    echo "RECORDED: $TICKET/runs/$(basename "$log") and $TICKET/RUNS.md, pushed to {{ scripts_repo }} main ($sha)"
+{% if scripts_repo_web %}
+    echo "RECORD_URL={{ scripts_repo_web }}/commit/$sha"
+{% endif %}
+  else
+    echo "RECORD_PENDING: $TICKET/runs/$(basename "$log") is committed in scripts/ but not pushed; the next run sends it (or: git -C scripts push origin HEAD:main)"
+  fi
+}
+
+# An ssh exit 255 whose every line is ssh's own (no connection) ran nothing on the box: no record.
+if [ "$SSH_EXIT" -eq 255 ] && ! printf '%s\n' "$OUT" | grep -qvE '^(ssh: |kex_exchange_identification|Connection (closed|reset|timed out|refused)|$)'; then
+  echo "NOT_RECORDED: ssh could not reach $HOST, nothing ran on the box" >&2
+else
+  record_run || echo "RECORD_FAILED: the run happened but its record in $REPO/$TICKET is incomplete; finish it by hand (log in runs/, runs_md.py, commit, push)" >&2
+fi
+
 if [ "$SSH_EXIT" -ne 0 ]; then
   echo "SHELL_EXIT=$SSH_EXIT" >&2
   exit "$SSH_EXIT"
 fi
-if ! printf '%s' "$OUT" | grep -q "SCRIPT_DONE mode=$MODE"; then
+if [ "$OUTCOME" != ok ]; then
   echo "MARKER_MISSING: script did not print 'SCRIPT_DONE mode=$MODE'" >&2
   exit 1
 fi

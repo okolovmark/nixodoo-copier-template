@@ -574,11 +574,13 @@ Before spawning any subagent:
    `odoo{{ dev_service_suffix }}-wt@<slug>.service`. **Capture the printed `WORKTREE:`/`CONF:`/`URL:`/`DB:`/
    `PORT:` as `<WT>`/`<CONF>`/`<URL>`/`<DB>`/`<PORT>`** — every later phase uses them.
    All code/git for this run happens in `<WT>`; the user's `src/{{ custom_repo_name }}` is
-   never touched. When the task also changes this project's own repo (a ticket script
-   under `scripts/<TICKET>/`, a skill), add `--env-repo` and capture `ENVREPO:` as
+   never touched. When the task also changes this project's own repo (a skill,
+   `CONTEXT.md`), add `--env-repo` and capture `ENVREPO:` as
    `<ENVREPO>`: those files are written, committed and pushed there, on branch `<slug>`,
    never in the base checkout, whose branch belongs to every session. A later re-run with
-   the flag adds it to a running env. (Prereq: a seed dump in `backup/` — if `wt-start`
+   the flag adds it to a running env. A ticket script is neither: it goes to the scripts
+   repo, `scripts/<TICKET>/` in the base checkout, pushed straight to its
+   `main`{% if prod_ssh_host %} (`prod-ops` skill, "Ticket scripts"){% endif %}. (Prereq: a seed dump in `backup/` — if `wt-start`
    reports none, ask the user to {% if backup_s3_bucket %}run `nix run .#download-backup` once{% else %}drop a prod dump into `backup/`{% endif %} first.)
 
 Report: "Starting pipeline for: <TASK-KEY> — <task summary>". Add the grill-gate outcome: "Grill gate: Alignment Summary confirmed (N questions, M assumptions, R rule tables)" or "Grill gate: skipped (mechanical task; R rule tables confirmed)". If clarifying questions were asked, add "N clarifying Q&A captured to the Technical Solution tab." If Technical Solution was enriched, add "Technical Solution auto-generated and written to the task. Please review." If Test Cases were generated, add "N test cases written to Test Cases tab."

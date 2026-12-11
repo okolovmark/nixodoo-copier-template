@@ -221,6 +221,7 @@ tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 
 {% if backup_s3_bucket %}
 ├── backup/             # Database backup
 {% endif %}
+├── scripts/            # Ticket scripts and their run records: a clone of {{ scripts_repo }} (update-repos)
 ├── src/                # Source code
 │   ├── odoo/           # Odoo community source code
 │   └── ...             # Addon repos from addons.yaml
@@ -341,7 +342,7 @@ its own port and its own restore of the prod dump in the shared PostgreSQL clust
 This will:
 
 1. Create `.env` file with configuration
-1. Clone/update all repositories
+1. Clone/update all repositories, the scripts repo ({{ scripts_repo }}) into `scripts/` among them
 1. Initialize the PostgreSQL cluster and its service
 {% if backup_s3_bucket %}
 1. Configure AWS credentials (for the prod dump)
@@ -550,6 +551,25 @@ nix profile upgrade {{ nix_profile_flag }}test-server    # or prod-server, on a 
 
 Running services keep the old build until they restart; `nix profile rollback` with the same
 `--profile` (none for the default profile) goes back to the previous one.
+
+### Moving the ticket scripts into their own repo (from a release before v0.134.0)
+
+Ticket scripts and their run records left the env repo for a private repo of their own,
+`{{ scripts_repo }}` (copier answer `scripts_repo`), which update-repos clones into `scripts/` on a
+developer machine; the env repo ignores `scripts/`. A project whose env repo still tracks
+`scripts/` moves once, with the history of every script:
+
+```bash
+git subtree split --prefix=scripts -b scripts-split   # in the env repo, on an up-to-date main
+gh repo create {{ scripts_repo }} --private
+git push {{ scripts_repo_url }} scripts-split:main
+git rm -r -q --cached scripts && git commit -m "[REM] scripts: moved to {{ scripts_repo }}"   # then the PR
+```
+
+Give the new repo the env repo's collaborators and teams. Each `RUNS.html` record is rewritten as
+`RUNS.md` plus `runs/` logs in the new repo, and pull requests still open on `scripts/` are moved
+there. After the removal reaches a machine, `nix run .#update-repos` turns the `scripts/` folder
+left behind into a clone in place: what differs from the repo stays as a local change.
 
 ### Moving to the tools profile (from a release before v0.127.0)
 
