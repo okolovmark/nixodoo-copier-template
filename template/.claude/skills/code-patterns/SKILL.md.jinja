@@ -276,7 +276,7 @@ def _get_company_followers(self):
   does not use the feature.
 - **No plain context key switches a rule off**: any RPC caller can send it.
   Pass an argument or call a separate method. A flag that has to follow the
-  recordset carries a value no client can send: check the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one) for the
+  recordset carries a value no client can send: check the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one; none found counts only once `kb adr check` passes: a `decision records unavailable` line or a failing check is reported as "decision records unavailable" and the call left open) for the
   project's mechanism before inventing one.
 
 ## Wizard Template

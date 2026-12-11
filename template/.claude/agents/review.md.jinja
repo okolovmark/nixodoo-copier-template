@@ -137,7 +137,7 @@ security / controllers / data / migrations), new dependencies, migrations needed
 - Detect errors and risks first, then improvements.
 - If `${{ project_dir_var }}/CONTEXT.md` exists, check naming against it —
   an `_Avoid_` synonym used for a model/field/label is a Minor finding.
-  Check the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one) before flagging a surprising
+  Check the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one; none found counts only once `kb adr check` passes: a `decision records unavailable` line or a failing check is reported as "decision records unavailable" and the call left open) before flagging a surprising
   design as a bug — it may be a recorded deliberate decision.
 - For each finding give: file path + line number, **severity** (Critical / Major /
   Minor) and **confidence** (high / medium / low). Group by severity, nits last.

@@ -306,7 +306,7 @@ If `${{ project_dir_var }}/CONTEXT.md` exists, read its terms before starting:
 the task's terms come with `kb context`, a word through `kb search --kind term`.
 Use its canonical terms for model/field/method names, field strings,
 labels and docs; the `_Avoid_` synonyms are red flags. Check
-the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one) before changing a surprising design: do not
+the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one; none found counts only once `kb adr check` passes: a `decision records unavailable` line or a failing check is reported as "decision records unavailable" and the call left open) before changing a surprising design: do not
 re-litigate or silently "fix" what a decision record keeps as deliberate.
 
 ### Rule 5 and on — <title of each further code rule>
@@ -394,7 +394,9 @@ Before spawning any subagent:
    - **What kb knows** about the task's areas: `kb context <WIP_ID>`, as the `odoo-tickets`
      start-work flow runs it (an untagged record is tagged first). Read the body of every
      knowledge record it lists, `kb show <id>`, before the grill and the brief: a line is
-     the record's title, what binds the task is in its body.
+     the record's title, what binds the task is in its body. No decision record in the list
+     counts only once `kb adr check` passes; a `decision records unavailable` line goes into
+     the brief as such, with no "none apply".
    - **Type tags, once the grill settles what the work does** (a migration, a data fix by SQL
      or script, a refactor): the run's record and each block task's record get that type,
      `kb edit <id> --tag migration` (`kb tags` lists the types). `kb context` pulls a type's

@@ -8,11 +8,11 @@
 # model gets a path and the first 2,000 characters. So the start carries the index header and
 # its Pinned section (kb index lists the recent records) and one count line for the standup (kb
 # today prints the list, the kb band shows it; nothing is recorded as shown), and whatever the
-# model must act on (the compaction note, a stale schema, NO MEMORY) prints first. FIT then
-# holds the whole output under BUDGET characters: past it the last pinned rules give way to a
-# line naming kb index, then the end of the output to a line saying it was cut; a CRITICAL rule
-# gives way to neither, unless those rules alone pass the budget. Every session
-# gets the same output, a pipeline child included. Notices (kb add --once) are the user's and
+# model must act on (the compaction note, a stale schema, NO MEMORY, decision records kb
+# cannot vouch for) prints first. FIT then holds the whole output under BUDGET characters: past
+# it the last pinned rules give way to a line naming kb index, then the end of the output to a
+# line saying it was cut; a CRITICAL rule gives way to neither, unless those rules alone pass
+# the budget. Every session gets the same output, a pipeline child included. Notices (kb add --once) are the user's and
 # live in the kb pane: the start never names them.
 #
 # The installed kb may predate --title, schema_stale or anything newer: each is tried, and a kb
@@ -106,12 +106,34 @@ context() {
             ;;
     esac
 
-    # Optional Odoo pull ([sources.odoo] enabled); never fails.
-    kb sync odoo 2>&1 | sed 's/^/kb: /'
-    # The default branch of this checkout ([sources.git.<scope>], which nix run .#kb-setup
-    # writes): the glossary, CONTEXT.md, one record per term;
-    # never fails.
-    kb sync git 2>&1 | sed 's/^/kb: /'
+    # Optional Odoo pull ([sources.odoo] enabled), with the project's decision records; then
+    # the default branch of this checkout ([sources.git.<scope>], which nix run .#kb-setup
+    # writes): the glossary, CONTEXT.md, one record per term. Neither ever fails.
+    local synced adr
+    synced=$({
+        kb sync odoo 2>&1
+        kb sync git 2>&1
+    } | sed 's/^/kb: /')
+    # Whether the decision records those syncs left can be read: skills read them from kb's
+    # copy, so a copy that is missing or old must be said, never answered by an empty search.
+    # Its lines print before the syncs', as something to act on. kb adr check prints nothing
+    # with nothing wrong (--quiet); a kb without it gets the upgrade; any other kb error says
+    # nothing.
+    adr=$(kb adr check --scope "$SCOPE" --quiet 2>&1)
+    case "$adr" in
+        *"No such command 'adr'"*)
+            echo "kb: this kb cannot check its decision records (it predates kb adr check), so an empty ADR search may mean a missing copy, not \"no record\". Fix: nix run .#kb-setup -- --upgrade"
+            ;;
+        *)
+            printf '%s\n' "$adr" | grep '^decision records ' | sed 's/^/kb: /'
+            case "$adr" in
+                *"decision records unavailable"*)
+                    echo "kb: until then, where a decision record would decide a judgement (review, verify, grill, a surprising design), say \"decision records unavailable\" and leave it open; never \"no decision record covers it\""
+                    ;;
+            esac
+            ;;
+    esac
+    [ -n "$synced" ] && printf '%s\n' "$synced"
 
     opened=""
     rc=2

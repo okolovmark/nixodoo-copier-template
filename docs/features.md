@@ -125,7 +125,10 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
 Memory lives in [kb](https://github.com/okolovmark/kb), and the SessionStart and SessionEnd hooks
 open the session record, print the pinned rules and a standup count, under the 10,000
 characters Claude Code keeps of a hook's output, and close the session. A compacted session is
-asked for its session note first, and a stale kb schema is named. Notices (`kb add --once`) are
+asked for its session note first, and a stale kb schema is named. Decision records kb cannot
+vouch for (no source, a sync that never ran or keeps failing, a copy older than a day:
+`kb adr check`) are named too, with the rule every skill and agent that reads them follows:
+"decision records unavailable", never "no decision record covers it". Notices (`kb add --once`) are
 the user's: they show in the kb pane and never reach the model's context. `.kb/tags.toml`
 seeds the project's kb area vocabulary once, with the areas of the tooling the project has; the
 project owns it from then on.
