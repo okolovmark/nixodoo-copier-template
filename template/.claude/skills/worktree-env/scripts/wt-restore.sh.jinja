@@ -3,7 +3,7 @@
 # recorded, wt_<slug>_<MMDDYY>; the dump too, so a refreshed backup/ does not change it) on the
 # running cluster (NO pg_ctl — parallel-safe). The dump in backup/ is RAW PROD:
 # run Odoo's native neutralization (`odoo neutralize` — every installed module's
-# data/neutralize.sql: mail blocked, crons off, O2O backend deactivated, banner
+# data/neutralize.sql: mail blocked, crons off, banner
 # on), then the shared $PROJ/nix/scripts/dev-fixup.sql (admin/admin, requeue
 # stuck queue jobs, bump the document sequences past the dump's imported names) and
 # the project's own nix/scripts/dev-fixup-project.sql when it has one.
