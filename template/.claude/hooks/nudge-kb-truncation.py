@@ -17,8 +17,8 @@ sentence is not visible later. Two ways through:
 - when a truncation really is right, put the marker `# truncation-ok` in the
   command. That is deliberate, and it stays visible in the transcript.
 
-Exempt by subcommand: `kb service logs` and `kb log`, which are journals, are
-ordered newest first and are expected to be read in slices. KB_TRUNCATION_GUARD=0
+Exempt by subcommand: `kb log`, which is a journal, is ordered newest first
+and is expected to be read in slices. KB_TRUNCATION_GUARD=0
 disables the hook entirely.
 """
 
@@ -45,12 +45,12 @@ except ValueError:  # unbalanced quotes: nothing reliable to inspect
     sys.exit(0)
 
 OPERATORS = {"|", "||", "&&", ";", "&", "|&"}
-# Subcommands that read memory. `log` and `service logs` are journals: exempt.
+# Subcommands that read memory. `log` is a journal: exempt.
 READING = {
     "show", "search", "query", "index", "today", "next", "why", "links",
     "graph", "list", "status", "config", "session", "backup", "restore",
 }
-EXEMPT = {("log",), ("service", "logs")}
+EXEMPT = {("log",)}
 TRUNCATORS = {"head", "tail", "cut", "fold", "less", "more", "colrm"}
 
 
@@ -117,9 +117,9 @@ MESSAGE = (
     "is where the exception lives.\n"
     "Read it whole (a record is a few KB), or send it to a file and read the parts you need:\n"
     "  kb show <ref> > /tmp/rec.txt && wc -l /tmp/rec.txt\n"
-    "For one field at full length use the structured output instead of cutting the human view:\n"
-    "  kb query 'MATCH (r:Record {slug: $s}) RETURN r.body AS b' -p s=<slug>\n"
-    "Journals are exempt: `kb log <ref>` and `kb service logs` may be sliced. If the truncation "
+    "For one field at full length read that field instead of cutting the human view:\n"
+    "  kb show <ref> --field body\n"
+    "The journal is exempt: `kb log <ref>` may be sliced. If the truncation "
     "really is right here, add `# truncation-ok` to the command.\n"
 )
 

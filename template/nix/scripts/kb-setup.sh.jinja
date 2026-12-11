@@ -1,30 +1,41 @@
 # shellcheck shell=bash
-# kb for this project: install kb into your user profile when it is missing, set up its
-# Neo4j user service (kb-setup) and register this checkout as the kb scope
+# kb for this project: install kb into your user profile when it is missing, connect it to
+# the team's kb server (kb-setup) and register this checkout as the kb scope
 # "{{ project_name }}", so records made here land in it and .kb/tags.toml is read.
-# kb is user-level: one binary, one database, one service for every project on the machine,
-# and this script only makes sure of them. Safe to re-run.
+# kb is user-level: one binary and one database on the team server for every project, and
+# this script only makes sure of them. Safe to re-run.
 #
-#   nix run .#kb-setup              install when missing, set up, register
+#   nix run .#kb-setup -- --host HOST --user HANDLE --sslrootcert server.crt   the first time
+#   nix run .#kb-setup                                                     after that
 #   nix run .#kb-setup -- --upgrade take the latest kb first (nix profile upgrade --refresh)
 set -euo pipefail
 
 FLAKE="github:okolovmark/kb"
 SCOPE="{{ project_name }}"
 UPGRADE=0
-for arg in "$@"; do
-    case "$arg" in
+# kb-setup's own options: the server, your handle, its CA (from the server's admin)
+SETUP_ARGS=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --upgrade) UPGRADE=1 ;;
+        --host | --user | --sslrootcert | --port)
+            [ "$#" -ge 2 ] || { echo "kb-setup: $1 needs a value" >&2; exit 2; }
+            SETUP_ARGS+=("$1" "$2")
+            shift
+            ;;
+        --password-stdin) SETUP_ARGS+=("$1") ;;
         -h | --help)
+            echo "nix run .#kb-setup -- --host HOST --user HANDLE --sslrootcert server.crt   connect kb to the team server (once)"
             echo "nix run .#kb-setup              install kb when missing, run kb-setup, register this checkout"
             echo "nix run .#kb-setup -- --upgrade take the latest kb first (nix profile upgrade kb --refresh)"
             exit 0
             ;;
         *)
-            echo "kb-setup: unknown argument: $arg (try --help)" >&2
+            echo "kb-setup: unknown argument: $1 (try --help)" >&2
             exit 2
             ;;
     esac
+    shift
 done
 
 # The checkout's root, so it runs from any directory inside it.
@@ -46,7 +57,8 @@ KB="$(command -v kb || echo "$HOME/.nix-profile/bin/kb")"
 SETUP="$(dirname "$(readlink -f "$KB")")/kb-setup"
 echo "kb: $(readlink -f "$KB")"
 
-"$SETUP"
+# the first run needs the server and your handle: kb-setup says so itself
+"$SETUP" "${SETUP_ARGS[@]}"
 "$KB" scope add "$SCOPE" "$ROOT"
 # The glossary, CONTEXT.md on the default branch, one kb record per term (kb sync git): the
 # git source [sources.git.{{ project_name }}] reads it. A kb without `kb scope glossary` predates it.

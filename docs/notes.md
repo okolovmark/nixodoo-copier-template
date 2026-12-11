@@ -72,8 +72,8 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   reads kb through a truncating filter: `head`, `tail`, `cut -c`, a `sed -n` range, an
   `awk NR` filter, `grep -m`, `less`. Unlike the find-code nudge it has no session budget
   and re-running does not make it pass, because a dropped sentence leaves no trace. Read
-  the record whole or send it to a file; `kb log` and `kb service logs` are exempt as
-  journals; `# truncation-ok` in the command is the deliberate escape. `KB_TRUNCATION_GUARD=0`
+  the record whole, one field of it whole (`kb show <ref> --field body`), or send it to a
+  file; `kb log` is exempt as a journal; `# truncation-ok` in the command is the deliberate escape. `KB_TRUNCATION_GUARD=0`
   disables it. Corpus: `python3 tests/test_kb_truncation_nudge.py`.
 - `guard-kb-task.py` (PreToolUse) refuses `kb add` of a task (no
   `--kind`, or `--kind task`) unless the command carries `# user-picked-kb`. Work outside the

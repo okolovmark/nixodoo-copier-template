@@ -645,7 +645,7 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
      proceed.
   6. **load what kb knows** about the ticket's areas. Its kb record is the one `kb sync odoo`
      made, with the key as `external_id`:
-     `kb query 'MATCH (r:Record {external_id: $k}) RETURN r.id AS id' -p k=<KEY>`. Then
+     `kb show <KEY> --field id --json`. Then
      `kb context <id>`: the record's area tags, the knowledge records that share them
      (`[id] kind title — summary`; `kb show <id>` reads one in full) and the other open
      tasks there. The sync tags a ticket with what Odoo already says: an area for each module of

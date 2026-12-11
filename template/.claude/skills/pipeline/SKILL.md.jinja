@@ -318,10 +318,11 @@ upserts the user's open tickets, each with its key as `external_id`.
 
 ```bash
 kb sync odoo
-kb query 'MATCH (r:Record {external_id: $k}) RETURN r.id AS id, r.title AS title' -p k=<TASK-KEY>
+kb show <TASK-KEY> --field id --field title --json
 ```
 
-None yet (the ticket is not the user's yet, or the run starts from a description) →
+None yet (`Error: no record <TASK-KEY>`: the ticket is not the user's yet, or the run starts from a
+description) →
 `kb add "<TASK-KEY or short title> — pipeline in progress" --scope {{ project_name }} --tag <area>  # user-picked-kb`, and
 `kb promote <id> <TASK-KEY>` as soon as the key is known, so the next sync updates that record
 instead of adding a second one.
@@ -351,7 +352,7 @@ Before spawning any subagent:
    - Resolve: id from the URL (`#id=<n>`), or
      `search_read` `[["key", "=", "{{ ticket_prefix }}-xxxx"]]`
    - `WIP_ID` must be this ticket's kb record (`external_id` = the key). One
-     made by hand in Phase 0: when the Phase-0 `kb query` finds the ticket's
+     made by hand in Phase 0: when the Phase-0 `kb show <KEY>` finds the ticket's
      record now, `kb merge <WIP_ID> <its id>` and take its id as `WIP_ID`;
      otherwise `kb promote <WIP_ID> <KEY>`. Never a second ticket or record.
    - Read the task with one read of the task's `brief` field (`odoo-tickets` → Read a task: the

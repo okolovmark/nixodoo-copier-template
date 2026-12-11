@@ -21,20 +21,21 @@ CASES = [
     ("BLOCK", "cut -c alone", "kb show project_kb_tool | cut -c1-120"),
     ("BLOCK", "head on a search", "kb search 'payment terms' | head -5"),
     ("BLOCK", "tail on today", "kb today --scope acme-odoo-16 | tail -3"),
-    ("BLOCK", "head on a query", "kb query 'MATCH (r:Record) RETURN r' | head -2"),
+    ("BLOCK", "head on a query", "kb query 'SELECT * FROM records' | head -2"),
+    ("BLOCK", "cut -c on one field", "kb show 68 --field body | cut -c1-80"),
     ("BLOCK", "awk NR filter", "kb index | awk 'NR<=10'"),
     ("BLOCK", "grep -m on a record", "kb show feedback_testing | grep -m 1 test"),
     ("BLOCK", "sed range on links", "kb links 68 | sed -n '1,5p'"),
     ("BLOCK", "cut after a grep", "kb show 68 | grep -i odoo | cut -c1-90"),
     ("BLOCK", "less on a record", "kb show 68 | less"),
 
-    # journals are expected to be read in slices
-    ("PASS", "service logs sliced", "kb service logs -n 200 | tail -20"),
+    # the journal is expected to be read in slices
     ("PASS", "event log sliced", "kb log 283 | head -5"),
 
     # filters that keep every character
     ("PASS", "fold wraps rather than cuts", "kb show 68 | fold -w 100"),
-    ("PASS", "cut -f on a delimited stream", "kb query 'RETURN 1' | cut -f1"),
+    ("PASS", "cut -f on a delimited stream", "kb query 'SELECT 1' | cut -f1"),
+    ("PASS", "one field whole", "kb show 68 --field body --json"),
     ("PASS", "grep without -m keeps every match", "kb show 68 | grep -i odoo"),
     ("PASS", "sed substitution is not a range", "kb config show | sed 's/password/xxx/'"),
     ("PASS", "whole record", "kb show user_identity"),
