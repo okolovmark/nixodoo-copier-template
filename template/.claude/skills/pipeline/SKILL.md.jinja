@@ -962,66 +962,61 @@ record it in this session's env. **Do NOT delegate**: the scenario is written fr
 path this session validated.
 
 The demo is a recorded scenario test, a second, scripted pass after the gate: the task's
-UI test cases played as a user does them, each expected result checked where the user
-sees it (black box: the screen and the mailbox, never RPC or the database). Tool and
-commands: worktree-env skill, "The session browser", "Recording a demo" and "Mail".
+UI test cases played on a fictional cast as a user does them, each expected result checked
+where the user sees it (black box: the screen and the mailbox, never RPC or the database).
+It goes to the task and its release note, which every internal user reads: only fictional
+data is on screen. Tool and commands: worktree-env skill, "The session browser", "Recording
+a demo" and "Mail".
 
 | | |
 |---|---|
-| Shows | the task's UI test cases, in the order a user meets them; a case the UI cannot show (backend, access rules through `with_user`, automated tests) is left out of the video |
-| Opening | the title card: task key and title, "Recorded on a test copy" (`demo.title`); then the program card (`demo.program`): why, in one line (the task's goal); who (each role · the user in frame); the steps, one per UI test case (its name), each with its expected result (its `expected_results`), in plain English |
+| Shows | the task's UI test cases, in the order a user meets them, on the cast's own records |
+| Opening | the title card: task key and title, "Recorded on a test copy, with a fictional cast" (`demo.title`); then the program card (`demo.program`): why, in one line (the task's goal); who (the cast); the steps, one per UI test case (its name), each with its expected result (its `expected_results`), in plain English |
 | Steps | `demo.begin(n)` for each: "Step n/N · role" in the corner |
 | Checks | every step's expected result checked on screen (`demo.expect`) or in the recipient's mailbox (`demo.mailbox`): "Expected: … · On screen: … ✓" |
-| Closing | the summary card: each step with its checks, expected against what was on screen, ✓, and "N of N expectations met" (`demo.summary`); a failed take ends on it too, "Stopped at step n" |
-| User in frame | a user who holds the role the test case names: the task's requester when they hold it, else an active user who does. A test case about admin settings runs as admin. Role not named in the test case: ask the user, never guess |
-| Two roles | side by side, both live (`record --with <label>`): 1920x1080, the acting pane framed. A third role: a part of its own on the end (`--append`) |
+| Closing | the result card: each step with its checks, ✓, and "N of N expectations met"; then "Not covered in this video, and why", every case no step covers (`demo.summary`); a failed take ends on the result card, "Stopped at step n" |
+| Cast | one member per role the test cases name, with a made-up name and that role's groups; an admin-settings case gets a member with the settings group. Never a real user, never admin. Role not named in the test case: ask the user, never guess |
+| Panes | from the cast on screen: one user 1280x720; two side by side; three, or two and the live mailbox (`"mailbox": true`), in the 2x2 grid. More: `--append` parts |
 | Captions | English, non-technical, at the bottom of the frame (`demo.step`, `demo.caption`); a callout on the element a step is about (`demo.callout`); the cursor shows by itself |
+| Voice | `--voice`, when the user wants it: the title, the program, the captions and the closing cards read aloud |
 | Left in frame | the "This database is neutralized." banner, placeholder app icons |
-| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 (1920x1080 side by side); target under 3 min |
-| Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, sheet, snapshots, a failed take): they go with the env |
+| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 or 1920x1080; target under 5 min |
+| Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, data, sheet, snapshots, a failed take): they go with the env |
 
-**Step 1: The user in frame**
+**Step 1: Write the data and the scenario**
 
-For each role the demo shows, pick the user (table above), set a throwaway password on
-them in the session DB (worktree-env skill, "As a real user") and log in through
-`wt-browser.sh`: the first role in the env's
-session, another in its own (`--as <label>`). Admin logs in as `admin`/`admin`. The
-throwaway password is typed into the login form only: never into the scenario or any
-other file, the ticket{% if status_mcp == 'teams' %}, Teams{% endif %}, kb or the PR.
+Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` and `demo-scenario.json` to
+`.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and `<TASK-KEY>_demo.json`.
 
-**Step 2: Write the scenario**
-
-Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` to
-`.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and replace its program and steps with
-the validated path, using the locators that worked in Check 2.
-
-- The program comes from the task's UI test cases (Check 6 read them):
-  one step per case, its expected result rewritten in plain English, the role from its
-  steps. A case that names no role: ask the user, never guess.
+- The data: `cases` are the task's test cases as the ticket has them (Check 6 read them:
+  id, name, state, verification kind, test reference); `steps` one per UI test case, its
+  expected result in plain English, the role from its steps, `cases` the ids it covers;
+  `cast` one made-up person per role. A case that cannot be shown on fictional data, or
+  that another video shows, gets its reason in `notCovered`. A case that names no role:
+  ask the user, never guess.
+- The scenario replaces the reference's steps with the validated path, using the locators
+  that worked in Check 2. Before `demo.start()` it makes the cast's records with made-up
+  names (through the UI, or RPC from the cast member's page) and filters each list to them,
+  so a second take needs nothing an earlier one left and no real record comes into the
+  frame.
 - Each step ends in a check of its expected result: what the user sees, never RPC or the
-  database. Mail a step sends is checked in the recipient's mailbox (`demo.mailbox`), "no
-  mail goes out" too (`none: true`).
-- The scenario prepares its own starting data before `demo.start()` (through the UI, or
-  `page.request.post` to the session's RPC as the logged-in user), so a second take needs
-  nothing an earlier one left; what a check reads (a recipient's address, a name) is new
-  to the take.
+  database. Mail a step sends is checked in the recipient's mailbox (`demo.mailbox`, the
+  address `demo.member(role).login`), "no mail goes out" too (`none: true`).
 - Steps, captions, callouts and pauses: one caption per thing the viewer should notice,
   in the words of the people who asked for the change.
 
-**Step 3: Record**
+**Step 2: Record**
 
 ```bash
 B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
-bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY>
-# two roles side by side: the second one logged in its own session (--as <label>)
-bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY> --with <label>
-# a third role's part, in that user's session, added to the same file:
-bash "$B" <slug> --as <label> record <part2.js> <TASK-KEY> --append
+bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY> [--voice]
+# another part (more than three users), added to the same file:
+bash "$B" <slug> record <part2.js> <TASK-KEY> --append
 ```
 
 Read the `SHEET:` image it prints (nine frames across the video): the title card, the
-program, every step with its check and caption, the summary, and nothing the task is not
-about. Past 3 min, cut steps or pauses.
+program, every step with its check and caption, the closing cards, nothing the task is not
+about and no real person's data. Past 5 min, cut steps or pauses.
 
 **A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
 Read the failed take's last frames, then decide which side is wrong. The change: mark the
@@ -1032,11 +1027,12 @@ failed take goes nowhere. A scenario that breaks off for another reason is fixed
 recorded again.
 
 **The tool cannot run** (exit 5 from `open` or `record`, Mailpit not answering a scenario
-that opens the mailbox included), or the recording still fails after the scenario was
-fixed twice: report "Demo video: skipped (<reason>)" and go to Phase 6.
+that shows the mailbox, or a voice that did not build, included), or the recording still
+fails after the scenario was fixed twice: report "Demo video: skipped (<reason>)" and go
+to Phase 6.
 No GIF and no recording in another browser replaces it.
 
-**Step 4: Attach the video to the task over the {{ odoo_channel }}**
+**Step 3: Attach the video to the task over the {{ odoo_channel }}**
 
 Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the task, then
 `message_post` an internal note describing the demo with `attachment_ids` pointing at it:
@@ -1062,9 +1058,9 @@ them.
   stays on the task.
 - **The release note**: the deploy (Step 7.5) copies the task's newest
   `<TASK-KEY>_demo.mp4` onto the task's release note, where every reader of the note can
-  play it. So the frames show nothing the note's audience may not see; the deployer
-  watches it before Publish.
-- **Never on the GitHub PR**: the frames show data of the production copy.
+  play it: the cast is fictional so that the frames show nothing the note's audience may
+  not see; the deployer watches it before Publish.
+- **Never on the GitHub PR**: the frames show a copy of the production database.
 {% if status_mcp == 'teams' %}
 - **Teams**: a message about the demo carries the link to the task, never the file.
 {% endif %}

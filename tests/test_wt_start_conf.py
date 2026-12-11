@@ -2753,6 +2753,9 @@ def the_session_unit_reads_the_projects_odoo_env_if_there():
 BROWSER_SRC = SRC.with_name("wt-browser.sh.jinja")
 DEMO_HELPERS = SRC.with_name("demo-helpers.js")
 DEMO_SCENARIO = SRC.with_name("demo-scenario.js")
+DEMO_DATA_REF = SRC.with_name("demo-scenario.json")
+DEMO_TOOL = SRC.with_name("wt-demo.py")
+DEMO_BLUR = SRC.with_name("demo-blur-fields.txt")
 BROWSER_URL = "http://wt_x_110526.localhost:2701"
 
 # playwright-cli: logs each call (argv, cwd, the two variables the script exports), answers
@@ -2792,21 +2795,42 @@ elif command == "state-save":
     pathlib.Path(argv[-1]).write_text(json.dumps({"cookies": [{"name": "session_id", "value": session}], "origins": []}))
 '''
 # ffmpeg: logs its argv and writes its last argument, the output, which starts with the frame
-# size it made (1920x1080 when its filters say so); ffprobe reads that back, or prints a duration.
+# size it made (1920x1080 when its filters say so) and "sound" when it maps a sound track;
+# ffprobe reads those back, or prints a duration.
 FFMPEG_STUB = r'''
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ["WT_STUB_ROOT"])
 with open(root / "ffmpeg.calls", "a") as fh:
     fh.write(json.dumps(sys.argv[1:]) + "\n")
-size = b"1920x1080" if any("hstack" in a or "1920:1080" in a for a in sys.argv) else b"1280x720"
-pathlib.Path(sys.argv[-1]).write_bytes(size.ljust(524288, b"x"))
+graph = " ".join(sys.argv)
+size = b"1920x1080" if any(w in graph for w in ("hstack", "xstack", "1920:1080")) else b"1280x720"
+sound = b"sound" if ("[a]" in sys.argv or "[o]" in sys.argv) else b""
+pathlib.Path(sys.argv[-1]).write_bytes((size.ljust(16, b"x") + sound).ljust(524288, b"x"))
 '''
 FFPROBE_STUB = r'''
 import pathlib, sys
 if "stream=width,height" in sys.argv:
-    print(pathlib.Path(sys.argv[-1]).read_bytes()[:9].decode().rstrip("x"))
+    print(pathlib.Path(sys.argv[-1]).read_bytes()[:16].decode().rstrip("x"))
+elif "stream=index" in sys.argv:
+    print("1" if pathlib.Path(sys.argv[-1]).read_bytes()[16:21] == b"sound" else "")
 else:
     print("{duration}")
+'''
+# odoo shell, making the cast: logs its argv, the cast it was given and the program on its stdin,
+# then answers each member's login as the program does, or the error STUB_CAST_ERROR names.
+ODOO_STUB = r'''
+import json, os, pathlib, sys
+root = pathlib.Path(os.environ["WT_STUB_ROOT"])
+program = sys.stdin.read()
+cast = json.loads(os.environ["WT_DEMO_CAST"])
+with open(root / "odoo.calls", "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "cast": cast, "program": program}) + "\n")
+print("2026-12-11 INFO odoo: a log line")
+if os.environ.get("STUB_CAST_ERROR"):
+    print("WT_DEMO_CAST_ERROR " + json.dumps(os.environ["STUB_CAST_ERROR"]))
+    sys.exit(1)
+print("WT_DEMO_CAST " + json.dumps([{"role": m["role"], "login": m["login"], "password": "pw-" + m["login"],
+                                     "uid": 100 + i} for i, m in enumerate(cast)]))
 '''
 
 
@@ -2832,9 +2856,10 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
         (root / ".env").write_text("\n".join(env_lines) + "\n")
     for src in (BROWSER_SRC, STOP_SRC, COMMON_SRC):
         (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src, dev_nix_profile_rel=dev_rel))
-    for src in (DEMO_HELPERS, DEMO_SCENARIO):
+    for src in (DEMO_HELPERS, DEMO_SCENARIO, DEMO_DATA_REF, DEMO_TOOL, DEMO_BLUR):
         shutil.copy(src, scripts / src.name)
-    for name in ("bash", "env", "cat", "mkdir", "rm", "mv", "find", "head", "stat", "awk", "grep", "dirname"):
+    for name in ("bash", "env", "cat", "mkdir", "rm", "mv", "find", "head", "stat", "awk", "grep", "dirname",
+                 "sed", "tail", "wc", "tr"):
         (tools / name).symlink_to(shutil.which(name))
     stubs = {tools / "python3": f'#!/usr/bin/env bash\nexec {shlex.quote(sys.executable)} "$@"\n'}
     python = f"#!{sys.executable}"
@@ -2845,6 +2870,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
     if recorder:
         (profile / "share/ms-playwright/ffmpeg-1013").mkdir(parents=True)
         stubs[profile / "share/ms-playwright/ffmpeg-1013/ffmpeg-linux"] = "#!/usr/bin/env bash\n"
+    stubs[root / dev_rel / "bin/odoo"] = python + ODOO_STUB
     if converter:
         stubs[profile / "libexec/wt-browser/ffmpeg"] = python + FFMPEG_STUB
         stubs[profile / "libexec/wt-browser/ffprobe"] = python + FFPROBE_STUB.replace("{duration}", duration)
@@ -2852,6 +2878,7 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
         stubs[tools / "nix"] = (f'#!/usr/bin/env bash\n[ "$*" = "profile list --json" ] || exit 1\n'
                                 f"echo {shlex.quote(nix)}\n")
     for path, text in stubs.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         path.chmod(0o755)
     env = {"HOME": str(root), "WT_TEST_PROJECT_DIR": str(root), "PATH": str(tools), "WT_STUB_ROOT": str(root),
@@ -3081,13 +3108,39 @@ def a_command_keeps_playwright_clis_exit_code():
         assert subprocess.run([*cmd, "x", "click", "e15"], capture_output=True, env=env).returncode == 7
 
 
-def record(root, env, cmd, *args, scenario="async (page, demo) => {\n  await demo.start();\n};\n", **run):
+DEMO_DATA = {
+    "title": "Orders at a glance", "why": "A buyer sees where each order stands",
+    "cast": [{"role": "Buyer", "name": "Dana Reyes", "groups": ["purchase.group_purchase_user"]}],
+    "steps": [{"title": "Open the orders", "expected": "The list shows", "role": "Buyer", "cases": [1]}],
+    "cases": [{"id": 1, "name": "The list opens", "state": "passed", "kind": "manual", "reference": ""},
+              {"id": 2, "name": "Totals per currency", "state": "passed", "kind": "automated", "reference": "/m:T.test_x"}],
+}
+
+
+def record(root, env, cmd, *args, scenario="async (page, demo) => {\n  await demo.start();\n};\n", data=DEMO_DATA, **run):
     (root / "s.js").write_text(scenario)
+    if data is not None:
+        (root / "s.json").write_text(json.dumps(data))
     return subprocess.run([*cmd, *args], capture_output=True, text=True, env=env, cwd=root, **run)
+
+
+def program_of(data):
+    """The program record keeps for a part, as wt-demo.py lays it out of the demo's data."""
+    import runpy
+    return runpy.run_path(str(DEMO_TOOL))["prepare"](data, [], "x")["program"]
+
+
+def given_env(root):
+    return json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
 
 
 def ffmpeg_calls(root):
     path = root / "ffmpeg.calls"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def odoo_calls(root):
+    path = root / "odoo.calls"
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
@@ -3097,57 +3150,75 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
         browser_dir = root / ".worktrees/_env/x/browser"
-        # a scenario path relative to the caller's cwd
+        # a scenario path relative to the caller's cwd; its data beside it
         proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        assert pw_calls(root)[-1]["argv"] == ["-s=x", "--raw", "run-code", "--filename=PROJ-1_demo.run.js"], pw_calls(root)
+        # the host session opened for it, then the composed scenario run in it
+        argvs = [c["argv"] for c in pw_calls(root) if "list" not in c["argv"]]
+        assert argvs[0][:3] == ["-s=x", "open", "--browser=chrome"] and argvs[0][-1] == BROWSER_URL + "/web/login", argvs
+        assert argvs[-1] == ["-s=x", "--raw", "run-code", "--filename=PROJ-1_demo.run.js"], argvs
+        # the cast made in the session DB by odoo shell, as the superuser, from wt-demo.py's program
+        (call,) = odoo_calls(root)
+        assert call["argv"][:5] == ["shell", "-c", str(root / ".worktrees/_env/x/odoo.conf"), "-d", "wt_x_110526"], call
+        assert "--no-http" in call["argv"] and "WT_DEMO_CAST " in call["program"], call
+        assert call["cast"] == [{"role": "Buyer", "name": "Dana Reyes", "groups": ["purchase.group_purchase_user"],
+                                 "login": "dana.reyes@x.demo.invalid", "screen": True}], call["cast"]
         ran = (root / "run.js").read_text()
-        # one function of the page: the helpers awaited with the key, the env's URL, the frame and
-        # its one pane, the origins a second pane is held to, no mail and no earlier part; then
-        # the scenario with them, the recording stopped whatever it did, the program and checks
-        # returned for a part that follows
-        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", ran).group(1))
-        assert given == {
-            "key": "PROJ-1", "url": BROWSER_URL, "frame": {"width": 1280, "height": 720},
-            "panes": [{"width": 1280, "height": 720, "video": str(browser_dir / "PROJ-1_demo.webm")}],
-            "allowedOrigins": [BROWSER_URL, "http://wt_x_110526.*.localhost:2701", "http://127.0.0.1:8025",
-                               "https://fonts.googleapis.com", "https://fonts.gstatic.com"],
-            "mail": None, "state": None,
-        }, given
+        given = given_env(root)
+        # one function of the page: the helpers awaited with the take's env, then the scenario
+        # with the first cast member's page, the recording stopped whatever it did
+        assert given["key"] == "PROJ-1" and given["url"] == BROWSER_URL and given["db"] == "wt_x_110526", given
+        assert given["frame"] == {"width": 1280, "height": 720}, given["frame"]
+        assert given["panes"] == [{"kind": "user", "x": 0, "y": 0, "width": 1280, "height": 720, "scale": 1,
+                                   "role": "Buyer", "login": "dana.reyes@x.demo.invalid",
+                                   "video": str(browser_dir / "PROJ-1_demo.webm")}], given["panes"]
+        assert given["cast"][0]["password"] == "pw-dana.reyes@x.demo.invalid" and given["cast"][0]["uid"] == 100, given["cast"]
+        assert given["program"]["participants"] == [{"role": "Buyer", "name": "Dana Reyes"}], given["program"]
+        # the automated case no step covers is on the summary card
+        assert given["notCovered"] == [{"what": "Totals per currency", "why": "Covered by an automated test",
+                                        "reference": "/m:T.test_x"}], given["notCovered"]
+        assert "email" in given["blur"] and "identification_id" in given["blur"], given["blur"]
+        assert given["allowedOrigins"] == [BROWSER_URL, "http://wt_x_110526.*.localhost:2701", "http://127.0.0.1:8025",
+                                           "https://fonts.googleapis.com", "https://fonts.gstatic.com"], given
+        assert given["mail"] is None and given["voice"] is None and given["state"] is None, given
         assert ran.startswith("async page => {\nconst demo = await (\n") and DEMO_HELPERS.read_text().rstrip() in ran, ran[:200]
         body = ran[ran.index("try {"):]
         # the scenario's trailing semicolon is dropped: it is an argument here
-        assert "await (\nasync (page, demo) => {\n  await demo.start();\n}\n)(page, demo);" in body, body
+        assert ("await (\nasync (page, demo) => {\n  await demo.start();\n}\n)"
+                "(demo.panes.find(p => p.kind === 'user').page, demo);") in body, body
         assert body.rstrip().endswith("} finally {\nawait demo.stop();\n}\nreturn demo.state();\n}"), body
         convert, sheet = ffmpeg_calls(root)
         assert convert[convert.index("-i") + 1] == "PROJ-1_demo.webm" and convert[-1] == "PROJ-1_demo.part.mp4", convert
         for words in (["-c:v", "libx264"], ["-movflags", "+faststart"], ["-an"]):
             assert " ".join(words) in " ".join(convert), (words, convert)
-        filters = convert[convert.index("-vf") + 1]
-        assert "scale=1280:720" in filters and "pad=1280:720" in filters and "fps=25" in filters \
-            and filters.endswith("format=yuv420p"), filters
+        graph = convert[convert.index("-filter_complex") + 1]
+        assert "scale=1280:720" in graph and "pad=1280:720" in graph and "fps=25" in graph \
+            and graph.endswith("format=yuv420p[v]") and "select=" not in graph, graph
         assert sheet[-1] == "PROJ-1_demo.png" and "tile=3x3" in sheet[sheet.index("-vf") + 1], sheet
         mp4 = browser_dir / "PROJ-1_demo.mp4"
         assert mp4.stat().st_size == 524288 and not (browser_dir / "PROJ-1_demo.part.mp4").exists()
         assert proc.stdout.splitlines() == [f"VIDEO: {mp4}", "FRAME: 1280x720", "DURATION: 23 s", "SIZE: 0.50 MB",
                                             f"SHEET: {browser_dir / 'PROJ-1_demo.png'}"], proc.stdout
         assert "WARNING" not in proc.stderr, proc.stderr
-        # a take that worked keeps what it checked and drops the file it ran
+        # a take that worked keeps what it checked and drops the file it ran, which held the passwords
         assert json.loads((browser_dir / "PROJ-1_demo.state.json").read_text()) == {"program": None, "results": []}
         assert not (browser_dir / "PROJ-1_demo.run.js").exists()
+        # a session that is open is kept: the next take opens none
+        record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
+        assert len([c for c in pw_calls(root) if "open" in c["argv"]]) == 1, pw_calls(root)
 
 
 @case
-def a_demo_over_3_minutes_is_kept_with_a_warning():
+def a_demo_over_5_minutes_is_kept_with_a_warning():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        cmd, env = browser_project(root, duration="187.3")
+        cmd, env = browser_project(root, duration="307.3")
         proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
-        assert proc.returncode == 0 and "DURATION: 187 s" in proc.stdout, proc.stdout + proc.stderr
-        assert "WARNING: 187 s is over the 3 min target" in proc.stderr, proc.stderr
+        assert proc.returncode == 0 and "DURATION: 307 s" in proc.stdout, proc.stdout + proc.stderr
+        assert "WARNING: 307 s is over the 5 min target" in proc.stderr, proc.stderr
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        cmd, env = browser_project(root, duration="180.4")
+        cmd, env = browser_project(root, duration="240.4")
         assert "WARNING" not in record(root, env, cmd, "x", "record", "s.js", "PROJ-1").stderr
 
 
@@ -3161,7 +3232,7 @@ def a_scenario_that_records_nothing_exits_1_and_keeps_the_video_there():
             proc = record(root, {**env, **stub}, cmd, "x", "record", "s.js", "PROJ-1")
             browser_dir = root / ".worktrees/_env/x/browser"
             assert proc.returncode == 1 and "did not record" in proc.stderr, (stub, proc.stdout + proc.stderr)
-            assert f"wt-browser.sh x open" in proc.stderr and "PROJ-1_demo.run.js" in proc.stderr, proc.stderr
+            assert "demo.start()" in proc.stderr and "PROJ-1_demo.run.js" in proc.stderr, proc.stderr
             # no conversion of a WebM an earlier take left, and that take's mp4 stands
             assert len(ffmpeg_calls(root)) == 2 and (browser_dir / "PROJ-1_demo.mp4").exists(), ffmpeg_calls(root)
             assert not (browser_dir / "PROJ-1_demo.webm").exists() or stub == {"STUB_RUN_RC": "1"}
@@ -3189,50 +3260,199 @@ def a_take_that_stops_on_a_failed_check_is_kept_as_the_failed_video_and_goes_now
         assert not failed.exists()
 
 
+def cast_of(*members, mailbox=False, extra=None):
+    """Demo data with these (role, screen) members, each step played by the first."""
+    data = json.loads(json.dumps(DEMO_DATA))
+    data["cast"] = [{"role": role, "name": f"Person {role}", "screen": screen} for role, screen in members]
+    data["steps"][0]["role"] = members[0][0]
+    data["mailbox"] = mailbox
+    data.update(extra or {})
+    return data
+
+
 @case
-def with_records_the_second_users_session_beside_the_first_at_1920x1080():
+def the_cast_on_screen_sets_the_frame_and_the_panes():
+    # the layout rule table (row by row): who is on screen -> frame, panes left to right and top to bottom
+    rows = [
+        (cast_of(("A", True)), False, "1280x720", ["user"]),
+        (cast_of(("A", True)), True, "1920x1080", ["user", "mailbox"]),
+        (cast_of(("A", True), ("B", True)), False, "1920x1080", ["user", "user"]),
+        (cast_of(("A", True), ("B", True)), True, "1920x1080", ["user", "user", "mailbox", "steps"]),
+        (cast_of(("A", True), ("B", True), ("C", True)), False, "1920x1080", ["user", "user", "user", "steps"]),
+        (cast_of(("A", True), ("B", True), ("C", True)), True, "1920x1080", ["user", "user", "user", "mailbox"]),
+        # an off-screen member: no pane, still in the program's Who
+        (cast_of(("A", True), ("Z", False)), False, "1280x720", ["user"]),
+    ]
+    for data, mailbox, frame, kinds in rows:
+        data["mailbox"] = mailbox
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = browser_project(root)
+            (root / ".worktrees/_env/x/mail_tag").write_text("wt_x_110526")
+            mailpit = FakeMailpit()
+            try:
+                proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1", data=data)
+            finally:
+                mailpit.close()
+            assert proc.returncode == 0, (kinds, proc.stdout + proc.stderr)
+            given = given_env(root)
+            assert [p["kind"] for p in given["panes"]] == kinds, (kinds, given["panes"])
+            assert f"FRAME: {frame}" in proc.stdout, (kinds, proc.stdout)
+            assert len(given["program"]["participants"]) == len(data["cast"]), given["program"]
+            convert = ffmpeg_calls(root)[0]
+            inputs = [convert[i + 1] for i, a in enumerate(convert) if a == "-i"]
+            assert inputs == ["PROJ-1_demo.webm"] + [f"PROJ-1_demo.p{i}.webm" for i in range(1, len(kinds))], convert
+            graph = convert[convert.index("-filter_complex") + 1]
+            if len(kinds) == 2:
+                assert "hstack=inputs=2" in graph and "pad=960:1080" in graph, graph
+            if len(kinds) == 4:
+                assert "xstack=inputs=4:layout=0_0|960_0|0_540|960_540" in graph and graph.count("scale=960:540") == 4, graph
+                assert all((p["width"], p["height"], p["scale"]) == (1280, 720, 0.75) for p in given["panes"]), given["panes"]
+    # more than three users, or more than four panes: refused before anything runs
+    for data in (cast_of(("A", True), ("B", True), ("C", True), ("D", True)),
+                 cast_of(("A", True), ("B", True), ("C", True), ("D", True), mailbox=True),
+                 cast_of(("Z", False))):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = browser_project(root)
+            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", data=data)
+            assert proc.returncode == 2 and ("--append parts" in proc.stderr or "on screen" in proc.stderr), proc.stderr
+            assert not pw_calls(root) and not odoo_calls(root), (pw_calls(root), odoo_calls(root))
+
+
+@case
+def demo_data_that_breaks_a_rule_stops_before_the_take():
+    no_cases = dict(DEMO_DATA)
+    no_cases.pop("cases")
+    two_roles = cast_of(("A", True), ("B", True))
+    two_roles["cast"][1]["role"] = "A"
+    stranger = json.loads(json.dumps(DEMO_DATA))
+    stranger["steps"][0]["role"] = "Stranger"
+    uncovering = json.loads(json.dumps(DEMO_DATA))
+    uncovering["steps"][0]["cases"] = []
+    unknown = json.loads(json.dumps(DEMO_DATA))
+    unknown["steps"][0]["cases"] = [99]
+    automated_bare = json.loads(json.dumps(DEMO_DATA))
+    automated_bare["cases"][1]["reference"] = ""
+    demo_case = json.loads(json.dumps(DEMO_DATA))
+    demo_case["cases"][1]["kind"] = "demo"
+    for data, word in ((None, "no demo data at"), (no_cases, '"cases"'), (two_roles, "two cast members play A"),
+                       (stranger, "not in the cast"), (uncovering, "names no case it covers"),
+                       (unknown, "case 99, which is not among"), (automated_bare, "no test reference"),
+                       (demo_case, "a Demo case no step covers")):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = browser_project(root)
+            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", data=data)
+            assert proc.returncode == 2 and word in proc.stderr, (word, proc.stderr)
+            assert not pw_calls(root) and not odoo_calls(root), word
+
+
+@case
+def a_cast_that_cannot_be_made_stops_the_take_with_odoos_reason():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
+        proc = record(root, {**env, "STUB_CAST_ERROR": "Buyer (Dana Reyes): External ID not found: purchase.x"},
+                      cmd, "x", "record", "s.js", "PROJ-1")
+        assert proc.returncode == 1 and "the cast could not be made in wt_x_110526" in proc.stderr, proc.stderr
+        assert "External ID not found: purchase.x" in proc.stderr and "PROJ-1_demo.cast.log" in proc.stderr, proc.stderr
+        assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
+
+
+@case
+def with_is_gone_for_the_cast():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        for args in (["--with", "buyer"], ["--with=buyer"]):
+            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", *args)
+            assert proc.returncode == 2 and "--with is gone" in proc.stderr and '"cast"' in proc.stderr, proc.stderr
+            assert not pw_calls(root), pw_calls(root)
+
+
+VOICE_NIX_STUB = r'''#!/usr/bin/env bash
+# nix: `profile list --json` answers nothing; `build <flake> --out-link <link>` logs the flake and
+# makes the voice package at the link: a sherpa-onnx that writes a one-second WAV.
+[ "$1" = build ] || exit 1
+echo "$2" >> "$WT_STUB_ROOT/nix.builds"
+link="$4"
+mkdir -p "$link.store/bin" "$link.store/share/kokoro"
+cat > "$link.store/bin/sherpa-onnx-offline-tts" <<EOF
+#!$PYTHON
+import sys, wave
+out = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output-filename="))
+with open("$WT_STUB_ROOT/tts.calls", "a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\n")
+with wave.open(out, "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\0\0" * 24000)
+EOF
+chmod +x "$link.store/bin/sherpa-onnx-offline-tts"
+ln -sfn "$link.store" "$link"
+'''
+
+
+@case
+def voice_builds_the_voice_package_once_and_lays_the_clips_under_the_cut_take():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        nix = root / "tools/nix"
+        nix.write_text(VOICE_NIX_STUB)
+        nix.chmod(0o755)
+        for name in ("ln", "chmod"):
+            (root / "tools" / name).symlink_to(shutil.which(name))
+        (root / ".copier-answers.yml").write_text("_commit: v0.136.0\n_src_path: gh:okolovmark/nixodoo-copier-template\n")
+        env = {**env, "PYTHON": sys.executable}
         browser_dir = root / ".worktrees/_env/x/browser"
-        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer")
+        # the take the stub returns: two clips, the second after a wait of 2.5 s the video loses
+        state = json.dumps({"program": None, "results": [], "voice": {
+            "cuts": [[1000, 1500], [4000, 6500]],
+            "clips": [{"file": str(browser_dir / "PROJ-1_demo.voice/001.wav"), "at": 1500},
+                      {"file": str(browser_dir / "PROJ-1_demo.voice/002.wav"), "at": 6500}]}})
+        proc = record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1", "--voice")
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        saves = [c["argv"] for c in pw_calls(root) if "state-save" in c["argv"]]
-        assert saves == [["-s=x-buyer", "state-save", "PROJ-1_demo.with.json"]], saves
-        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
-        assert given["frame"] == {"width": 1920, "height": 1080}, given
-        first, second = given["panes"]
-        assert first == {"width": 960, "height": 1080, "video": str(browser_dir / "PROJ-1_demo.webm")}, first
-        # the second user's login, as their session saved it: no password anywhere
-        assert second["video"] == str(browser_dir / "PROJ-1_demo.b.webm") and (second["width"], second["height"]) == (960, 1080)
-        assert second["storageState"]["cookies"][0]["value"] == "x-buyer", second
+        link = root / ".local/state/wt-browser/session-browser-voice"
+        # built from the template version the project is on, kept at its link
+        assert (root / "nix.builds").read_text().split() == ["github:okolovmark/nixodoo-copier-template/v0.136.0#session-browser-voice"]
+        assert "VOICE: building" in proc.stderr and "370 MB" in proc.stderr, proc.stderr
+        assert (link / "bin/sherpa-onnx-offline-tts").exists()
+        # the scenario got the voice service; it answered while the take ran
+        voice = given_env(root)["voice"]
+        assert re.fullmatch(r"http://127\.0\.0\.1:\d+", voice["url"]), voice
         convert = ffmpeg_calls(root)[0]
         inputs = [convert[i + 1] for i, a in enumerate(convert) if a == "-i"]
-        assert inputs == ["PROJ-1_demo.webm", "PROJ-1_demo.b.webm"], convert
+        assert inputs[1:] == [str(browser_dir / "PROJ-1_demo.voice/001.wav"), str(browser_dir / "PROJ-1_demo.voice/002.wav")], inputs
         graph = convert[convert.index("-filter_complex") + 1]
-        assert "hstack=inputs=2" in graph and "pad=960:1080" in graph and "format=yuv420p" in graph, graph
-        assert "FRAME: 1920x1080" in proc.stdout, proc.stdout
-        # the saved login and the file that held it are gone
-        assert not (browser_dir / "PROJ-1_demo.with.json").exists() and not (browser_dir / "PROJ-1_demo.run.js").exists()
-
-
-@case
-def with_names_an_open_session_of_another_user():
+        # the waits cut out of the picture, each clip where its line showed in the cut video
+        assert "select='not(between(t\\,1.000\\,1.500)+between(t\\,4.000\\,6.500))',setpts=N/25/TB" in graph, graph
+        assert "adelay=1000:all=1" in graph and "adelay=3500:all=1" in graph and "amix=inputs=2" in graph, graph
+        assert ["-map", "[a]"] == convert[convert.index("[a]") - 1:convert.index("[a]") + 1] and "-an" not in convert, convert
+        assert "VOICE: Kokoro af_bella" in proc.stdout, proc.stdout
+        # the next take builds nothing; a template update builds again
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice").returncode == 0
+        assert len((root / "nix.builds").read_text().split()) == 1
+        (root / ".copier-answers.yml").write_text("_commit: v0.137.0\n")
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice").returncode == 0
+        assert (root / "nix.builds").read_text().split()[-1].endswith("/v0.137.0#session-browser-voice")
+        # a commit that is no release builds the default branch's
+        (root / ".copier-answers.yml").write_text("_commit: v0.137.0-3-gabc1234\n")
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice").returncode == 0
+        assert (root / "nix.builds").read_text().split()[-1] == "github:okolovmark/nixodoo-copier-template#session-browser-voice"
+        # without --voice nothing is built and the video is silent
+        builds = (root / "nix.builds").read_text()
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
+        assert proc.returncode == 0 and (root / "nix.builds").read_text() == builds, proc.stderr
+        assert given_env(root)["voice"] is None and "-an" in ffmpeg_calls(root)[-2], ffmpeg_calls(root)[-2]
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
-        for args, word in ((["--with"], "--with takes the label"), (["--with", "Buyer"], "--with takes the label"),
-                           (["--with", "buyer"], "session x-buyer is not open")):
-            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", *args)
-            assert proc.returncode == 2 and word in proc.stderr, (args, proc.stderr)
-            assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
-        proc = record(root, env, cmd, "x", "--as", "buyer", "record", "s.js", "PROJ-1", "--with", "buyer")
-        assert proc.returncode == 2 and "names the other session" in proc.stderr, proc.stderr
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice")
+        assert proc.returncode == 5 and "nix is not on PATH" in proc.stderr, proc.stderr
 
 
 @case
-def append_adds_another_sessions_part_to_the_video_there():
+def append_adds_another_part_to_the_video_there():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
@@ -3240,19 +3460,37 @@ def append_adds_another_sessions_part_to_the_video_there():
         refused = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append")
         assert refused.returncode == 2 and "record the first part without it" in refused.stderr, refused.stderr
         assert not pw_calls(root), pw_calls(root)
-        state = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": []}]}'
+        state = json.dumps({"program": program_of(DEMO_DATA), "results": [{"checks": []}]})
         assert record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
-        proc = record(root, env, cmd, "x", "--as", "approver", "record", "s.js", "PROJ-1", "--append")
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append")
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        assert pw_calls(root)[-1]["argv"][0] == "-s=x-approver", pw_calls(root)
         # the part carries on the program and the checks of the part before
-        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
-        assert given["state"] == json.loads(state), given["state"]
+        assert given_env(root)["state"] == json.loads(state), given_env(root)["state"]
         join = ffmpeg_calls(root)[-2]
         assert join[join.index("-f") + 1] == "concat" and join[join.index("-c") + 1] == "copy" \
             and join[-1] == "PROJ-1_demo.joined.mp4", join
         assert not list(browser_dir.glob("PROJ-1_demo.part*")) and not (browser_dir / "PROJ-1_demo.joined.mp4").exists()
+        assert not (browser_dir / "PROJ-1_demo.joined.parts.txt").exists()
         assert f"VIDEO: {browser_dir / 'PROJ-1_demo.mp4'}" in proc.stdout, proc.stdout
+
+
+@case
+def append_refuses_a_part_of_another_program():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        # the state a take keeps is the program it showed, as the spec has it
+        spec = json.loads((root / ".worktrees/_env/x/browser/PROJ-1_demo.spec.json").read_text())
+        (root / ".worktrees/_env/x/browser/PROJ-1_demo.state.json").write_text(
+            json.dumps({"program": spec["program"], "results": [{"checks": [{"ok": True}]}]}))
+        other = json.loads(json.dumps(DEMO_DATA))
+        other["why"] = "Another reason"
+        runs = len([c for c in pw_calls(root) if "run-code" in c["argv"]])
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append", data=other)
+        assert proc.returncode == 2 and "has another" in proc.stderr, proc.stderr
+        assert len([c for c in pw_calls(root) if "run-code" in c["argv"]]) == runs, pw_calls(root)
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append").returncode == 0
 
 
 @case
@@ -3260,14 +3498,32 @@ def a_side_by_side_part_after_a_one_pane_one_makes_the_file_1920x1080():
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
-        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
         assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer", "--append")
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--append", data=cast_of(("A", True), ("B", True)))
         assert proc.returncode == 0 and "FRAME: 1920x1080" in proc.stdout, proc.stdout + proc.stderr
         join = ffmpeg_calls(root)[-2]
         graph = join[join.index("-filter_complex") + 1]
         assert [join[i + 1] for i, a in enumerate(join) if a == "-i"] == ["PROJ-1_demo.mp4", "PROJ-1_demo.part.mp4"], join
         assert graph.count("scale=1920:1080") == 2 and "concat=n=2:v=1:a=0" in graph and "-c" not in join, join
+
+
+@case
+def a_voiced_part_after_a_silent_one_gives_the_silent_one_silence():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        browser_dir = root / ".worktrees/_env/x/browser"
+        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
+        # the second part was voiced: its mp4 carries sound
+        state = json.dumps({"program": None, "results": [], "voice": {
+            "cuts": [], "clips": [{"file": str(root / "c.wav"), "at": 0}]}})
+        proc = record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1", "--append")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        join = ffmpeg_calls(root)[-2]
+        graph = join[join.index("-filter_complex") + 1]
+        assert "anullsrc=r=48000:cl=mono,atrim=0:22.700[y0]" in graph and "asplit" not in graph and "lavfi" not in join, (join, graph)
+        assert "[1:a]aresample=48000,apad,atrim=0:22.700[y1]" in graph and "concat=n=2:v=1:a=1[v][o]" in graph, graph
+        assert join[join.index("[o]") - 1] == "-map" and (browser_dir / "PROJ-1_demo.mp4").exists(), join
 
 
 @case
@@ -3344,42 +3600,47 @@ class FakeMailpit:
 
 
 @case
-def a_scenario_that_opens_the_mailbox_needs_the_envs_mail_in_mailpit():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = pathlib.Path(tmp)
-        cmd, env = browser_project(root)
-        tag_file = root / ".worktrees/_env/x/mail_tag"
-        # wt-start did not point the env's mail at Mailpit
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", scenario=MAILBOX_SCENARIO)
-        assert proc.returncode == 5 and "does not go to Mailpit" in proc.stderr, proc.stderr
-        # it did, and Mailpit does not answer
-        tag_file.write_text("wt_x_110526")
-        dead = socket_free_port()
-        proc = record(root, {**env, "WT_MAILPIT_URL": f"http://127.0.0.1:{dead}"}, cmd, "x", "record", "s.js", "PROJ-1",
-                      scenario=MAILBOX_SCENARIO)
-        assert proc.returncode == 5 and "Mailpit does not answer" in proc.stderr, proc.stderr
-        assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
-        # it answers: the scenario gets the mailbox and the env's tag
-        mailpit = FakeMailpit()
-        try:
-            proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
-                          scenario=MAILBOX_SCENARIO)
-        finally:
-            mailpit.close()
-        assert proc.returncode == 0, proc.stdout + proc.stderr
-        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
-        assert given["mail"] == {"url": mailpit.url, "api": mailpit.url, "tag": "wt_x_110526"}, given["mail"]
-        assert mailpit.url in given["allowedOrigins"], given["allowedOrigins"]
-        # untagged mail (a Mailpit without SMTP AUTH) is mail all the same
-        tag_file.write_text("")
-        mailpit = FakeMailpit()
-        try:
-            proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
-                          scenario=MAILBOX_SCENARIO)
-        finally:
-            mailpit.close()
-        given = json.loads(re.search(r"\)\(page, (\{.*\})\);", (root / "run.js").read_text()).group(1))
-        assert proc.returncode == 0 and given["mail"]["tag"] == "", (proc.stderr, given["mail"])
+def a_scenario_that_shows_the_mailbox_needs_the_envs_mail_in_mailpit():
+    for scenario, data in ((MAILBOX_SCENARIO, DEMO_DATA), ("async (page, demo) => {\n  await demo.start();\n};\n",
+                                                            dict(DEMO_DATA, mailbox=True))):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = browser_project(root)
+            tag_file = root / ".worktrees/_env/x/mail_tag"
+            # wt-start did not point the env's mail at Mailpit
+            proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", scenario=scenario, data=data)
+            assert proc.returncode == 5 and "does not go to Mailpit" in proc.stderr, proc.stderr
+            # it did, and Mailpit does not answer
+            tag_file.write_text("wt_x_110526")
+            dead = socket_free_port()
+            proc = record(root, {**env, "WT_MAILPIT_URL": f"http://127.0.0.1:{dead}"}, cmd, "x", "record", "s.js",
+                          "PROJ-1", scenario=scenario, data=data)
+            assert proc.returncode == 5 and "Mailpit does not answer" in proc.stderr, proc.stderr
+            assert not [c for c in pw_calls(root) if "run-code" in c["argv"]], pw_calls(root)
+            # it answers: the scenario gets the mailbox and the env's tag, and this session's
+            # earlier mail to the cast is gone before the take
+            mailpit = FakeMailpit()
+            try:
+                proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
+                              scenario=scenario, data=data)
+            finally:
+                mailpit.close()
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            given = given_env(root)
+            assert given["mail"] == {"url": mailpit.url, "api": mailpit.url, "tag": "wt_x_110526"}, given["mail"]
+            assert given["castDomain"] == "x.demo.invalid" and mailpit.url in given["allowedOrigins"], given
+            assert "DELETE /api/v1/search?query=tag%3A%22wt_x_110526%22+to%3A%22x.demo.invalid%22" in mailpit.requests, mailpit.requests
+            # untagged mail (a Mailpit without SMTP AUTH) is mail all the same
+            tag_file.write_text("")
+            mailpit = FakeMailpit()
+            try:
+                proc = record(root, {**env, "WT_MAILPIT_URL": mailpit.url}, cmd, "x", "record", "s.js", "PROJ-1",
+                              scenario=scenario, data=data)
+            finally:
+                mailpit.close()
+            assert proc.returncode == 0 and given_env(root)["mail"]["tag"] == "", (proc.stderr, given_env(root)["mail"])
+            # and without a tag nothing is deleted: the query would reach every env's mail
+            assert not [r for r in mailpit.requests if r.startswith("DELETE")], mailpit.requests
 
 
 def socket_free_port():
@@ -3407,16 +3668,33 @@ def the_demo_helpers_and_the_reference_scenario_fit_what_record_composes():
     assert code(scenario).lstrip().startswith("async (page, demo) => {") and code(scenario).rstrip().endswith("}")
     # each pane recorded at its size, 25 fps, from the env record composes
     assert "path: p.video, size: { width: p.width, height: p.height }, fps: 25" in helpers
-    for name in ("start", "stop", "title", "program", "begin", "caption", "callout", "step", "expect", "mailbox", "summary"):
+    for name in ("start", "stop", "title", "program", "begin", "caption", "callout", "step", "unblur", "expect",
+                 "mailbox", "summary"):
         assert f"async {name}(" in helpers, name
-        assert name in ("stop", "caption", "callout", "mailbox") or f"demo.{name}(" in scenario, name
+        assert name in ("stop", "caption", "callout", "mailbox", "unblur") or f"demo.{name}(" in scenario, name
     # a style="..." holds no double quote: the font list once cut every style after it
     assert '"Segoe' not in helpers and "'Segoe UI'" in helpers
-    # stop() removes every overlay the take left: the page keeps them across navigations
+    # stop() removes every overlay the take left and closes the panes' contexts
     stop = helpers[helpers.index("async stop() {"):helpers.index("async title(")]
-    assert "live" in stop and "hideActions" in stop, stop
-    # the scenario starts on the env and never logs in
-    assert "demo.url + '/web'" in scenario and "password" not in code(scenario) and "screencast" not in code(scenario)
+    assert "live" in stop and "hideActions" in stop and "close()" in stop, stop
+    # start() refuses a pane that is not its cast member's; each pane logs in by the env's db
+    start = helpers[helpers.index("async start() {"):helpers.index("async stop() {")]
+    assert "DEMO REFUSED" in start and "/web/session/get_session_info" in start, start
+    assert "/web/session/authenticate" in helpers and "db: env.db" in helpers
+    # the scenario never logs in: no password, no URL of the login page, no recording of its own
+    assert "password" not in code(scenario) and "/web/login" not in code(scenario) and "screencast" not in code(scenario)
+    # its data passes wt-demo.py's rules
+    data = json.loads(DEMO_DATA_REF.read_text())
+    proc = subprocess.run([sys.executable, str(DEMO_TOOL), "prepare", str(DEMO_DATA_REF), str(DEMO_BLUR)],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert [p["role"] for p in json.loads(proc.stdout)["panes"]] == [m["role"] for m in data["cast"]], proc.stdout
+    # the helpers run under node: a parse error would only show in a take
+    node = shutil.which("node")
+    if node:
+        check = subprocess.run([node, "-e", "new Function('return (' + require('fs').readFileSync(process.argv[1], 'utf8') + ')')",
+                                str(DEMO_HELPERS)], capture_output=True, text=True)
+        assert check.returncode == 0, check.stderr
 
 
 @case
@@ -3429,14 +3707,13 @@ def wt_stop_closes_the_envs_browser_sessions_before_it_removes_the_env():
             (root / "tools" / name).write_text(f"#!/usr/bin/env bash\n{body}")
             (root / "tools" / name).chmod(0o755)
         for name in ("tr", "sed"):
-            (root / "tools" / name).symlink_to(shutil.which(name))
+            if not (root / "tools" / name).exists():
+                (root / "tools" / name).symlink_to(shutil.which(name))
         proc = subprocess.run(["bash", str(root / "scripts/wt-stop.sh"), "x"], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, env={**env, "REAL_FLOCK": shutil.which("flock")})
         assert proc.returncode == 0 and "STATUS: removed (x)" in proc.stdout, proc.stdout + proc.stderr
         assert pw_calls(root)[-1]["argv"] == ["-s=x", "close-all"], pw_calls(root)
         assert not (root / ".worktrees/_env/x").exists()
-
-
 
 
 @case
@@ -3458,22 +3735,21 @@ def what_a_take_writes_is_its_owners_alone():
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
         browser_dir = root / ".worktrees/_env/x/browser"
-        (root / "sessions.json").write_text(json.dumps(["x-buyer"]))
         # a run file an earlier take left, readable by others: written anew, not over it
         browser_dir.mkdir(parents=True)
         (browser_dir / "PROJ-1_demo.run.js").write_text("old")
         (browser_dir / "PROJ-1_demo.run.js").chmod(0o664)
-        proc = record(root, {**env, "STUB_RUN_RC": "1", "STUB_VIDEO_ON_FAIL": "1"}, cmd, "x", "record", "s.js", "PROJ-1",
-                      "--with", "buyer")
+        proc = record(root, {**env, "STUB_RUN_RC": "1", "STUB_VIDEO_ON_FAIL": "1"}, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 1, proc.stdout + proc.stderr
-        # the failed take keeps the file it ran, which holds the second login: 0600; the saved login is gone
+        # the failed take keeps the file it ran, which holds the cast's passwords of the take: 0600
         assert (browser_dir / "PROJ-1_demo.run.js").stat().st_mode & 0o077 == 0
-        assert not (browser_dir / "PROJ-1_demo.with.json").exists()
-        # a composer that fails (a broken state of an earlier part) leaves no saved login either
-        assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer").returncode == 0
-        (browser_dir / "PROJ-1_demo.state.json").write_text("not json")
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--with", "buyer", "--append")
-        assert proc.returncode != 0 and not (browser_dir / "PROJ-1_demo.with.json").exists(), proc.stderr
+        assert "pw-dana.reyes@x.demo.invalid" in (browser_dir / "PROJ-1_demo.run.js").read_text()
+        # the composer got the logins in its environment, not as an argument others can list
+        wt_browser = (root / "scripts/wt-browser.sh").read_text()
+        assert 'WT_DEMO_LOGINS="$CAST_JSON" python3 - ' in wt_browser and '"$SPEC" "$CAST_JSON"' not in wt_browser
+        for name in ("PROJ-1_demo.spec.json", "PROJ-1_demo.cast.log"):
+            path = browser_dir / name
+            assert not path.exists() or path.stat().st_mode & 0o077 == 0, name
 
 
 @case
@@ -3482,11 +3758,12 @@ def a_part_that_fails_to_join_leaves_the_checks_as_they_were():
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
         browser_dir = root / ".worktrees/_env/x/browser"
-        first = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": [{"ok": true}]}]}'
+        program = program_of(DEMO_DATA)
+        first = json.dumps({"program": program, "results": [{"checks": [{"ok": True}]}]})
         assert record(root, {**env, "STUB_STATE": first}, cmd, "x", "record", "s.js", "PROJ-1").returncode == 0
         ffmpeg = root / ".nix-profile/libexec/wt-browser/ffmpeg"
         ffmpeg.write_text(ffmpeg.read_text() + 'if "concat" in sys.argv:\n    sys.exit(1)\n')
-        second = '{"program": {"steps": [{"title": "a"}]}, "results": [{"checks": [{"ok": true}, {"ok": true}]}]}'
+        second = json.dumps({"program": program, "results": [{"checks": [{"ok": True}, {"ok": True}]}]})
         proc = record(root, {**env, "STUB_STATE": second}, cmd, "x", "record", "s.js", "PROJ-1", "--append")
         assert proc.returncode == 1 and "could not append" in proc.stderr, proc.stderr
         assert json.loads((browser_dir / "PROJ-1_demo.state.json").read_text()) == json.loads(first)

@@ -1,0 +1,18 @@
+{
+  "title": "Sales orders at a glance",
+  "why": "A sales manager sees every order and where it stands without asking anyone",
+  "cast": [
+    {"role": "Sales Manager", "name": "Dana Reyes", "groups": ["sales_team.group_sale_manager"], "employee": false}
+  ],
+  "mailbox": false,
+  "steps": [
+    {"title": "Open the Sales app", "expected": "The app opens on quotations and orders", "role": "Sales Manager", "cases": [1]},
+    {"title": "Find one customer's orders", "expected": "The list is filtered to that customer", "role": "Sales Manager", "cases": [2]}
+  ],
+  "cases": [
+    {"id": 1, "name": "The Sales app opens on the order list", "state": "passed", "kind": "manual", "reference": ""},
+    {"id": 2, "name": "Searching a customer filters the orders", "state": "passed", "kind": "manual", "reference": ""},
+    {"id": 3, "name": "Order totals are computed per currency", "state": "passed", "kind": "automated", "reference": "/sale_module:TestOrderTotals"}
+  ],
+  "notCovered": []
+}

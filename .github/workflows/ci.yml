@@ -17,6 +17,10 @@ jobs:
           enable-cache: false
       - name: tests/test_wt_start_conf.py (psql/odoo stubbed; the live PostgreSQL case skips)
         run: uv run --no-project --with jinja2 python tests/test_wt_start_conf.py
+      - name: ffmpeg, for the demo's layouts and joins run for real
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: tests/test_wt_demo.py (the demo's rules, cast program, ffmpeg runs and voice service)
+        run: uv run --no-project python tests/test_wt_demo.py
 
   # Renders the project files it checks (pyproject.toml, addons.yaml, ...) itself, so once per push.
   queue-job-render:

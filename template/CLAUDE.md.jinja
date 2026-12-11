@@ -66,13 +66,14 @@ src/
 
 ## Demo video
 
-A demo of a change is a recorded scenario test on a session env: a scripted black-box run of the task's UI test cases, each expected result checked where the user sees it. `wt-browser.sh <slug> record <scenario.js> <KEY>` (pipeline skill, Phase 5; worktree-env skill, "Recording a demo").
+A demo of a change is a recorded scenario test on a session env: a scripted black-box run of the task's UI test cases on a fictional cast, each expected result checked where the user sees it. `wt-browser.sh <slug> record <scenario.js> <KEY> [--voice]`, its data in `<scenario>.json` (pipeline skill, Phase 5; worktree-env skill, "Recording a demo").
 
-- It runs as a user who holds the role the test case names, never as admin unless the case is about admin settings; two roles play side by side (`--with <label>`)
-- It opens with a title card (task key and title, "test copy") and a program card (why, who, the steps with their expected results), checks every step on screen or in the recipient's mailbox (Mailpit), ends with the summary (each step, expected against what was on screen, "N of N expectations met"), and carries English captions for a non-technical audience
+- Only fictional data is on screen: record makes the cast (one made-up user per role the test cases name, with that role's groups) in the session DB and logs each pane in as its member, and refuses a pane logged in as anyone else; the scenario works on the cast's own records, contact and identity fields are blurred, and a case that cannot be shown on fictional data is listed as not covered
+- One to three users and a live mailbox on screen: one user 1280x720, two panes side by side or the 2x2 grid at 1920x1080
+- It opens with a title card (task key and title, "test copy", "fictional cast") and a program card (why, who, the steps with their expected results), checks every step on screen or in the recipient's mailbox (Mailpit), ends with the result card (each step, expected against what was on screen, "N of N expectations met") and "Not covered in this video, and why" (every test case no step covers, with its reason), and carries English captions for a non-technical audience; `--voice` reads the cards and the captions aloud (Kokoro, built on first use)
 - A check that fails stops the take: the change goes back for a fix, the failed take goes nowhere
-- File: `<task-key>_demo.mp4` (H.264, 25 fps, 1280x720 or 1920x1080 side by side, under 3 min)
-- It goes to the task it demonstrates as an attachment with an internal note{% if prod_ssh_host %}, and the deploy copies it onto the task's release note{% endif %}{% if status_mcp == 'teams' %}; Teams gets a link to the task{% endif %}. Never to a GitHub PR: the frames show data of the production copy
+- File: `<task-key>_demo.mp4` (H.264, 25 fps, 1280x720 or 1920x1080, under 5 min)
+- It goes to the task it demonstrates as an attachment with an internal note{% if prod_ssh_host %}, and the deploy copies it onto the task's release note{% endif %}{% if status_mcp == 'teams' %}; Teams gets a link to the task{% endif %}. Never to a GitHub PR: the frames show a copy of the production database
 
 ## Memory: kb
 

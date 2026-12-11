@@ -22,7 +22,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   ([ADR 0003](adr/0003-developer-tools-come-from-the-template-repository.md))
 - **The session browser** (`session-browser`) from the same flake, for the worktree envs:
   `playwright-cli` pinned by `nix/playwright-cli/package-lock.json`, Playwright's
-  recording ffmpeg and an ffmpeg for the demo's mp4, installed once per machine
+  recording ffmpeg and an ffmpeg for the demo's mp4, installed once per machine; and the demo's voice (`session-browser-voice`: Kokoro v1.0 read by sherpa-onnx), built
+  on the first voiced demo
 - Pinnable source management: `repos.yaml` (odoo) + `addons.yaml` (OCA/custom addon repos,
   branch- or commit-pinned) with an addons symlink farm builder
 - Generated configs: `.env`, `odoo.conf` (random master password), systemd user units incl.
@@ -37,8 +38,10 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   targets, find-usages, model inheritance maps), a debug recipe,
   isolated worktree envs, each with its own headless browser (`wt-browser.sh`:
   UI validation, the phone check and a scripted, captioned demo video with no pane to
-  keep visible: a recorded scenario test whose program card lists the test cases, each
-  expected result checked on screen, two users side by side) and their mail in a
+  keep visible: a recorded scenario test on a fictional cast whose program card lists the
+  test cases, each expected result checked on screen, the cases it leaves out listed with
+  their reason, one to three users and a live mailbox in the frame, read aloud on request;
+  [ADR 0008](adr/0008-a-demo-shows-a-fictional-cast-only.md)) and their mail in a
   machine-wide Mailpit, an **assess** pass that decides whether an idea is worth
   building at all before anything is specified — go / clarify / kill, where a kill
   is a successful outcome — a **grill** requirements interview for what survives —
