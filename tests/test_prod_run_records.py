@@ -42,10 +42,12 @@ mode="$(printf '%s' "$2" | sed -n 's/.*SCRIPT_MODE=\([a-z]*\).*/\1/p')"
 cat > /dev/null
 [ -n "${FAKE_SSH_HOOK:-}" ] && bash -c "$FAKE_SSH_HOOK" >/dev/null 2>&1
 case "${FAKE_SSH:-ok}" in
-  ok) echo "INFO odoo: Odoo version 16.0"; echo "2 lines to change"; echo "SCRIPT_DONE mode=$mode" ;;
-  nomarker) echo "INFO odoo: Odoo version 16.0"; echo "Traceback: boom" ;;
-  fail) echo "Traceback: boom"; exit 1 ;;
+  ok) echo RUNNER_REMOTE_START; echo "INFO odoo: Odoo version 16.0"; echo "2 lines to change"; echo "SCRIPT_DONE mode=$mode" ;;
+  nomarker) echo RUNNER_REMOTE_START; echo "INFO odoo: Odoo version 16.0"; echo "Traceback: boom" ;;
+  fail) echo RUNNER_REMOTE_START; echo "Traceback: boom"; exit 1 ;;
   noconn) echo "ssh: connect to host 10.0.0.9 port 22: No route to host"; exit 255 ;;
+  nokey) echo "deploy@10.0.0.9: Permission denied (publickey)."; exit 255 ;;
+  dropped) echo RUNNER_REMOTE_START; head -c 300000 /dev/zero | tr '\0' 'x' | fold -w 100; echo; exit 255 ;;
 esac
 """
 
@@ -293,12 +295,101 @@ def _():
     scenario(check)
 
 
-@case("ssh that never connected is not a run: no record, its exit code kept")
+@case("ssh that ran nothing on the box is not a run: no record, its exit code kept")
 def _():
     def check(run):
-        rc, out = run.run(FAKE_SSH="noconn")
-        expect(rc == 255 and "NOT_RECORDED" in out, (rc, out))
+        for mode in ("noconn", "nokey"):
+            rc, out = run.run(FAKE_SSH=mode)
+            expect(rc == 255 and "NOT_RECORDED" in out, (mode, rc, out))
         expect(run.origin_logs() == [] and not (run.repo / "T-1" / "runs").exists(), run.origin_logs())
+    scenario(check)
+
+
+@case("a connection lost mid-run after 300 KB of output is recorded as failed, the start line left out")
+def _():
+    def check(run):
+        rc, out = run.run(mode="commit", FAKE_SSH="dropped")
+        expect(rc == 255 and "RECORDED" in out and "NOT_RECORDED" not in out, (rc, out[-500:]))
+        logs = run.origin_logs()
+        log = run.origin_file(f"T-1/runs/{logs[0]}")
+        expect(len(log) > 300000 and "# outcome:  failed (exit 255)" in log and "RUNNER_REMOTE_START" not in log, len(log))
+        expect("not live; last production run" in run.origin_file("T-1/RUNS.md"), run.origin_file("T-1/RUNS.md"))
+    scenario(check)
+
+
+@case("runners at once on one clone take turns; each record names its own commit")
+def _():
+    def check(run):
+        for ticket in ("T-2", "T-3", "T-4"):
+            (run.repo / ticket).mkdir()
+            (run.repo / ticket / "probe.py").write_text(f"print('{ticket}')\n")
+        git(run.repo, "add", "-A")
+        git(run.repo, "commit", "-q", "-m", "[ADD] more probes")
+        git(run.repo, "push", "-q", "origin", "HEAD:main")
+        procs = [subprocess.Popen([str(run.runner), "prod", f"scripts/{ticket}/probe.py", "dry"], cwd=run.project,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=run.env,
+                                  stdin=subprocess.DEVNULL)
+                 for ticket in ("T-1", "T-2", "T-3", "T-4")]
+        outs = [proc.communicate()[0] for proc in procs]
+        expect(all(proc.returncode == 0 for proc in procs) and not any("RECORD_FAILED" in o or "PENDING" in o for o in outs),
+               outs)
+        shas = [re.search(r"RECORD_COMMIT=(\w+)", o).group(1) for o in outs]
+        expect(len(set(shas)) == 4, shas)
+        for ticket, sha in zip(("T-1", "T-2", "T-3", "T-4"), shas):
+            added = subprocess.run(["git", "--git-dir", str(run.origin), "show", "--name-only", "--format=", sha],
+                                   capture_output=True, text=True).stdout.split()
+            expect(any(f.startswith(f"{ticket}/runs/") for f in added), (ticket, sha, added))
+    scenario(check)
+
+
+@case("a sync that brings a newer script: a dry run records the sha1 it ran, a commit run is refused")
+def _():
+    def check(run):
+        # a local unpushed commit (another session's script), so the sync rebases
+        (run.repo / "T-9").mkdir()
+        (run.repo / "T-9" / "other.py").write_text("print('other')\n")
+        git(run.repo, "add", "-A")
+        git(run.repo, "commit", "-q", "-m", "[ADD] T-9 other")
+        git(run.repo, "remote", "set-url", "origin", str(run.tmp / "gone.git"))
+        git(run.other, "pull", "-q", "--rebase", "origin", "main")
+        (run.other / "T-1" / "probe.py").write_text("print('v2')\n")
+        git(run.other, "commit", "-q", "-am", "[IMP] T-1 probe v2")
+        git(run.other, "push", "-q", "origin", "HEAD:main")
+        git(run.repo, "remote", "set-url", "origin", str(run.origin))
+        rc, out = run.run(mode="commit")
+        expect(rc == 3 and "dry-run that one" in out and not run.ssh_log.read_text(), (rc, out))
+        rc, out = run.run(mode="dry")
+        expect(rc == 0 and "NOTE: the sync brought a newer" not in out and "RECORDED" in out, (rc, out))
+        sha1 = subprocess.run(["sha1sum"], input="print('v2')\n", capture_output=True, text=True).stdout.split()[0]
+        log = run.origin_file(f"T-1/runs/{run.origin_logs()[0]}")
+        expect(f"# sha1:     {sha1}" in log, log[:400])
+    scenario(check)
+
+
+@case("a rebase a person has in progress in the clone is left alone; the record waits on disk")
+def _():
+    def check(run):
+        (run.repo / "T-2").mkdir()
+        (run.repo / "T-2" / "probe.py").write_text("print('T-2')\n")
+        git(run.repo, "add", "-A")
+        git(run.repo, "commit", "-q", "-m", "[ADD] T-2 probe")
+        git(run.repo, "push", "-q", "origin", "HEAD:main")
+        git(run.other, "pull", "-q", "--rebase", "origin", "main")
+        (run.other / "T-1" / "probe.py").write_text("print('theirs')\n")
+        git(run.other, "commit", "-q", "-am", "[IMP] theirs")
+        git(run.other, "push", "-q", "origin", "HEAD:main")
+        (run.repo / "T-1" / "probe.py").write_text("print('mine')\n")
+        git(run.repo, "commit", "-q", "-am", "[IMP] mine")
+        git(run.repo, "fetch", "-q", "origin")
+        git(run.repo, "rebase", "origin/main", check=False)  # stops on the conflict, as a person would see it
+        rebase_dir = run.repo / ".git" / "rebase-merge"
+        expect(rebase_dir.exists(), "no rebase in progress")
+        git(run.repo, "checkout", "--theirs", "T-1/probe.py")
+        git(run.repo, "add", "T-1/probe.py")  # resolved, not yet continued
+        rc, out = run.run(host="t1.lan", script="scripts/T-2/probe.py", mode="dry")
+        expect(rc == 0 and "a rebase is in progress" in out and "RECORD_PENDING" in out, (rc, out))
+        expect(rebase_dir.exists() and list((run.repo / "T-2" / "runs").glob("*_t1_dry.log")), out)
+        expect(git(run.repo, "diff", "--cached", "--name-only") == "T-1/probe.py", "the person's index was touched")
     scenario(check)
 
 
@@ -334,7 +425,8 @@ def _():
     try:
         proc = subprocess.run(["bash", "-n", str(run.runner)], capture_output=True, text=True)
         expect(proc.returncode == 0, proc.stderr)
-        expect("RECORD_URL" not in run.runner.read_text(), "a commit link off GitHub")
+        expect('echo "RECORD_URL=' not in run.runner.read_text() and "RECORD_COMMIT=" in run.runner.read_text(),
+               "a commit link off GitHub")
     finally:
         run.cleanup()
 

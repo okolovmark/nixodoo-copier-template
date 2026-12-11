@@ -242,8 +242,11 @@ repo's `main` in one commit (`[RUN] <TICKET>: <name>.py on <db>, <mode>, <outcom
 
 A push that loses a race rebases and rebuilds `RUNS.md` from both sides' logs;
 offline, the record stays committed in `scripts/` (`RECORD_PENDING`) and the next
-run, or `git -C scripts push origin HEAD:main`, sends it. A run whose SSH never
-connected is no run and leaves no record. Runs on a worktree env's copy
+run, or `git -C scripts push origin HEAD:main`, sends it. Runners on one machine
+take turns for their git work in the shared clone, and leave a rebase a person has
+in progress there alone (the record then waits on disk, `RECORD_PENDING`). A run
+whose ssh executed nothing on the box (no connection, a refused key) is no run and
+leaves no record (`NOT_RECORDED`). Runs on a worktree env's copy
 (`{{ dev_odoo_cmd }} shell`{% if odoo_version == '16.0' %}, `dry-run-side-effects.sh`{% endif %}) are not recorded.
 
 **By hand, below the block**, what a reader needs that a log cannot say: the
@@ -255,13 +258,14 @@ an offset (`09:01 +08`), never a local abbreviation: `PST` names two zones 16
 hours apart. Commit and push it like a script (`[DOC] <TICKET> <what>`).
 
 **A commit run on production** also gets one short **Deploy** note on its task
-(`odoo-tickets` skill, Internal notes), right after the run: when (UTC), the
-database, the mode, the outcome and the record's commit link, which the runner
-prints as `RECORD_URL=`. Only that run: a dry run on production, a run on a test
+(`odoo-tickets` skill, Internal notes), once its record is pushed: when (UTC),
+the database, the mode, the outcome and the record's commit, which the runner
+prints as `RECORD_COMMIT=`{% if scripts_repo_web %} and links as `RECORD_URL=`{% endif %}. A record still pending gets
+its note when it is pushed. Only that run: a dry run on production, a run on a test
 box or on a copy gets no note.
 
 ```html
-<p><b>Deploy</b> — <code>scripts/<TICKET>/<name>.py</code> ran on <code>{{ prod_db_name }}</code> (production), commit, ok, 2026-12-11 02:20 UTC. Run record: <a href="<RECORD_URL>">commit <sha></a>.</p>
+<p><b>Deploy</b> — <code>scripts/<TICKET>/<name>.py</code> ran on <code>{{ prod_db_name }}</code> (production), commit, ok, 2026-12-11 02:20 UTC. Run record: {% if scripts_repo_web %}<a href="<RECORD_URL>">commit <sha></a>{% else %}commit <code><RECORD_COMMIT></code> of {{ scripts_repo }}{% endif %}.</p>
 ```
 
 ## Service ops

@@ -154,7 +154,9 @@ if [ -f odoo.conf ]; then
     echo "Skipping the scripts repo: this checkout is a server (odoo.conf), scripts reach it over SSH."
 elif [ -d "$SCRIPTS_DIR/.git" ]; then
     echo "Updating $SCRIPTS_DIR..."
-    if ! git -C "$SCRIPTS_DIR" pull --rebase --autostash -q origin main; then
+    if [ -d "$SCRIPTS_DIR/.git/rebase-merge" ] || [ -d "$SCRIPTS_DIR/.git/rebase-apply" ]; then
+        echo "WARNING: a rebase is in progress in $SCRIPTS_DIR — left alone, not pulled" >&2
+    elif ! git -C "$SCRIPTS_DIR" pull --rebase --autostash -q origin main; then
         # a run record of this machine that conflicts upstream: left for the runner, which rebuilds RUNS.md
         git -C "$SCRIPTS_DIR" rebase --abort 2>/dev/null || true
         echo "WARNING: git pull failed for $SCRIPTS_DIR — still on the old revision" >&2
@@ -162,8 +164,12 @@ elif [ -d "$SCRIPTS_DIR/.git" ]; then
     PENDING="$(git -C "$SCRIPTS_DIR" rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
     [ "$PENDING" = "0" ] \
         || echo "NOTE: $SCRIPTS_DIR has $PENDING commit(s) not on origin/main (a run record kept offline?): git -C $SCRIPTS_DIR push origin HEAD:main"
+elif [ -n "$(git ls-files -- "$SCRIPTS_DIR" 2>/dev/null)" ]; then
+    # Its removal from this repo has not reached this checkout: a clone made now would lose every
+    # file when that removal is pulled.
+    echo "WARNING: this repo still tracks $SCRIPTS_DIR/; pull the commit that removes it, then run update-repos again" >&2
 elif [ -d "$SCRIPTS_DIR" ]; then
-    # scripts/ left over from the time the env repo tracked it: the clone takes the folder over in
+    # scripts/ left over from the time this repo tracked it: the clone takes the folder over in
     # place, and a file that differs from the repo stays as a local change.
     echo "Turning $SCRIPTS_DIR into a clone of $SCRIPTS_URL..."
     if git -C "$SCRIPTS_DIR" init -q -b main \

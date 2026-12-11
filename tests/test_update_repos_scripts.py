@@ -158,6 +158,33 @@ def _():
     scenario(check)
 
 
+@case("a scripts/ this repo still tracks is not adopted: its removal, pulled later, would empty the clone")
+def _():
+    def check(run):
+        subprocess.run(["git", "init", "-q", str(run.project)], check=True)
+        scripts = run.project / "scripts"
+        (scripts / "T-1").mkdir(parents=True)
+        (scripts / "T-1" / "a.py").write_text("print('a')\n")
+        git(run.project, "add", "scripts")
+        rc, out = run.run()
+        expect(rc == 0 and "still tracks scripts/" in out and not (scripts / ".git").exists(), (rc, out))
+        git(run.project, "rm", "-q", "-r", "--cached", "scripts")
+        rc, out = run.run()
+        expect(rc == 0 and "Turning scripts into a clone" in out and (scripts / ".git").exists(), (rc, out))
+    scenario(check)
+
+
+@case("a rebase a person has in progress in scripts/ is left alone")
+def _():
+    def check(run):
+        run.run()
+        scripts = run.project / "scripts"
+        (scripts / ".git" / "rebase-merge").mkdir()
+        rc, out = run.run()
+        expect(rc == 0 and "rebase is in progress" in out and (scripts / ".git" / "rebase-merge").exists(), (rc, out))
+    scenario(check)
+
+
 @case("a server checkout (odoo.conf) gets no clone")
 def _():
     def check(run):
