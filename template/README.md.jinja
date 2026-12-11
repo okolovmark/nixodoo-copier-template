@@ -96,6 +96,10 @@ nix profile add github:okolovmark/nixodoo-copier-template#session-browser
 
 `nix profile upgrade --refresh session-browser` moves it to the version the template pins now.
 
+The demo's voice (`wt-browser.sh <slug> record ... --voice`: Kokoro v1.0 read by sherpa-onnx,
+about 370 MB) is a third package of the same flake, `session-browser-voice`, which `record`
+builds itself the first time a demo is voiced; nothing to install by hand.
+
 ### Claude Code
 
 Claude Code is not in the tools profile: install it as
@@ -391,10 +395,11 @@ systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
 bash .claude/skills/worktree-env/scripts/wt-test.sh <slug> -u module_name --test-enable --test-tags /module_name
 
 # A session's UI in its own headless Chrome (playwright-cli commands; the session-browser
-# package, Prerequisites), and a demo video of it: a recorded scenario test, one user or two
-# side by side (--with <label>); the mail a session sends is in Mailpit, http://127.0.0.1:8025
+# package, Prerequisites), and a demo video of it: a recorded scenario test on a fictional cast
+# (its data in <scenario>.json), one to three users and a live mailbox, read aloud with --voice;
+# the mail a session sends is in Mailpit, http://127.0.0.1:8025
 bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> open
-bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY> [--with <label>]
+bash .claude/skills/worktree-env/scripts/wt-browser.sh <slug> record <scenario.js> <KEY> [--voice]
 {% if prod_ssh_host %}
 
 # Connect to remote servers:

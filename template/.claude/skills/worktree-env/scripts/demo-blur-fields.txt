@@ -1,0 +1,43 @@
+# Fields a demo blurs, by field name, in form widgets and list cells: contact and identity
+# data no demo is about. The cast is fictional; this is the net for a real record that comes
+# into the frame. One name per line, Odoo's own; a project adds its own fields in
+# .claude/demo-blur-fields.txt, and a scenario unblurs the one it is about (demo.unblur).
+
+# contact
+email
+email_from
+email_cc
+work_email
+private_email
+phone
+mobile
+work_phone
+mobile_phone
+private_phone
+phone_sanitized
+
+# private address (the employee's home address: a partner up to 16.0, fields from 17.0)
+address_home_id
+private_street
+private_street2
+private_city
+private_zip
+private_state_id
+private_country_id
+emergency_contact
+emergency_phone
+
+# bank account
+bank_account_id
+bank_ids
+acc_number
+
+# identity
+identification_id
+passport_id
+ssnid
+sinid
+permit_no
+visa_no
+birthday
+place_of_birth

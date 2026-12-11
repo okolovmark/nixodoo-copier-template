@@ -3,6 +3,7 @@
 
     # nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
     # nix profile add github:okolovmark/nixodoo-copier-template#session-browser   (worktree envs)
+    # session-browser-voice: built by wt-browser.sh record --voice, never added by hand
     # A generated project's own flake (template/flake.nix.jinja) carries Odoo and what it runs.
     inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
@@ -188,6 +189,23 @@
 
                     # Not in nixodoo-tools: only a project with worktree envs drives it
                     session-browser = (browserFor system pkgs).session-browser;
+
+                    # The voice a demo speaks in: sherpa-onnx reading Kokoro v1.0 (Kokoro-82M,
+                    # Apache-2.0) as the k2-fsa/sherpa-onnx release tts-models packs it, about
+                    # 370 MB. Not in session-browser: wt-browser.sh record --voice builds it the
+                    # first time a demo is voiced, so a machine that never voices one never
+                    # fetches it.
+                    session-browser-voice = pkgs.runCommand "session-browser-voice-${pkgs.sherpa-onnx.version}" {
+                        kokoro = pkgs.fetchzip {
+                            name = "kokoro-multi-lang-v1_0";
+                            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
+                            hash = "sha256-HKrjB25Dqlu7p000Js6S6+y32h/dDEjn7vQqWnCU74E=";
+                        };
+                    } ''
+                        mkdir -p $out/bin $out/share
+                        ln -s ${pkgs.sherpa-onnx}/bin/sherpa-onnx-offline-tts $out/bin/sherpa-onnx-offline-tts
+                        ln -s $kokoro $out/share/kokoro
+                    '';
 
                     # nix run github:okolovmark/nixodoo-copier-template -- copy --trust gh:okolovmark/nixodoo-copier-template <dir>
                     default = copier;

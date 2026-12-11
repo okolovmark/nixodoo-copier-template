@@ -1,6 +1,6 @@
 ---
 name: worktree-env
-description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video, a recorded scenario test of the task's UI test cases (one user or two side by side, each expected result checked on screen); the env's outgoing mail lands in the machine's Mailpit. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, read the mail a session env sent, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
+description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video, a recorded scenario test of the task's UI test cases on a fictional cast (one to three users and a live mailbox, each expected result checked on screen, read aloud with --voice); the env's outgoing mail lands in the machine's Mailpit. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, read the mail a session env sent, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
 argument-hint: "[start|stop|list] [slug]"
 ---
 
@@ -246,10 +246,11 @@ bash "$B" <slug> close
 - **One login for several sessions.** `state-save <name>.json` in a logged-in session,
   `state-load <name>.json` then `goto /web` in another: the second session is that user
   without typing the password again.
-- **As a real user.** A UI test case or a demo runs as a user who holds the role, not as
-  admin: set a throwaway password on that user in the session DB (below, "Several users
-  side by side"), log in through `fill`, and keep the password out of every file, ticket,
-  message, kb record and PR. The next restore resets it.
+- **As a real user.** A UI test case runs as a user who holds the role, not as admin: set a
+  throwaway password on that user in the session DB (below, "Several users side by side"),
+  log in through `fill`, and keep the password out of every file, ticket, message, kb record
+  and PR. The next restore resets it. A demo never does: it runs on its fictional cast
+  (below).
 - **Exit 5 means the tool cannot run here**: `playwright-cli` or Chrome
   (`/opt/google/chrome/chrome`) is missing, or the browser did not start (a Chrome newer
   than the pinned playwright-core drives). The message says which, and names the install
@@ -266,61 +267,100 @@ bash "$B" <slug> close
 
 ### Recording a demo
 
-A demo is a recorded scenario test: a scripted black-box run of the task's UI test cases,
-each step's expected result checked where the user sees it.
+A demo is a recorded scenario test: a scripted black-box run of the task's UI test cases on a
+fictional cast, each step's expected result checked where the user sees it.
 
-`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--with <label>] [--append]`
-runs a scenario in the session, which is open and logged in, and writes
-`.worktrees/_env/<slug>/browser/<KEY>_demo.mp4`: H.264, 25 fps, 1280x720, or 1920x1080 with
-`--with`. It prints `VIDEO:`, `FRAME:`, `DURATION:`, `SIZE:` and `SHEET:` (`<KEY>_demo.png`,
+`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--voice] [--append]` runs
+the scenario with its data, `<scenario>.json` beside it, and writes
+`.worktrees/_env/<slug>/browser/<KEY>_demo.mp4` (H.264, 25 fps). It prints `VIDEO:`,
+`FRAME:`, `DURATION:`, `SIZE:`, `VOICE:` with `--voice`, and `SHEET:` (`<KEY>_demo.png`,
 nine frames across the video in one image: Read it to check the take), and a `WARNING:`
-past 180 s.
+past 300 s (the target is 5 minutes).
 
+- **Only fictional data is on screen.** A demo goes to the task and its release note, which
+  every internal user reads. The data's `cast` names each role the test cases play, a
+  made-up name, its groups (XML ids), an employee or not, on screen or not. record makes or
+  updates those users (and employees) in the session DB through `odoo shell`, as the
+  superuser, with an address `<first>.<last>@<slug>.demo.invalid` and a password of this take, and
+  logs each pane in as its member in a browser context of its own. `demo.start()` refuses a
+  pane logged in as anyone else (`DEMO REFUSED`), and there is no way around it: a case that
+  cannot be shown on fictional data goes to the not-covered block with its reason; an
+  admin-settings case gets a cast member with the settings group. Before `demo.start()`,
+  off camera, the scenario makes the cast's own records with made-up names (through the UI
+  or RPC from the cast member's page) and filters each list to them (search the made-up
+  name), so no real record comes into the frame.
+- **The blur** is the net for a real record that slips in: contact and identity fields
+  (email, phones, private address, bank account, ID numbers; `scripts/demo-blur-fields.txt`)
+  are blurred by field name in form widgets and list cells; a project adds its own in
+  `.claude/demo-blur-fields.txt`; `demo.unblur(name)` lifts it for a field the demo is about.
+- **The data file** (`scripts/demo-scenario.json` is the reference): `title`, `why`,
+  `cast`, `mailbox`, `steps` (`{ title, expected, role, cases }`: a step in the order a user
+  meets it, plain English, and the ids of the test cases it covers), `cases` (the task's
+  test cases as the ticket has them: id, name, state, verification kind, test reference) and
+  `notCovered` (`{ case, why }` or `{ what, why }`). wt-demo.py checks it first; a broken
+  rule exits 2 before anything is made. A member's `user` and `employee_values` add field
+  values, never its name, login, address or groups. `--append` takes the same program.
+- **Not covered in this video, and why**: the cards after the result list every case no step
+  covers: automated with a reference, "Covered by an automated test" (the reference in
+  small type); manual or no kind and passed, "Tested by hand, not shown in this video"; not
+  run, "Not tested"; waiting, "Not tested yet"; failed, "Failed in testing (the task says
+  why)"; not applicable, left out. An automated case with no reference, and a Demo case no
+  step covers, stop the take unless `notCovered` gives the case a reason (a separate
+  scenario, shown in another video, not implemented yet), which replaces the derived one; a
+  `{ what, why }` adds an item outside the task.
+- **The frame follows the cast on screen**: one user 1280x720; two panes side by side at
+  1920x1080 (two users, or a user and the live mailbox, `"mailbox": true`); the 2x2 grid at
+  1920x1080, each pane at 1280x720 shown at 960x540 (two users and the mailbox, the step
+  list in the fourth quadrant; three users and the step list; three users and the mailbox).
+  More than three users is refused: split them into `--append` parts. The mailbox pane is
+  the session's Mailpit filtered to the cast's mail (its tag, `to:<slug>.demo.invalid`), brought up
+  to date at each step; the session's earlier mail to the cast is deleted before a take (only
+  with the session's tag).
+- **The voice** (`--voice`; silent without it): Kokoro v1.0, voice af_bella, through
+  sherpa-onnx, the template flake's `session-browser-voice`, which record builds the first
+  time from the template version the project is on (about 370 MB, kept at
+  `~/.local/state/wt-browser/session-browser-voice`). It reads the title; the program's why
+  and each step with its expected result, the line read pulsing and the others dimmed; each
+  step caption, the action starting when its sentence ends; the result line and each
+  not-covered line. Check plates are not read. Each line is made while the take waits, and
+  the wait is cut out of the video. A caption the voice gets wrong carries `{ say }`.
 - A scenario is one function `async (page, demo) => { ... }`; `scripts/demo-scenario.js`
-  is the reference, `scripts/demo-helpers.js` the `demo` it gets. `page` is Playwright's
-  ([`page.screencast`](https://playwright.dev/docs/api/class-screencast) draws the overlays).
+  is the reference, `scripts/demo-helpers.js` the `demo` it gets. `page` is the first cast
+  member's ([`page.screencast`](https://playwright.dev/docs/api/class-screencast) draws the
+  overlays).
 
   | Call | What the video shows |
   |---|---|
   | `demo.start()` | recording starts, the cursor and a mark where it clicks |
-  | `demo.title(title)` | the title card: the key, the title, "Recorded on a test copy" |
-  | `demo.program({ why, participants, steps })` | the program card: why, who (`{ role, name }`), the steps (`{ title, expected, role }`) |
-  | `demo.begin(n)` | step n under way: "Step n/N · role" in the top corner, that role's pane framed |
-  | `demo.step(text, action)` | a caption while the action runs |
+  | `demo.title()` | the title card: the key, the title, "Recorded on a test copy, with a fictional cast" |
+  | `demo.program()` | the program card from the data: why, who (the cast), the steps with their expected results |
+  | `demo.begin(n)` | step n under way: "Step n/N · role" in the top corner, that role's pane framed, the step list and the mailbox brought up to date |
+  | `demo.step(text, action, ms, { say })` | a caption while the action runs; read first with the voice |
   | `demo.expect(locator, expected, { label })` | the check on the element: "Expected: … · On screen: … ✓"; expected is a text (`{ contains: true }` for a part), a RegExp, `{ count: n }` or `{ visible: true }` |
-  | `demo.mailbox({ to, subject })` | the recipient's mailbox in Mailpit with the message; `none: true` checks that no mail went out |
-  | `demo.caption(text)`, `demo.callout(locator, text)` | a caption; a frame and a label on an element |
-  | `demo.summary()` | the closing card: each step with its checks, expected against what was on screen, ✓ or ✗, and "N of N expectations met" |
+  | `demo.mailbox({ to, subject })` | the recipient's mailbox in Mailpit with the message, in the mailbox pane when there is one; `none: true` checks that no mail went out |
+  | `demo.caption(text)`, `demo.callout(locator, text)`, `demo.unblur(name)` | a caption; a frame and a label on an element; a field shown unblurred |
+  | `demo.page(role)`, `demo.member(role)` | that role's page; `{ role, name, login }`, the login being the address its mail goes to |
+  | `demo.summary()` | the result card (each step with its checks, ✓ or ✗, "N of N expectations met"), then the not-covered cards |
 
 - **Checks read what the user sees**, the screen or the mailbox, never RPC or the database.
-  The data a take starts from is prepared before `demo.start()`, off camera, through the UI
-  or `page.request` to the session's RPC; what a check reads (a recipient's address, a
-  name) is new to the take. Every program step carries a check: `demo.summary()` fails a
-  take whose step has none.
-- **A check that fails stops the take**: ✗ on the element, then the closing card ("Stopped
+  Every program step carries a check: `demo.summary()` fails a take whose step has none.
+- **A check that fails stops the take**: ✗ on the element, then the result card ("Stopped
   at step n", the steps not reached), exit 1, the error names the step (`DEMO CHECK
   FAILED`), and the take is kept as `<KEY>_demo.failed.mp4` (`FAILED_VIDEO:`) for a look;
   it goes nowhere. A scenario that throws keeps its take the same way; one that records
   nothing exits 1 with the error. The scenario as it ran is `<KEY>_demo.run.js`, whose
-  lines the error names; a take that worked removes it. It holds the second session's
-  cookies, so it is readable by its owner alone, as is every file the take writes.
-- **Two users side by side** (`--with <label>`): the second user's session (`--as <label>`)
-  is open and logged in too; its login goes into a second browser context, no password
-  into any file. `demo.panes[1].page` is that user's page, recorded at the same time as
-  the first: two 960x1080 panes, "role · name" over each, the acting one framed and the
-  other dimmed; a card or a caption spans both. Roles go to the panes in the order the
-  program lists its participants (`demo.cast(roleA, roleB)` to choose).
-- **More than two users**: two at a time. A further part goes on the end with `--append`
-  (`--as <label> record part2.js <KEY> [--with <other>] --append`): it carries on the
-  program and the checks so far (`<KEY>_demo.state.json`), so it does not call
-  `demo.program` again with another program. A file with a side-by-side part is
-  1920x1080, its one-pane parts scaled up.
-- **Mail**: `demo.mailbox` needs the env's mail in Mailpit (below, "Mail"); a scenario
-  that opens the mailbox while Mailpit does not answer exits 5. Only mail sent since the
-  take started counts. A message the mail queue sends arrives within a minute or two (the
-  step waits, with a caption).
-- The scenario never logs in and holds no password: the session it runs in is logged in.
-- Exit 5 here also covers a missing ffmpeg.
+  lines the error names; a take that worked removes it. It holds the cast's passwords of
+  the take, so it is readable by its owner alone, as is every file the take writes.
+- **`--append`** adds a part to the end of `<KEY>_demo.mp4` (another scenario and data, the
+  same program): it carries on the checks so far (`<KEY>_demo.state.json`). Parts of two
+  sizes make a 1920x1080 file; a silent part next to a voiced one gets silence.
+- **Mail**: a scenario that opens the mailbox, or shows its pane, needs the env's mail in
+  Mailpit (below, "Mail") and exits 5 while Mailpit does not answer. Only mail sent since
+  the take started counts. A message the mail queue sends arrives within a minute or two
+  (the step waits, with a caption).
+- Exit 5 here also covers a missing ffmpeg and a voice that did not build or start; a cast
+  that cannot be made (a missing group, a required field: `employee_values`, `user`) exits 1
+  with odoo's reason and its log, `<KEY>_demo.cast.log`.
 
 ### Mail
 
