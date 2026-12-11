@@ -39,5 +39,8 @@ ssnid
 sinid
 permit_no
 visa_no
+driving_license
 birthday
 place_of_birth
+spouse_complete_name
+spouse_birthdate
