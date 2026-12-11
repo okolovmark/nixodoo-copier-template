@@ -2206,6 +2206,16 @@ def binary_field_values_without_their_files_are_dropped_right_after_the_restore(
 
 
 @case
+def the_fresh_staging_database_is_restored_without_clean():
+    # --clean on a database created empty the line before only adds a "does not exist" error per
+    # object of the dump to pg_restore.log (some 13,000 on a production dump), which bury the real ones
+    rc, out, calls, _files = run_wt_restore()
+    create = next(i for i, line in enumerate(calls) if "CREATE DATABASE wt_x_restoring" in line)
+    restore = call_index(calls, "pg_restore")
+    assert rc == 0 and create < restore and "--clean" not in calls[restore].split(), (rc, calls, out)
+
+
+@case
 def a_module_older_on_disk_than_in_the_dump_stops_the_restore_before_neutralize():
     # a shared checkout behind its addons.yaml pin: Odoo would load code older than its data
     versions = {**AHEAD_VERSIONS, "older_on_disk": ("16.0.3.0.0", "16.0.2.0.0"),

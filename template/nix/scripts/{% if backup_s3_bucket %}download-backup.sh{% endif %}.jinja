@@ -176,7 +176,9 @@ if [ -n "$DUMP" ]; then
     echo "Restoring $DUMP to staging database '$STAGING_DB'... ($RESTORE_JOBS jobs, errors: $PWD/backup/pg_restore.log)"
     env PGUSER="$PGUSER" PGHOST="$PG_CONN_HOST" PGPORT="$PGPORT" psql -d postgres -c "DROP DATABASE IF EXISTS $STAGING_DB WITH (FORCE);"
     env PGUSER="$PGUSER" PGHOST="$PG_CONN_HOST" PGPORT="$PGPORT" psql -d postgres -c "CREATE DATABASE $STAGING_DB OWNER $PGUSER;"
-    pg_restore --clean --no-acl --no-owner -j "$RESTORE_JOBS" -h "$PG_CONN_HOST" -p "$PGPORT" -U "$PGUSER" -d "$STAGING_DB" "$DUMP" 2>"$PWD/backup/pg_restore.log" || true
+    # No --clean: the database was created empty just above, so it would only add a "does not
+    # exist" error per object of the dump to pg_restore.log and bury the real ones there.
+    pg_restore --no-acl --no-owner -j "$RESTORE_JOBS" -h "$PG_CONN_HOST" -p "$PGPORT" -U "$PGUSER" -d "$STAGING_DB" "$DUMP" 2>"$PWD/backup/pg_restore.log" || true
     if ! [ "$(env PGUSER="$PGUSER" PGHOST="$PG_CONN_HOST" PGPORT="$PGPORT" psql -d "$STAGING_DB" -tAc "SELECT count(*) FROM res_users" 2>/dev/null)" -gt 0 ] 2>/dev/null; then
         env PGUSER="$PGUSER" PGHOST="$PG_CONN_HOST" PGPORT="$PGPORT" psql -d postgres -c "DROP DATABASE IF EXISTS $STAGING_DB WITH (FORCE);"
         echo "ERROR: restore incomplete (res_users empty) — see $PWD/backup/pg_restore.log; '$PGDATABASE' left as it was" >&2
