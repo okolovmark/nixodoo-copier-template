@@ -54,9 +54,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   them through kb; see [ADR 0004](adr/0004-decision-records-live-where-the-project-chooses-and-agents-read-them-through-kb.md)
   and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`documenter` agents,
   memory in kb ([Memory](#memory)), and the workflow skills:
-  the **pipeline** orchestrator (task → dev → QC gate → docs → demo video → PR, split into a
-  mother session that grills and deploys and a child session that develops; see
-  [ADR 0001](adr/0001-pipeline-mother-and-child-sessions.md); a
+  the **pipeline** orchestrator (task → dev → QC gate → docs → demo video → PR → deploy; after a
+  grill the run splits into a mother session that grills and hands off and a child session that
+  carries it to its close, see [ADR 0009](adr/0009-a-pipeline-run-is-handed-over-one-way.md); a
   user-facing release note written after the docs as a file in the PR, which the deploy skill
   stamps with its deployer and gives the task's demo video), **release-note** (how that
   note is written, and the holder module
@@ -105,9 +105,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   agent and no worktree edit before the Teams status and the user's grill press, no
   `gh pr create` before a QC pass that rests on a review and a green test run, with a phase pane;
   a step that waits on the grill press pushes to the phone and asks in a dialog (Confirm /
-  Mechanical / Not yet); a child session runs on the status and grill gates the user opened in
-  its mother's run, each naming that run, behind a QC gate of its own, and the mother closes
-  once a run for its tasks recorded a QC pass or a PR; a block of tasks is one run whose progress (done, in work, pending)
+  Mechanical / Not yet); the mother's run ends at the hand-off, and a child session runs on the
+  status and grill gates the user opened there, each naming that run, behind a QC gate of its
+  own; a block of tasks is one run whose progress (done, in work, pending)
   the pane and band show, each task with an open-in-Odoo link (its record URL, or its key's
   `/tasks/<key>`); only the person opens a gate or ends a run by hand
 - In every `addons.yaml`: the custom addons repo, OCA `queue_job` (with `queue_job_channels` in
