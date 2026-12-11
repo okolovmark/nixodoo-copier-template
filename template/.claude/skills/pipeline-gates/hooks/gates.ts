@@ -480,6 +480,13 @@ export function prRefusal(run: Run): string {
   return `pipeline-gates: gh pr create is refused until the QC gate passes; missing: ${missing.join(', ')}.`
 }
 
+// Phase 7 ends the run, so it waits for the run's own QC pass. A run that closes without one (aborted,
+// or a mother of the earlier scheme that never developed) waits for the person, never for evidence
+// staged to get past this.
+export function closureRefusal(run: Run): string {
+  return `pipeline-gates: Phase 7 is refused until the QC gate passes in this run (${qcMissing(run).join(', ') || 'no pass recorded'}). A run that closes without a pass of its own (aborted, or one that never developed) waits for the person (/pipeline-gate open qc <reason>, or /pipeline-gate end) and never stages a review or a test run to get past this.`
+}
+
 // The QC verdict the pipeline records: a pass is taken only on its evidence.
 export function recordVerdict(run: Run, verdict: string, summary: string, now: number): Run | string {
   if (verdict === 'blocking') {
@@ -531,9 +538,9 @@ export function addressOf(to: unknown): string {
   return typeof to === 'string' ? to.replace(/\s*\[[^\]]*\]\s*$/, '').trim() : ''
 }
 
-// A pipeline split over two sessions: the mother grills and closes, a child develops and opens the PR.
-// The child loads the skill as `child <TASK-KEYS>`. Every session's run sits in the mod's store under
-// run:<session id>, which is how one session reads another's.
+// A pipeline split over sessions: the mother grills and hands off, a child carries the run from
+// development to its PR and Phase 7. The child loads the skill as `child <TASK-KEYS>`. Every session's
+// run sits in the mod's store under run:<session id>, which is how one session reads another's.
 const CHILD_ARGS = /^\s*child\b/i
 
 export function isChildArgs(args: string): boolean {
@@ -541,17 +548,12 @@ export function isChildArgs(args: string): boolean {
 }
 
 // how a run names another session's run to the person: its task and the start of its session id
-export function runName(run: Run, sessionId: string): string {
+function runName(run: Run, sessionId: string): string {
   return `the ${run.task || 'pipeline'} run of session ${sessionId.slice(0, 8)}`
 }
 
-// the keys a run works on: its task and its block's
-export function runKeys(run: Run): string[] {
-  return [...new Set([run.task, ...tasksOf(run).map(task => task.key)].filter(key => key !== ''))]
-}
-
-function isOfTasks(run: Run, keys: readonly string[]): boolean {
-  return keys.some(key => run.task === key || hasTask(run, key))
+function isOfTask(run: Run, key: string): boolean {
+  return run.task === key || hasTask(run, key)
 }
 
 // A gate opened in that run itself: by the person's press or their /pipeline-gate open, the Teams
@@ -560,10 +562,12 @@ function isOpenedThere(gate: Gate | null): boolean {
   return isOpen(gate) && gate?.from === undefined
 }
 
-// The run a child takes its gates from: in progress, working on `task` (its task or one of its
-// block), with the Teams status and the grill both opened there.
+// The run a child takes its gates from: in progress or ended at the hand-off, working on `task` (its
+// task or one of its block), with the Teams status and the grill both opened there. A run that ended
+// any other way (Phase 7, the person's end) lends nothing.
 export function isMotherRunFor(other: Run, task: string): boolean {
-  return isActive(other) && task !== '' && isOfTasks(other, [task]) && isOpenedThere(other.status) && isOpenedThere(other.grill)
+  const isLending = isActive(other) || other.handedOffAt !== undefined
+  return isLending && task !== '' && isOfTask(other, task) && isOpenedThere(other.status) && isOpenedThere(other.grill)
 }
 
 // A child's run takes the status and grill gates the person opened in the mother, each naming the run
@@ -575,32 +579,49 @@ export function takeGates(run: Run, mother: Run, motherId: string, now: number):
   return { ...run, status: taken(run.status, mother.status), grill: taken(run.grill, mother.grill), mother: motherId }
 }
 
-// What lets a run close at Phase 7 without a QC pass of its own: another run for its tasks that
-// recorded a QC pass or a PR (the child of a mother that grilled and handed off).
-export function closesOn(other: Run, keys: readonly string[]): string {
-  if (!isOfTasks(other, keys)) return ''
-  if ((other.pr ?? '') !== '') return `PR ${other.pr}`
-  return isOpen(other.qc) ? `QC ${other.qc?.how ?? 'pass'}` : ''
+// A mother's run ended at the hand-off: its children take its gates, and its own session develops
+// nothing more (no dev agent, no code edit, no gh pr create) until the person releases it with
+// /pipeline-gate end. A run that ends any other way gates nothing.
+export function isHandedOff(run: Run | null): run is Run {
+  return run !== null && run.isDone && run.handedOffAt !== undefined
 }
 
-function closureRefusal(run: Run): string {
-  const keys = runKeys(run).join(', ') || 'this task'
-  return `pipeline-gates: Phase 7 is refused until the QC gate passes in this run, or a run for ${keys} in another session recorded a QC pass or a PR; none has.`
+export function handedOffRefusal(what: string): string {
+  return `pipeline-gates: ${what} is refused: this session handed its pipeline run to its child sessions, which develop and open the PR; it only answers their questions. The person releases it with /pipeline-gate end.`
 }
 
-// `closure`: the other run this one closes on, named for the person ('' when none was found)
-export function enterPhase(run: Run, phase: number, task: string, now: number, closure = ''): Run | string {
+// What may end at the hand-off: a run that neither took its gates from another (a child) nor has
+// developed (a code change, or a phase past 2). Either carries on to its own PR and Phase 7, and ending
+// it here would leave its PR ungated.
+export function handOffBar(run: Run): string {
+  if (run.mother !== undefined) {
+    return 'pipeline-gates: the hand-off is refused: this run took its gates from another session, so it is a child, and a child carries its run on to its PR and Phase 7.'
+  }
+  if (run.phase > 2 || run.lastChange > 0) {
+    return 'pipeline-gates: the hand-off is refused: this run has developed (a code change, or a phase past 2), so it carries on to its own PR and Phase 7.'
+  }
+  return ''
+}
+
+// The mother ends its run at the hand-off, once its children are started: they take the status and
+// grill gates from the run ended here, which it may hand off only with both open.
+export function handOff(run: Run, now: number): Run | string {
+  const bar = handOffBar(run)
+  if (bar !== '') return bar
+  if (closedForDev(run).length > 0) return devRefusal(run, 'the hand-off')
+  return { ...run, handedOffAt: now, isDone: true }
+}
+
+export function enterPhase(run: Run, phase: number, task: string, now: number): Run | string {
   if (!Number.isInteger(phase) || phase < 0 || phase >= PHASES.length) return `phase must be 0 to ${PHASES.length - 1}`
   if (phase >= 2 && closedForDev(run).length > 0) return devRefusal(run, `Phase ${phase}`)
-  const isClosure = phase === PHASES.length - 1
-  if (isClosure && !qcHolds(run) && closure === '') return closureRefusal(run)
-  if (phase >= 6 && !isClosure && !qcHolds(run)) return prRefusal(run)
+  if (phase === 6 && !qcHolds(run)) return prRefusal(run)
+  if (phase === 7 && !qcHolds(run)) return closureRefusal(run)
   // development entered anew (the next task of a block) counts its rounds afresh; back from QC it does not
   const isNewCycle = phase === 2 && run.phase !== 2 && run.phase !== 3
   return {
     ...run,
     ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq, extraRounds: 0 } : {}),
-    ...(isClosure && !qcHolds(run) ? { closedOn: closure } : {}),
     task: task !== '' ? task : run.task,
     phase,
     phaseAt: run.phaseAt.map((at, i) => (i === phase && at === 0 ? now : at)),

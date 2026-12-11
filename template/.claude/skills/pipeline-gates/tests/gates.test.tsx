@@ -8,8 +8,9 @@ import {
   addTasks,
   blockLine,
   closedForDev,
-  closesOn,
   enterPhase,
+  handOff,
+  isHandedOff,
   isChildArgs,
   isCodeEdit,
   isDocPath,
@@ -25,7 +26,6 @@ import {
   qcHolds,
   recordVerdict,
   roundsLeft,
-  runKeys,
   startRound,
   takeGates,
   TASK_PREFIXES,
@@ -303,16 +303,28 @@ describe('rules', () => {
     expect([next.fixRounds, isNewRound(next)]).toEqual([0, false])
   })
 
-  test("a child takes only gates the person opened in its mother; a run closes on another's pass or PR", () => {
+  test('a child takes only gates the person opened in a mother in progress or ended at the hand-off', () => {
     const mother = openGate(openGate(newRun(`${K}-9`, 0), 'status', 'sent', 1), 'grill', 'confirmed by you', 1)
     expect(isMotherRunFor(mother, `${K}-9`)).toBe(true)
     expect(isMotherRunFor(mother, `${K}-8`)).toBe(false)
     expect(isMotherRunFor(mother, '')).toBe(false)
-    expect(isMotherRunFor({ ...mother, isDone: true }, `${K}-9`)).toBe(false)
     expect(isMotherRunFor(openGate(newRun(`${K}-9`, 0), 'status', 'sent', 1), `${K}-9`)).toBe(false)
     expect(isMotherRunFor(addTasks(mother, [`${K}-10`], 2), `${K}-10`)).toBe(true)
+    // ended at the hand-off it still lends its gates; ended at Phase 7 or by the person it lends none
+    const handed = handOff(mother, 3)
+    if (typeof handed === 'string') throw new Error(handed)
+    expect([handed.isDone, handed.handedOffAt, isHandedOff(handed)]).toEqual([true, 3, true])
+    expect(isMotherRunFor(handed, `${K}-9`)).toBe(true)
+    const block = handOff(addTasks(mother, [`${K}-10`], 2), 3)
+    if (typeof block === 'string') throw new Error(block)
+    expect(isMotherRunFor(block, `${K}-10`)).toBe(true)
+    // released by the person, it lends nothing more and gates nothing
+    const { handedOffAt: _released, ...released } = handed
+    expect([isHandedOff(released), isMotherRunFor(released, `${K}-9`)]).toEqual([false, false])
+    expect(isMotherRunFor({ ...mother, isDone: true }, `${K}-9`)).toBe(false)
+    expect(isMotherRunFor({ ...mother, phase: 7, isDone: true }, `${K}-9`)).toBe(false)
 
-    const child = takeGates(newRun(`${K}-9`, 5), mother, 'sid-mother-1', 6)
+    const child = takeGates(newRun(`${K}-9`, 5), handed, 'sid-mother-1', 6)
     expect(closedForDev(child)).toEqual([])
     expect(child.grill).toEqual({ isOpen: true, how: `confirmed by you, taken from the ${K}-9 run of session sid-moth`, at: 6, from: 'sid-mother-1' })
     expect([child.mother, child.qc]).toEqual(['sid-mother-1', null])
@@ -322,20 +334,22 @@ describe('rules', () => {
     expect([own.grill?.how, own.grill?.from, own.status?.from]).toEqual(['confirmed here', undefined, 'sid-mother-1'])
     expect(typeof enterPhase(child, 2, '', 7)).not.toBe('string')
     expect(String(enterPhase(child, 6, '', 7))).toContain('gh pr create is refused')
-
-    // the mother closes on a run for its tasks that recorded a QC pass or a PR, never on a promise
-    expect(String(enterPhase(mother, 7, '', 8))).toContain(`a run for ${K}-9 in another session recorded a QC pass or a PR`)
-    expect(closesOn(child, [`${K}-9`])).toBe('')
-    expect(closesOn({ ...child, pr: PR_URL }, [`${K}-9`])).toBe(`PR ${PR_URL}`)
-    expect(closesOn({ ...child, pr: PR_URL }, [`${K}-8`])).toBe('')
-    expect(closesOn(openGate(child, 'qc', 'pass: QC gate: PASS', 7), [`${K}-8`, `${K}-9`])).toBe('QC pass: QC gate: PASS')
-    expect(closesOn({ ...child, qc: { isOpen: false, how: 'blocking: 2 criticals', at: 7 } }, [`${K}-9`])).toBe('')
-    const closed = enterPhase(mother, 7, '', 9, `PR ${PR_URL} of the ${K}-9 run of session sid-chil`)
+    // the child carries the run to Phase 7 on its own QC pass, and hands off nothing
+    expect(String(enterPhase(child, 7, '', 7))).toContain('Phase 7 is refused until the QC gate passes')
+    const passed = recordVerdict({ ...child, seq: 3, lastChange: 1, lastReview: 2, lastGreen: 3 }, 'pass', 'QC gate: PASS', 8)
+    if (typeof passed === 'string') throw new Error(passed)
+    const closed = enterPhase(passed, 7, '', 9)
     if (typeof closed === 'string') throw new Error(closed)
-    expect([closed.isDone, closed.closedOn]).toEqual([true, `PR ${PR_URL} of the ${K}-9 run of session sid-chil`])
-    // another run's pass is no PR of this one: Phase 6 stays refused
-    expect(typeof enterPhase(mother, 6, '', 9, 'x')).toBe('string')
-    expect(runKeys(addTasks(mother, [`${K}-10`, `${K}-9`], 2))).toEqual([`${K}-9`, `${K}-10`])
+    expect(closed.isDone).toBe(true)
+    expect(String(handOff(child, 9))).toContain('so it is a child')
+
+    // no Phase 7 for a mother: nothing of another session's run opens it, its own QC pass alone does
+    expect(String(enterPhase(mother, 7, '', 8))).toContain('Phase 7 is refused until the QC gate passes')
+    // a run that developed hands off nothing: ending it would leave its PR ungated
+    expect(String(handOff({ ...mother, phase: 3 }, 4))).toContain('this run has developed')
+    expect(typeof handOff({ ...mother, phase: 2 }, 4)).not.toBe('string')
+    expect(String(handOff({ ...mother, phase: 2, seq: 1, lastChange: 1 }, 4))).toContain('this run has developed')
+    expect(String(handOff(openGate(newRun(`${K}-9`, 0), 'status', 'sent', 1), 4))).toContain('the hand-off is refused, the grill alignment gate is closed')
 
     expect([isChildArgs(`child ${K}-9`), isChildArgs(` Child ${K}-9 ${K}-10`)]).toEqual([true, true])
     expect([isChildArgs(`${K}-9 child`), isChildArgs('children of the block'), isChildArgs('')]).toEqual([false, false, false])
@@ -827,21 +841,102 @@ test("only a child takes a mother's gates, and only gates the person opened ther
   expect((await $.tool.call(DEV)).deny).toContain(closed)
 })
 
-test("a mother closes Phase 7 on its child's PR and names the run it closed on", async ($, on) => {
+test('a mother ends at the hand-off; its session then develops nothing until you release it', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
+  await toHandOff($)
+  const handed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)
+  expect(handed).toContain(`the pipeline run for ${K}-9 was handed off to its child sessions at Phase 1 Task reading.`)
+  expect(handed).toContain('A child session (the pipeline skill loaded as `child <TASK-KEYS>`) takes its status and grill gates')
+  expect(handed).not.toContain('nothing is gated any more')
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: `The pipeline run for ${K}-9 was handed off to its child sessions at Phase 1 Task reading.` })).toBeDefined()
+  expect(JSON.stringify(await pane.drawn())).toContain('This session only answers them')
+  expect(JSON.stringify(await pane.drawn())).not.toContain('Nothing is gated')
+  await pane.unmount()
+
+  // no way out of the QC gate through the hand-off: no dev, no code edit, no PR here
+  const refusal = 'handed its pipeline run to its child sessions'
+  expect((await $.tool.call(DEV)).deny).toContain(refusal)
+  expect((await $.tool.call({ tool: 'Write', file_path: `${WT}/models/a.py`, content: 'x' })).deny).toContain(refusal)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain(refusal)
+  // and the record its children take their gates from stays: a later phase, the skill loaded again
+  // or a run started by hand replace nothing
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7, task: `${K}-9` })).result)).toContain('was handed off')
+  await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: `${K}-9` })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 0, task: `${K}-9` })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-5`, ...TYPED })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain(`the pipeline run for ${K}-9 was handed off`)
+
+  const released = await $.command.run({ command: 'pipeline-gate', args: 'end', ...TYPED })
+  expect(released.text).toContain('the hand-off is released')
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+})
+
+test('a child takes the gates of a mother run ended at the hand-off; a released one lends none', async ($, on) => {
+  const handed = handOff(motherRun(`${K}-9`), 3)
+  if (typeof handed === 'string') throw new Error(handed)
+  const { handedOffAt: _gone, ...released } = handOff(motherRun(`${K}-7`), 3) as ReturnType<typeof motherRun>
+  engine(on, [], undefined, { 'run:sid-mother': handed, 'run:sid-released': released })
+  await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: `child ${K}-9` })
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  const entered = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })).result)
+  expect(entered).toContain(`grill alignment: confirmed by you, taken from the ${K}-9 run of session sid-moth`)
+  expect(entered).toContain('dev allowed: yes · PR allowed: no')
+  // the child carries the run: no hand-off of its own, its PR and Phase 7 wait for its own QC pass
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)).toContain('so it is a child')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)).toContain('Phase 7 is refused until the QC gate passes in this run')
+
+  await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: `child ${K}-7` })
+  expect((await $.tool.call(DEV)).deny).toContain('grill alignment')
+})
+
+test('the hand-off waits for your grill press, follows a Phase 2 entered for it, and a run that developed hands off nothing', async ($, on) => {
+  const person: Person = { answer: 'Confirm', questions: [], pushes: [] }
+  engine(on, [], person)
+  await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  const handed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)
+  expect(person.questions).toEqual([`${K}-9: the hand-off waits on the grill gate. Do you agree with the Alignment Summary?`])
+  expect(handed).toContain('was handed off to its child sessions at Phase 0')
+  await $.command.run({ command: 'pipeline-gate', args: 'end', ...TYPED })
+
+  // the mother that entered Phase 2 to have its grill confirmed still hands off
+  await toPr($)
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)).toContain('was handed off to its child sessions at Phase 2')
+  await $.command.run({ command: 'pipeline-gate', args: 'end', ...TYPED })
+
+  // a single session that developed: its own PR and Phase 7, no hand-off out of the QC gate
+  await toPr($)
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  await $.tool.call({ tool: 'Write', file_path: `${WT}/models/a.py`, content: 'x' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)).toContain('this run has developed')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('phase 2 Development')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+  expect(person.questions.length).toBe(1)
+})
+
+test('a mother of the earlier scheme is refused Phase 7 until you open its QC gate', async ($, on) => {
   engine(on, [], undefined, { 'run:sid-child': childRun(`${K}-9`, PR_URL) })
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
   await toHandOff($)
-  // the child's PR is not the mother's: its own gh pr create stays behind the QC gate
-  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
-  const closed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)
-  expect(closed).toContain(`the pipeline run for ${K}-9 ended at Phase 7 Memory closure`)
-  expect(closed).toContain(`closed on the PR ${PR_URL} of the ${K}-9 run of session sid-chil`)
+  // the child's PR is no QC pass of this run, and the refusal points to the person, not to evidence
+  const refused = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)
+  expect(refused).toContain('Phase 7 is refused until the QC gate passes in this run')
+  expect(refused).toContain('waits for the person (/pipeline-gate open qc <reason>, or /pipeline-gate end)')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('phase 1 Task reading')
+  await $.command.run({ command: 'pipeline-gate', args: 'open qc closing the earlier pair', ...TYPED })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)).toContain(`the pipeline run for ${K}-9 ended at Phase 7 Memory closure`)
 })
 
-test("a mother of a block of kb tasks has their keys and closes Phase 7 on its child's QC pass", async ($, on) => {
+test('a mother of a block of kb tasks has their keys when it hands off', async ($, on) => {
   if (!HAS_PREFIX) return
-  const child = openGate(childRun('KB-1885'), 'qc', 'pass: QC gate: PASS', 7)
-  engine(on, [], undefined, { 'run:sid-child': child })
+  engine(on)
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: 'KB-1881 KB-1885' })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
@@ -849,28 +944,20 @@ test("a mother of a block of kb tasks has their keys and closes Phase 7 on its c
   const entered = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 1, task: 'KB-1881' })).result)
   expect(entered).toContain('pipeline KB-1881 · phase 1')
   expect(entered).not.toContain('task not set')
-  const closed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)
-  expect(closed).toContain('the pipeline run for KB-1881 ended at Phase 7 Memory closure')
-  expect(closed).toContain('closed on the QC pass: QC gate: PASS of the KB-1885 run of session sid-chil')
+  const handed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)
+  expect(handed).toContain('the pipeline run for KB-1881 was handed off')
+  expect(handed).toContain('tasks: 0/2 done')
 })
 
-test("without a QC pass or a PR for its tasks anywhere, the mother's Phase 7 waits", async ($, on) => {
-  engine(on, [], undefined, { 'run:sid-child': childRun(`${K}-9`), 'run:sid-other': childRun(`${K}-8`, PR_URL) })
-  await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
-  await toHandOff($)
-  const refused = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)
-  expect(refused).toContain(`Phase 7 is refused until the QC gate passes in this run, or a run for ${K}-9 in another session recorded a QC pass or a PR`)
-  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('phase 1 Task reading')
-})
-
-test("a task named in a path of the pipeline's args stays out of its block and its Phase 7", async ($, on) => {
-  engine(on, [], undefined, { 'run:sid-other': childRun(`${K}-8`, PR_URL) })
+test("a task named in a path of the pipeline's args stays out of the block it hands off", async ($, on) => {
+  engine(on)
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: `${K}-9 the check of scripts/${K}-8/check.py` })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 1, task: `${K}-9` })
-  const refused = String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7 })).result)
-  // the refusal names the block's keys: K-9 alone
-  expect(refused).toContain(`Phase 7 is refused until the QC gate passes in this run, or a run for ${K}-9 in another session`)
+  const handed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)
+  expect(handed).toContain(`the pipeline run for ${K}-9 was handed off`)
+  // K-8 in the block would read "tasks: 0/2 done"
+  expect(handed).not.toContain('tasks:')
 })
