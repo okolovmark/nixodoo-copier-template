@@ -252,7 +252,7 @@ The `.env` file contains these default values:
 | `PGPASSWORD` | {{ db_password }} | PostgreSQL password |
 | `PGDATABASE` | {{ db_name }} | Default database name |
 | `ODOO_HTTP_PORT` | {{ odoo_http_port }} | Odoo HTTP port |
-| `ODOO_GEVENT_PORT` | {{ odoo_gevent_port }} | Odoo {% if odoo_version == '20.0' %}gevent websocket{% else %}longpolling{% endif %} port |
+| `ODOO_GEVENT_PORT` | {{ odoo_gevent_port }} | Odoo {% if odoo_version != '16.0' %}gevent websocket{% else %}longpolling{% endif %} port |
 | `ODOO_NGINX_PORT` | {{ nginx_port }} | Nginx proxy port |
 | `EDITOR` | nano | Preferred text editor |
 
@@ -274,7 +274,7 @@ ENV:
 # Simple format — tracks the branch from ENV.ODOO_VERSION:
 queue:
   - "queue_job"
-{% if odoo_version == '16.0' %}
+{% if odoo_version in ['16.0', '17.0', '18.0'] %}
   - "queue_job_cron"
 {% endif %}
 

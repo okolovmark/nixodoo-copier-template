@@ -1,7 +1,7 @@
 {% set hours = 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' %}
-{% set ai_estimate = odoo_version == '16.0' %}
+{% set ai_estimate = odoo_version != '20.0' %}
 {% set actual = ', "actual_hours": <focused hours>' if ai_estimate else '' %}
-{% set done = ', "state": "1_done"' if odoo_version == '20.0' else '' %}
+{% set done = ', "state": "1_done"' if odoo_version != '16.0' else '' %}
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
 ---
 name: pipeline
