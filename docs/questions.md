@@ -48,12 +48,10 @@ Defaults in the table; anything you leave empty turns its feature off, except `c
     `project.task.session` and `project.pull.request`. A pull request is a record: the pipeline
     writes its link to the task when it opens it, the deploy stamps it merged and deployed, a task
     without one closes with a resolution. A test case's result is its `state` (`not_run`,
-    `passed`, `failed`, `waiting`, `not_applicable`) with who verified it, when and how. On 16.0 to
-    19.0 a task's Actual Hours and the Estimate Coefficient its estimate applied keep the
-    estimate's calibration in Odoo (16.0.2.32.0 or later); on 20.0, not ported yet, the estimate
-    keeps its calibration table. The skills need 16.0.2.32.0 or later on the 16.0 branch,
-    17.0.2.33.0, 18.0.2.33.0 and 19.0.2.33.0 or later on the 17.0, 18.0 and 19.0 branches, and on
-    the 20.0 branch 20.0.2.16.0 or later with its port of the task keys.
+    `passed`, `failed`, `waiting`, `not_applicable`) with who verified it, when and how. A task's
+    Actual Hours and the Estimate Coefficient its estimate applied keep the estimate's
+    calibration in Odoo. The skills need 16.0.2.32.0, 17.0.2.33.0, 18.0.2.33.0, 19.0.2.33.0 or
+    20.0.2.29.0 or later on the branch of the project's version.
   - `project_member_access`: a project's Access mode (Standard, Public or Private) and members
     with a role (Reader, Contributor, Editor or Admin).
   - `project_support_request`: the Support item in the header, where every internal user files a

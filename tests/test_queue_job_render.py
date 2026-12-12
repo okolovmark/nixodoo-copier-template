@@ -8,7 +8,7 @@ install a module whose external dependency is missing: on 20.0 a project could n
 queue_job. queue_job_cron is not ported to 19.0 and 20.0 (there it is 18.0, installable False),
 yet addons.yaml linked it. What else follows the Odoo version is checked here for all five (ADR
 0010): the timeline glue and the Timelog timer where their modules exist, the release note's links,
-a task's closing state and the estimate calibration in Odoo. The Odoo service had no way to receive
+a task's closing state and its Actual Hours. The Odoo service had no way to receive
 a secret such as an API key a module reads from its environment: odoo.service now reads the
 project's .odoo.env (optional), which git ignores. Each case renders a file with an answer set
 and reads it back. CI runs this file once per push (the queue-job-render job).
@@ -125,11 +125,11 @@ def the_release_note_links_an_action_the_way_each_version_routes_it():
 
 
 @case
-def a_closing_write_carries_the_state_from_17_and_actual_hours_up_to_19():
+def a_closing_write_carries_the_state_from_17_and_actual_hours_on_all():
     for major in MAJORS:
         text = skill("odoo-tickets", **version(major))
         assert ('"state": "1_done"' in text) == (major >= 17), major
-        assert ("**Actual Hours go in the closing write**" in text) == (major <= 19), major
+        assert "**Actual Hours go in the closing write**" in text, major
 
 
 @case

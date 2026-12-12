@@ -87,7 +87,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   stopped-service path for exclusive locks, a re-pin and an Odoo core re-pin, T+0/T+60
   invariant checks, release the lock — with the announcement gated on your
   `status_mcp` answer) and **estimate** (effort estimates priced from a calibration table of
-  your own closed tickets, not from gut feel; on 16.0 to 19.0 the anchor price is multiplied by
+  your own closed tickets, not from gut feel; the anchor price is multiplied by
   the coefficient Odoo measures on similar closed tasks from their Actual Hours, and nothing is written back to
   the table; an existing project's `calibration.md` is its own and keeps its rows on an update: drop them by hand
   once their actuals are on the tasks)

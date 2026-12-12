@@ -11,7 +11,7 @@ _envops:
 
 # Generated once, then owned by the project: odools.toml carries a hand-tuned
 # addons_paths list, the estimate calibration table carries the project's own
-# anchors (and, without the coefficient in Odoo, its measured actuals) that must
+# anchors (and, from before the coefficient in Odoo, its measured actuals) that must
 # survive every template update, the deploy-checks local test file
 # tests the project's own invariant_local.py, and .kb/tags.toml is the team's own
 # kb area vocabulary, grown through the project's pull requests.

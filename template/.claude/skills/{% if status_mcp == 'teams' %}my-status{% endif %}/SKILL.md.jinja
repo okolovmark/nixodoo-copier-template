@@ -1,8 +1,7 @@
 {% set v16 = odoo_version == '16.0' %}
 {% set hours = 'planned_hours' if v16 else 'allocated_hours' %}
 {% set open_domain = '["is_closed", "=", false]' if v16 else '["state", "not in", ["1_done", "1_canceled"]]' %}
-{% set ai_estimate = odoo_version != '20.0' %}
-{% set written = (['planned_date_start', 'planned_date_end'] if task_timeline else []) + ['date_deadline', hours] + (['estimate_coefficient'] if ai_estimate else []) %}
+{% set written = (['planned_date_start', 'planned_date_end'] if task_timeline else []) + ['date_deadline', hours] + ['estimate_coefficient'] %}
 {% set written_fields = '`' ~ written | join('` / `') ~ '`' %}
 ---
 name: my-status
@@ -203,19 +202,12 @@ guard (step 8).
      or fill a missing one; never force an **earlier** deadline unless the user
      asks.
 {% endif %}
-{% if ai_estimate %}
    - estimate: a task with no `{{ hours }}`, or one whose scope grew, is priced
      by the `estimate` skill, which writes `{{ hours }}` and its
      `estimate_coefficient` in the same write (a new `{{ hours }}` written alone
      clears the coefficient); the remaining-effort figure of step 4 schedules the
      windows and is never written. `tshirt_estimate` (Size)
      is never written: Odoo computes it from `{{ hours }}`.
-{% else %}
-   - estimate: if a task has no `{{ hours }}`, set it to the computed
-     estimate; if scope was added to an existing task, bump its estimate to
-     match. `tshirt_estimate` (Size) is never written: Odoo computes it from
-     `{{ hours }}`.
-{% endif %}
 7. **Apply + report.** Rebalance-on-scope-growth is durably authorized by the
    user, so when **invoked by the pipeline** write the changes and then report
    the before→after diff (one `write` per task, or batched by
