@@ -43,7 +43,8 @@ CONF="$ENV_DIR/odoo.conf"
 FILESTORE="$ENV_DIR/data/filestore"   # <data_dir>/filestore/<db>, data_dir as wt-start writes it
 INIT_LOG="$ENV_DIR/init.log"
 ODOO_BIN="$ODOO_PROFILE/bin/odoo"
-{% if odoo_version == '20.0' %}
+{# from 19.0 the flag is a boolean: --without-demo=all only warns #}
+{% if odoo_version in ['19.0', '20.0'] %}
 NO_DEMO=(--without-demo)
 {% else %}
 NO_DEMO=(--without-demo=all)

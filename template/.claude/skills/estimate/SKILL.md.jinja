@@ -1,4 +1,4 @@
-{% set ai_estimate = odoo_version == '16.0' -%}
+{% set ai_estimate = odoo_version != '20.0' -%}
 ---
 name: estimate
 description: "Estimate a task's effort calibrated on this project's own closed tickets — gut-feel estimates read as human-dev denominations and run several times over actual in a Claude-assisted flow, so price from the measured anchor table in references/calibration.md {% if ai_estimate %}and apply only the Estimate Coefficient Odoo measures on similar closed tasks (get_estimate_coefficient){% else %}and do not scale the result again{% endif %}. Produces focused hours via three internal estimates (reference match, decomposition, skeptic) reconciled to one number. Use before creating a ticket, when taking work into scope{% if status_mcp == 'teams' %}, when my-status estimates or rebalances{% endif %}, or when asked 'how long will this take'."

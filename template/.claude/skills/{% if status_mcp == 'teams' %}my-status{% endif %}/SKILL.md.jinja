@@ -1,7 +1,7 @@
 {% set v16 = odoo_version == '16.0' %}
 {% set hours = 'planned_hours' if v16 else 'allocated_hours' %}
 {% set open_domain = '["is_closed", "=", false]' if v16 else '["state", "not in", ["1_done", "1_canceled"]]' %}
-{% set ai_estimate = v16 %}
+{% set ai_estimate = odoo_version != '20.0' %}
 {% set written = (['planned_date_start', 'planned_date_end'] if task_timeline else []) + ['date_deadline', hours] + (['estimate_coefficient'] if ai_estimate else []) %}
 {% set written_fields = '`' ~ written | join('` / `') ~ '`' %}
 ---

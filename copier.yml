@@ -39,15 +39,18 @@ project_name:
 
 odoo_version:
   type: str
-  help: Odoo Community version (branch of odoo/odoo); 16.0 and 20.0 only, the branches of okolovmark/nixodoo-addons, where the task, release note and support modules come from
+  help: Odoo Community version (branch of odoo/odoo); 16.0 to 20.0, the branches of okolovmark/nixodoo-addons, where the task, release note and support modules come from
   default: "20.0"
   choices:
     - "16.0"
+    - "17.0"
+    - "18.0"
+    - "19.0"
     - "20.0"
 
 python_version:
   type: str
-  help: Python for the Odoo env (16 needs 3.10; 20 defaults to 3.12 and refuses anything older; it also pins its requirements for 3.13 and 3.14, so the newest interpreter is a fine choice there; pyproject then carries uv overrides for the two pins that ship no wheel for it)
+  help: Python for the Odoo env (16 needs 3.10; 17 to 19 run on 3.10 to 3.14 and default to 3.12; 20 defaults to 3.12 and refuses anything older; 17 to 20 also pin their requirements for 3.13 and 3.14, so the newest interpreter is a fine choice there; pyproject then carries uv overrides for the two pins that ship no wheel for it)
   default: "{% if odoo_version == '16.0' %}3.10{% else %}3.12{% endif %}"
   choices:
     - "3.10"
@@ -81,7 +84,7 @@ odoo_http_port:
 
 odoo_gevent_port:
   type: int
-  help: Longpolling (16) / gevent websocket (20) port
+  help: Longpolling (16) / gevent websocket (17 and later) port
   default: "{{ (odoo_version | replace('.0', '') | int) * 100 + 72 }}"
 
 nginx_port:
@@ -232,16 +235,16 @@ odoo_mcp_profile:
 # Asked before task_timeline, which it answers: the module declares the planned dates.
 use_team_dashboard:
   type: bool
-  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 and 20.0)? Project > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, on 20.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
+  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 to 20.0)? Project > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, from 17.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 to 19.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
   default: false
 
 use_timesheet_systray:
   type: bool
-  help: The Timelog item in the Odoo header (project_timesheet_systray from okolovmark/nixodoo-addons, on top of project_ai_driven and OCA project_timesheet_time_control; branch 16.0, the only version this is asked for)? It starts and stops the timesheet timer of project_timesheet_time_control on the user's open tasks, one running at a time. addons.yaml lists both, project_timesheet_time_control under the OCA project repo on its 16.0 branch in a document of its own, so a project that already lists that repo keeps its entry; a new project's odools.toml gets src/project, an existing one adds it by hand. A user needs an employee in the task's company and Timesheets rights to see the item and start a timer
+  help: The Timelog item in the Odoo header (project_timesheet_systray from okolovmark/nixodoo-addons, on top of project_ai_driven and OCA project_timesheet_time_control; branches 16.0 to 18.0, the only versions this is asked for, as OCA renamed the timer module hr_timesheet_time_control from 19.0 and the Timelog item is not ported onto it)? It starts and stops the timesheet timer of project_timesheet_time_control on the user's open tasks, one running at a time. addons.yaml lists both, project_timesheet_time_control under the OCA project repo on the project's branch in a document of its own, so a project that already lists that repo keeps its entry; a new project's odools.toml gets src/project, an existing one adds it by hand. A user needs an employee in the task's company and Timesheets rights to see the item and start a timer
   default: false
-  when: "{{ odoo_version == '16.0' }}"
+  when: "{{ odoo_version in ['16.0', '17.0', '18.0'] }}"
   # --data sets a skipped question too
-  validator: "{% if use_timesheet_systray and odoo_version != '16.0' %}use_timesheet_systray needs Odoo 16.0{% endif %}"
+  validator: "{% if use_timesheet_systray and odoo_version not in ['16.0', '17.0', '18.0'] %}use_timesheet_systray needs Odoo 16.0, 17.0 or 18.0{% endif %}"
 
 task_timeline:
   type: bool
@@ -441,14 +444,14 @@ dev_odoo_cmd:
   default: "~/{{ dev_nix_profile_rel }}/bin/odoo"
 
 # True where project_team_dashboard makes the Deadline follow the planned end in a project
-# flagged AI-driven: wherever it is installed (16.0 and 20.0).
+# flagged AI-driven: wherever it is installed (16.0 to 20.0).
 team_dashboard_deadline:
   type: bool
   when: false
   default: "{{ use_team_dashboard }}"
 
 # The words after the planned end that date_deadline is kept in sync with: its date part on
-# 16.0 (a Date), all of it on 20.0 (a Datetime).
+# 16.0 (a Date), all of it from 17.0 (a Datetime).
 deadline_of_end:
   type: str
   when: false

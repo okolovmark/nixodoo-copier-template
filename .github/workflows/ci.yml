@@ -249,8 +249,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every project runs the full setup (ADR 0006) on 16.0 or 20.0: the matrix varies what
-        # stays optional. Each needs its addons repo and its production Odoo.
+        # Every project runs the full setup (ADR 0006) on 16.0 to 20.0 (ADR 0010): the matrix varies
+        # what stays optional. Each needs its addons repo and its production Odoo.
         include:
           # every optional answer at its default: no team dashboard and no timeline, no status
           # flow, no Entire, the claude.ai Odoo connector, no backups and no prod or test box
@@ -292,6 +292,27 @@ jobs:
               -d task_timeline=true -d odoo_mcp_server=acme-odoo -d odoo_mcp_profile=default
               -d service_suffix=-16
               -d prod_ssh_host=203.0.113.1 -d 'test_ssh_hosts={test: 203.0.113.2}'
+          # 17.0: the Team Dashboard with its timeline glue and the Timelog timer, both on 17.0 branches
+          - name: dashboard-17
+            args: >-
+              -d project_name=ci-seventeen -d odoo_version=17.0
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
+              -d use_team_dashboard=true -d use_timesheet_systray=true
+          # 18.0 on the oldest interpreter and server (the nixos-25.05 pin), OCA project_timeline
+          # without the dashboard, the Timelog timer
+          - name: py310-18
+            args: >-
+              -d project_name=ci-eighteen -d odoo_version=18.0
+              -d python_version=3.10 -d postgres_version=13
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
+              -d task_timeline=true -d use_timesheet_systray=true
+          # 19.0 on 3.13 (the uv overrides), the Team Dashboard with its glue, Teams status
+          - name: py313-19
+            args: >-
+              -d project_name=ci-nineteen -d odoo_version=19.0
+              -d python_version=3.13 -d postgres_version=18
+              -d custom_repo_pattern=git@github.com:acme/{}.git -d odoo_prod_url=https://odoo.example.com
+              -d use_team_dashboard=true -d status_mcp=teams
           # no ticket prefix: the pipeline-gates mod takes any word-dash-number as a task key
           - name: py314-20
             args: >-

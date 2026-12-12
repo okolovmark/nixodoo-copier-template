@@ -2,10 +2,10 @@
 
 The full inventory behind the summary in [the README](../README.md#what-it-generates).
 
-- **Odoo 16.0 / 20.0** (the two branches of
+- **Odoo 16.0 to 20.0** (the branches of
   [okolovmark/nixodoo-addons](https://github.com/okolovmark/nixodoo-addons)), **Python 3.10–3.14**,
-  **PostgreSQL 13–18** — picked at generation time; both Odoo versions runtime-verified end-to-end
-  (clone → lock → build → `-i base`)
+  **PostgreSQL 13–18** — picked at generation time; 16.0 and 20.0 runtime-verified end-to-end
+  (clone → lock → build → `-i base`), 17.0, 18.0 and 19.0 rendered and flake-checked in CI
 - **The full setup in every project** ([ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)):
   Claude Code and the agent layer, memory in kb, an addons repo of the project's own developed in
   worktree envs only (no main Odoo, nginx or database on a developer machine), tickets in the
@@ -87,7 +87,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   stopped-service path for exclusive locks, a re-pin and an Odoo core re-pin, T+0/T+60
   invariant checks, release the lock — with the announcement gated on your
   `status_mcp` answer) and **estimate** (effort estimates priced from a calibration table of
-  your own closed tickets, not from gut feel; on 16.0 the anchor price is multiplied by
+  your own closed tickets, not from gut feel; on 16.0 to 19.0 the anchor price is multiplied by
   the coefficient Odoo measures on similar closed tasks from their Actual Hours, and nothing is written back to
   the table; an existing project's `calibration.md` is its own and keeps its rows on an update: drop them by hand
   once their actuals are on the tasks)
@@ -117,9 +117,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   (`project_support_request`)
 - Optional (asked during generation): S3 production-backup restore with **native Odoo
   neutralization** (`odoo neutralize` + dev fixups), SSH helpers for prod/test servers, the
-  Team Dashboard (`project_team_dashboard`, plus on 16.0 its glue with OCA project_timeline) with
+  Team Dashboard (`project_team_dashboard`, plus on 16.0 to 19.0 its glue with OCA project_timeline) with
   `use_team_dashboard`, OCA project_timeline's planned dates without it (`task_timeline`), and on
-  16.0 the header Timelog timer (`project_timesheet_systray`, plus OCA
+  16.0 to 18.0 the header Timelog timer (`project_timesheet_systray`, plus OCA
   `project_timesheet_time_control`) with `use_timesheet_systray`
 - `nix flake check` shellchecks every project script
 

@@ -27,7 +27,7 @@ if [ ! -f .env ]; then
     read -r -p "Odoo http port (default: {{ odoo_http_port }}): " http_port
     http_port=${http_port:-{{ odoo_http_port }}}
 
-    read -r -p "Odoo {% if odoo_version == '20.0' %}gevent{% else %}longpolling{% endif %} port (default: {{ odoo_gevent_port }}): " gevent_port
+    read -r -p "Odoo {% if odoo_version != '16.0' %}gevent{% else %}longpolling{% endif %} port (default: {{ odoo_gevent_port }}): " gevent_port
     gevent_port=${gevent_port:-{{ odoo_gevent_port }}}
 
     read -r -p "Nginx port (default: {{ nginx_port }}): " nginx_port
