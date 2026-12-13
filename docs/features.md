@@ -23,7 +23,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
 - **The session browser** (`session-browser`) from the same flake, for the worktree envs:
   `playwright-cli` pinned by `nix/playwright-cli/package-lock.json`, Playwright's
   recording ffmpeg and an ffmpeg for the demo's mp4, installed once per machine; and the demo's voice (`session-browser-voice`: Kokoro v1.0 read by sherpa-onnx), built
-  on the first voiced demo
+  by the first demo recorded, read in every take
 - Pinnable source management: `repos.yaml` (odoo) + `addons.yaml` (OCA/custom addon repos,
   branch- or commit-pinned) with an addons symlink farm builder
 - Generated configs: `.env`, `odoo.conf` (random master password), systemd user units incl.

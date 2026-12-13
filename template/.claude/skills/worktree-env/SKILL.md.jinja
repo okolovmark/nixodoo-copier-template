@@ -1,6 +1,6 @@
 ---
 name: worktree-env
-description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video, a recorded scenario test of the task's UI test cases on a fictional cast (one to three users and a live mailbox, each expected result checked on screen, read aloud with --voice); the env's outgoing mail lands in the machine's Mailpit. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, read the mail a session env sent, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
+description: "Spin up / list / tear down isolated per-session Odoo {{ odoo_version }} dev environments, each backed by a git worktree of the addons repo with its own port, database (own restore of the prod dump), data_dir and systemd service — so many tasks run in parallel without touching each other. There is no main env: every pipeline run (one task, or a block of tasks) runs in one. A session's UI is driven in the env's own headless browser (wt-browser.sh), which also records the demo video, a recorded scenario test of the task's UI test cases on a fictional cast (one to three users and a live mailbox, each expected result checked on screen, read aloud); the env's outgoing mail lands in the machine's Mailpit. A vanilla env (--vanilla) is instead a fresh database of Odoo's own addons only, with the modules named, to see how standard Odoo behaves. Used by the pipeline skill and standalone. Use when asked to start/stop an isolated env, work on a task in parallel, run something against a throwaway Odoo, look at or click through a session env's UI, read the mail a session env sent, or make a clean / basic / vanilla Odoo without customizations with some modules installed."
 argument-hint: "[start|stop|list] [slug]"
 ---
 
@@ -270,10 +270,10 @@ bash "$B" <slug> close
 A demo is a recorded scenario test: a scripted black-box run of the task's UI test cases on a
 fictional cast, each step's expected result checked where the user sees it.
 
-`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--voice] [--append]` runs
+`wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]` runs
 the scenario with its data, `<scenario>.json` beside it, and writes
 `.worktrees/_env/<slug>/browser/<KEY>_demo.mp4` (H.264, 25 fps). It prints `VIDEO:`,
-`FRAME:`, `DURATION:`, `SIZE:`, `VOICE:` with `--voice`, and `SHEET:` (`<KEY>_demo.png`,
+`FRAME:`, `DURATION:`, `SIZE:`, `VOICE:`, and `SHEET:` (`<KEY>_demo.png`,
 nine frames across the video in one image: Read it to check the take), and a `WARNING:`
 past 300 s (the target is 5 minutes).
 
@@ -316,7 +316,8 @@ past 300 s (the target is 5 minutes).
   the session's Mailpit filtered to the cast's mail (its tag, `to:<slug>.demo.invalid`), brought up
   to date at each step; the session's earlier mail to the cast is deleted before a take (only
   with the session's tag).
-- **The voice** (`--voice`; silent without it): Kokoro v1.0, voice af_bella, through
+- **The voice**, in every take (a demo is never silent; `--voice` is taken and changes nothing):
+  Kokoro v1.0, voice af_bella, through
   sherpa-onnx, the template flake's `session-browser-voice`, which record builds the first
   time from the template version the project is on (about 370 MB, kept at
   `~/.local/state/wt-browser/session-browser-voice`). It reads the title; the program's why
@@ -353,7 +354,7 @@ past 300 s (the target is 5 minutes).
   the take, so it is readable by its owner alone, as is every file the take writes.
 - **`--append`** adds a part to the end of `<KEY>_demo.mp4` (another scenario and data, the
   same program): it carries on the checks so far (`<KEY>_demo.state.json`). Parts of two
-  sizes make a 1920x1080 file; a silent part next to a voiced one gets silence.
+  sizes make a 1920x1080 file; a part with nothing read gets silence.
 - **Mail**: a scenario that opens the mailbox, or shows its pane, needs the env's mail in
   Mailpit (below, "Mail") and exits 5 while Mailpit does not answer. Only mail sent since
   the take started counts. A message the mail queue sends arrives within a minute or two

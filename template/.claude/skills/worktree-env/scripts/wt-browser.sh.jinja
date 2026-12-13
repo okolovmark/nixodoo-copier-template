@@ -22,7 +22,7 @@
 #   - record, below.
 #
 # Usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...>
-#        wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--voice] [--append]
+#        wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x open
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x snapshot
 #   wt-browser.sh {{ ticket_prefix | lower }}-1234-x --as phone open --mobile
@@ -35,9 +35,10 @@
 # The cast on screen sets the frame (wt-demo.py): one user 1280x720; two panes side by side
 # at 1920x1080 (two users, or a user and the live mailbox); the 2x2 grid at 1920x1080 for
 # three users, or two and the mailbox. Contact and identity fields are blurred by name
-# (demo-blur-fields.txt, and the project's .claude/demo-blur-fields.txt). --voice reads the
+# (demo-blur-fields.txt, and the project's .claude/demo-blur-fields.txt). Every take reads the
 # cards and the captions aloud (Kokoro, the template's session-browser-voice, built the first
-# time). It prints VIDEO / FRAME / DURATION / SIZE, and SHEET, nine frames across the video in
+# time); --voice is taken and changes nothing. Only the template's own tests record without it
+# (WT_DEMO_NO_VOICE=1): a demo is never silent. It prints VIDEO / FRAME / DURATION / SIZE, and SHEET, nine frames across the video in
 # one image (<KEY>_demo.png), and warns past 300 s. A take whose check failed, or that broke
 # off, is kept as <KEY>_demo.failed.mp4 (FAILED_VIDEO). --append adds the recording to the end
 # of the <KEY>_demo.mp4 already there, the program and the checks carried on
@@ -51,7 +52,7 @@
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 
-USAGE="usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...> | record <scenario.js> <KEY> [--voice] [--append]"
+USAGE="usage: wt-browser.sh <slug> [--as <label>] <playwright-cli command...> | record <scenario.js> <KEY> [--append]"
 refuse() { echo "ERROR: $*" >&2; exit 2; }
 unavailable() {
     echo "ERROR: $1" >&2
@@ -240,14 +241,15 @@ case "$COMMAND" in
     *)  exec "$PW_CLI" -s="$SESSION" "$@" ;;
 esac
 
-# --- record <scenario.js> <KEY> [--voice] [--append] ---
-RECORD_USAGE="usage: wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--voice] [--append]"
-SCENARIO="" KEY="" APPEND="" VOICE=""
+# --- record <scenario.js> <KEY> [--append] ---
+RECORD_USAGE="usage: wt-browser.sh <slug> [--as <label>] record <scenario.js> <KEY> [--append]"
+SCENARIO="" KEY="" APPEND="" VOICE=1
+[ -z "${WT_DEMO_NO_VOICE:-}" ] || VOICE=""
 set -- ${REST[@]+"${REST[@]}"}
 while [ $# -gt 0 ]; do
     case "$1" in
         --append) APPEND=1 ;;
-        --voice) VOICE=1 ;;
+        --voice) ;;
         --with|--with=*)
             refuse "--with is gone: the demo's cast puts every user on screen and record logs each one in (\"cast\" in the demo's data, <scenario>.json)" ;;
         -*) refuse "unknown option $1; $RECORD_USAGE" ;;

@@ -2885,8 +2885,9 @@ def browser_project(root, cli=True, chrome=True, recorder=True, converter=True, 
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         path.chmod(0o755)
+    # every take is voiced; these tests record without it unless a test takes the variable out
     env = {"HOME": str(root), "WT_TEST_PROJECT_DIR": str(root), "PATH": str(tools), "WT_STUB_ROOT": str(root),
-           "WT_CHROME": str(root / "chrome")}
+           "WT_CHROME": str(root / "chrome"), "WT_DEMO_NO_VOICE": "1"}
     return ["bash", str(scripts / "wt-browser.sh")], env
 
 
@@ -3408,13 +3409,15 @@ def voice_builds_the_voice_package_once_and_lays_the_clips_under_the_cut_take():
             (root / "tools" / name).symlink_to(shutil.which(name))
         (root / ".copier-answers.yml").write_text("_commit: v0.136.0\n_src_path: gh:okolovmark/nixodoo-copier-template\n")
         env = {**env, "PYTHON": sys.executable}
+        del env["WT_DEMO_NO_VOICE"]
         browser_dir = root / ".worktrees/_env/x/browser"
         # the take the stub returns: two clips, the second after a wait of 2.5 s the video loses
         state = json.dumps({"program": None, "results": [], "voice": {
             "cuts": [[1000, 1500], [4000, 6500]],
             "clips": [{"file": str(browser_dir / "PROJ-1_demo.voice/001.wav"), "at": 1500},
                       {"file": str(browser_dir / "PROJ-1_demo.voice/002.wav"), "at": 6500}]}})
-        proc = record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1", "--voice")
+        # no flag asks for it: every take is voiced
+        proc = record(root, {**env, "STUB_STATE": state}, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 0, proc.stdout + proc.stderr
         link = root / ".local/state/wt-browser/session-browser-voice"
         # built from the template version the project is on, kept at its link
@@ -3433,7 +3436,8 @@ def voice_builds_the_voice_package_once_and_lays_the_clips_under_the_cut_take():
         assert "adelay=1000:all=1" in graph and "adelay=3500:all=1" in graph and "amix=inputs=2" in graph, graph
         assert ["-map", "[a]"] == convert[convert.index("[a]") - 1:convert.index("[a]") + 1] and "-an" not in convert, convert
         assert "VOICE: Kokoro af_bella" in proc.stdout, proc.stdout
-        # the next take builds nothing; a template update builds again
+        # the next take builds nothing (--voice is taken and changes nothing); a template update builds
+        # again
         assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice").returncode == 0
         assert len((root / "nix.builds").read_text().split()) == 1
         (root / ".copier-answers.yml").write_text("_commit: v0.137.0\n")
@@ -3443,15 +3447,17 @@ def voice_builds_the_voice_package_once_and_lays_the_clips_under_the_cut_take():
         (root / ".copier-answers.yml").write_text("_commit: v0.137.0-3-gabc1234\n")
         assert record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice").returncode == 0
         assert (root / "nix.builds").read_text().split()[-1] == "github:okolovmark/nixodoo-copier-template#session-browser-voice"
-        # without --voice nothing is built and the video is silent
+        # only the tool's own tests record without it: nothing is built and the video is silent
         builds = (root / "nix.builds").read_text()
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
+        proc = record(root, {**env, "WT_DEMO_NO_VOICE": "1"}, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 0 and (root / "nix.builds").read_text() == builds, proc.stderr
         assert given_env(root)["voice"] is None and "-an" in ffmpeg_calls(root)[-2], ffmpeg_calls(root)[-2]
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root)
-        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1", "--voice")
+        del env["WT_DEMO_NO_VOICE"]
+        # a take that cannot have its voice does not run silent: the tool cannot run here
+        proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 5 and "nix is not on PATH" in proc.stderr, proc.stderr
 
 
