@@ -16,7 +16,7 @@
 // filling a free quadrant). A card or a caption spans the whole frame, drawn on each pane with
 // its share of it.
 //
-// The voice (record --voice): every line it reads is made first, the wait cut out of the video
+// The voice (every take): every line it reads is made first, the wait cut out of the video
 // afterwards, then the clip laid under the moment the line shows.
 async (page, env) => {
   // Single quotes only: it goes inside style="...".

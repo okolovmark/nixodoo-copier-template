@@ -905,7 +905,7 @@ a demo" and "Mail".
 | Cast | one member per role the test cases name, with a made-up name and that role's groups; an admin-settings case gets a member with the settings group. Never a real user, never admin. Role not named in the test case: ask the user, never guess |
 | Panes | from the cast on screen: one user 1280x720; two side by side; three, or two and the live mailbox (`"mailbox": true`), in the 2x2 grid. More: `--append` parts |
 | Captions | English, non-technical, at the bottom of the frame (`demo.step`, `demo.caption`); a callout on the element a step is about (`demo.callout`); the cursor shows by itself |
-| Voice | `--voice`, when the user wants it: the title, the program, the captions and the closing cards read aloud |
+| Voice | always: the title, the program, the captions and the closing cards read aloud |
 | Left in frame | the "This database is neutralized." banner, placeholder app icons |
 | Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 or 1920x1080; target under 5 min |
 | Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, data, sheet, snapshots, a failed take): they go with the env |
@@ -936,7 +936,7 @@ Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` and `demo-scenario.j
 
 ```bash
 B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
-bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY> [--voice]
+bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY>
 # another part (more than three users), added to the same file:
 bash "$B" <slug> record <part2.js> <TASK-KEY> --append
 ```

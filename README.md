@@ -33,7 +33,7 @@ with, node, gh, pre-commit, ccze and entire. Each is also a package of its own, 
 copy of a tool you already have (the generated README, Tools). The browser the worktree envs'
 `wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it, with
 Mailpit, the mailbox every session env on the machine sends its mail to; the demo's voice,
-`session-browser-voice`, is built by the first voiced demo.
+`session-browser-voice`, is built by the first demo recorded.
 Claude Code, which keeps itself current, comes from
 [Anthropic's installer](https://code.claude.com/docs/en/setup).
 Starting from nothing:

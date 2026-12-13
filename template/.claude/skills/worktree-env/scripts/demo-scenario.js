@@ -1,4 +1,4 @@
-// Reference demo scenario for `wt-browser.sh <slug> record <scenario.js> <KEY> [--voice]`. Copy
+// Reference demo scenario for `wt-browser.sh <slug> record <scenario.js> <KEY>`. Copy
 // it and demo-scenario.json, its data, to .worktrees/_env/<slug>/browser/<KEY>_demo.js and
 // <KEY>_demo.json, and replace the data and the steps.
 //
@@ -25,8 +25,8 @@
 // - Locators are the ones the validation run used (roles, titles, labels; `generate-locator`
 //   prints one for a snapshot ref). Wait for what the next step reads, not for a timeout.
 // - The data's texts and the captions are plain English for the people who asked for the
-//   change: what they see and why it matters, no model, field or module names. With --voice
-//   the voice reads the title, the program, each caption and the summary: a caption whose
+//   change: what they see and why it matters, no model, field or module names. The
+//   voice reads the title, the program, each caption and the summary: a caption whose
 //   words it gets wrong carries { say: '...' }.
 async (page, demo) => {
   await page.getByTitle('Home Menu').waitFor();
