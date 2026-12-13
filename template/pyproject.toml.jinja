@@ -34,7 +34,7 @@ dependencies = [
     # Nothing else holds it back (gevent and zope.* only need some setuptools).
     "setuptools<81",
 {% endif %}
-{% if odoo_version == '20.0' %}
+{% if odoo_version in ['19.0', '20.0'] %}
 
     # OCA queue_job lists it in its external_dependencies from 19.0 on (its migrations
     # import it): without it Odoo refuses to install queue_job.

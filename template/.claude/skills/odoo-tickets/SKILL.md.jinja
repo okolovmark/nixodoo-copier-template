@@ -1,9 +1,8 @@
 {% set hours = 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' %}
 {% set deadline_type = 'date' if odoo_version == '16.0' else 'datetime' %}
-{% set ai_estimate = odoo_version == '16.0' %}
-{% set actual = ', "actual_hours": <focused hours>' if ai_estimate else '' %}
-{% set done = ', "state": "1_done"' if odoo_version == '20.0' else '' %}
-{% set canceled = ', "state": "1_canceled"' if odoo_version == '20.0' else '' %}
+{% set actual = ', "actual_hours": <focused hours>' %}
+{% set done = ', "state": "1_done"' if odoo_version != '16.0' else '' %}
+{% set canceled = ', "state": "1_canceled"' if odoo_version != '16.0' else '' %}
 ---
 name: odoo-tickets
 description: "How to create, read, update and close prod Odoo tasks over the {% if odoo_mcp_server %}`{{ odoo_mcp_server }}` MCP server (local, your own account){% else %}Odoo connector (claude.ai, your own account){% endif %}: field conventions, internal notes, checklist, test cases, pull request records and the resolution a task closes with, attachments (incl. every prod shell / bulk-data script you run), stage moves, start-work flow, handover note, revising title and description before Delivered. Use when creating a ticket, handing a ticket to someone else, taking a ticket into work ('let's start {{ ticket_prefix }}-xxx'), posting progress notes, marking test cases, attaching a script you ran against prod, or closing tickets. Single source of truth for prod task plumbing — pipeline and the memory mirror reference it."
@@ -77,8 +76,8 @@ fields `["id", "name", "stage_id", "user_ids"]`. From a URL, take `id=<n>`.
 
 `project.task` `brief` (`project_ai_driven` 16.0.2.14.0 or later) is the whole task as Markdown in
 one read, computed for you: `read` `project.task` `[<id>]` `["brief"]`. In order: the header (key,
-title, project, stage and since when, type, estimate{% if ai_estimate %}, size and Estimate Coefficient{% else %} and size{% endif %}, priority, planned window, deadline,
-{% if ai_estimate %}Actual Hours, timesheet hours{% else %}hours spent{% endif %}, assignees, UAT users where the field exists, author, Resolution, modules on a task of
+title, project, stage and since when, type, estimate, size and Estimate Coefficient, priority, planned window, deadline,
+Actual Hours, timesheet hours, assignees, UAT users where the field exists, author, Resolution, modules on a task of
 the project that develops this Odoo, tags, the form link), related tasks (parent,
 sub-tasks, blocked by, blocking), pull requests, description, question rows, solution, checklist with
 its progress, test cases with their results, sessions, the last 10 internal notes and the
@@ -113,10 +112,8 @@ writes that follow need no second read.
 | `task_type` | **Always set on create**: the field has no default. Honest pick: `bug` (broken behavior) / `feature` (net-new) / `improvement` (enhance existing) / `investigation` / `technical_debt` / `support` / `milestone`. Required before the task enters a stage of the type and estimate rule (under this table). |
 | `tag_ids` | **Always set.** `[[6, 0, [ids]]]` on create. ≥1 **area** tag + a **feature/topic** tag for any multi-ticket effort so siblings group. Reuse existing tags — never a near-duplicate. See [Tags](#tags-projecttags). |
 | `{{ hours }}` | The estimate, in hours: take it from the **`estimate` skill** and write it here. Above zero before the task enters a stage of the type and estimate rule (under this table). `tshirt_estimate` (Size) is never written: Odoo computes it from these hours (≤2h `xs`, ≤6h `s`, ≤12h `m`, ≤32h `l`, ≤60h `xl`, above that `xxl`; no hours → empty) and ignores a value sent for it. |
-{% if ai_estimate %}
 | `estimate_coefficient` | Written with `{{ hours }}`, in the same write, by the `estimate` skill: the written hours / the anchor price they came from. A write that changes `{{ hours }}` without it empties it (the same value keeps it): an estimate not priced from the anchors (a number someone gives, a hand edit of the Estimate) has none, and the coefficient's median skips the task. A re-estimate writes both again. Not on the form. |
 | `actual_hours` | Never on create. The focused hours the task took to done, waits excluded (the `estimate` skill's Calibration loop), written in the closing write. Above zero before the task enters a stage of the Actual Hours rule (under this table); never negative. |
-{% endif %}
 | `priority_level` | `"4"` Highest … `"0"` Lowest; default `"1"`. |
 {% if task_timeline %}
 | **Planned Dates** — `planned_date_start` / `planned_date_end` (both `datetime`) | The scheduled work window: drives the Gantt, team dashboard and overdue colouring, and `planned_date_end` is the **deadline** the dashboard shows. Set both for any task in progress / with a planned slot (`"YYYY-MM-DD HH:MM:SS"`, in UTC: pick the hour in the user's time zone; day-level granularity is enough). |
@@ -138,14 +135,12 @@ project lists under "Stages Requiring a Type and an Estimate" only with a `task_
 `{{ hours }}` above zero. It is checked on a create into such a stage, on a change of
 stage and on a change of project that moves the stage; a write that fails it is refused.
 A task in a stage outside that list may have neither.
-{% if ai_estimate %}
 
 **The Actual Hours rule.** In a project flagged AI-driven, a task enters a stage the
 project lists under "Stages Requiring Actual Hours" only with `actual_hours` above zero:
 timesheet hours do not count. Checked at the same moments as the type and estimate rule;
 a task already in the stage keeps every other edit, and clearing its `actual_hours` there
 is allowed.
-{% endif %}
 
 Tabs on the form map to: Description → `description`, Technical Solution →
 question rows `project.task.question` (`question_ids`) above `solution` (Html),
@@ -435,8 +430,7 @@ write `child_ids` from the parent):
 ```
 create(model="project.task", values={"name": "<slice>", "parent_id": <current_id>,
   "project_id": <proj>, "user_ids": [[6, 0, [<uid>]]], "task_type": "...",
-  "tag_ids": [[6, 0, [<ids>]]], "{{ hours }}": <n>,{% if ai_estimate %} "estimate_coefficient": <k>,{% endif %}
-
+  "tag_ids": [[6, 0, [<ids>]]], "{{ hours }}": <n>, "estimate_coefficient": <k>,
   "description": "<full copy>"}, context=<quiet>)
 ```
 {% if task_timeline %}
@@ -606,7 +600,7 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
   1. `write {"stage_id": <Development>}` (`<quiet>` + `tracking_disable`);
      before it the task has a `task_type` and `{{ hours }}` above zero (`read` both),
      or this same write sets the missing one (`task_type`: the honest pick,
-     `{{ hours }}`: the `estimate` skill{% if ai_estimate %}, with its `estimate_coefficient`{% endif %}). A stage under
+     `{{ hours }}`: the `estimate` skill, with its `estimate_coefficient`). A stage under
      [the type and estimate rule](#creating-a-task--field-conventions) refuses the
      move without both;
   2. assign the owner if not yet assigned (`user_ids`, `<quiet>`);
@@ -663,7 +657,7 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
      - A kb without the `context` command: say so in one line and go on.
   Stage-move + {% if task_timeline %}Planned Dates{% else %}deadline{% endif %} + rebalance + sent status are a mandatory set;
   don't do one without the others.
-{% if odoo_version == '20.0' %}
+{% if odoo_version != '16.0' %}
 - **A closing write carries `state`.** From Odoo 17 a task is closed by its `state`
   (`1_done`, `1_canceled`) alone: a move into Delivered or Canceled keeps it
   "In Progress", so the task stays open in Odoo's lists and in `kb sync odoo`.
@@ -672,12 +666,10 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
   to what the work found, then the closing write (`<quiet>` + `tracking_disable`).
   Before closing a task that ran prod shell / bulk-data scripts, confirm each is
   attached (see Attachments){% if prod_ssh_host %}, or recorded in the scripts repo for a ticket script{% endif %}.
-{% if ai_estimate %}
   - **Actual Hours go in the closing write**, in every case below: the focused hours
     the `estimate` skill's Calibration loop counts. A stage under
     [the Actual Hours rule](#creating-a-task--field-conventions) refuses the move
     without them.
-{% endif %}
   - **With a pull request** → `{"stage_id": <Delivered>{{ done }}{{ actual }}}`. Its link went into `pr_uri`
     when the pull request was opened; a pull request missing from the task's
     `pull_request_ids` gets its link written first. The closing rule sets `resolution`
@@ -702,8 +694,8 @@ Delivered write (revising earlier, once the real problem is clear, is fine):
   `Progress` note.
 - **Close as no longer relevant** → `{"stage_id": <Canceled>{{ canceled }}}` (`<quiet>` +
   `tracking_disable`). Where the project lists that stage under "Stages Requiring a
-  Resolution", the same write carries `"resolution": "no_change"`{% if ai_estimate %}; where it lists it
-  under "Stages Requiring Actual Hours", `"actual_hours": <focused hours so far>`{% endif %}.
+  Resolution", the same write carries `"resolution": "no_change"`; where it lists it
+  under "Stages Requiring Actual Hours", `"actual_hours": <focused hours so far>`.
 - Stage rights: assignors/PM/assignees only — your own account needs one of
   those roles on the task's project to move it.
 

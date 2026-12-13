@@ -200,7 +200,7 @@ limit_request = 10000
 limit_time_cpu = 1200
 limit_time_real = 2400
 limit_time_real_cron = -1
-{% if odoo_version == '20.0' %}gevent_port{% else %}longpolling_port{% endif %} = $((PORT + 1000))
+{% if odoo_version != '16.0' %}gevent_port{% else %}longpolling_port{% endif %} = $((PORT + 1000))
 max_cron_threads = 1
 proxy_mode = False
 smtp_port = ${WT_MAILPIT_SMTP##*:}

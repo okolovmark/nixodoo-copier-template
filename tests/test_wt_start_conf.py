@@ -106,6 +106,9 @@ def queue_job_is_a_server_wide_module():
 @case
 def port_name_follows_the_major():
     for major, key, other in (("16", "longpolling_port", "gevent_port"),
+                              ("17", "gevent_port", "longpolling_port"),
+                              ("18", "gevent_port", "longpolling_port"),
+                              ("19", "gevent_port", "longpolling_port"),
                               ("20", "gevent_port", "longpolling_port")):
         c = conf(render(odoo_version=f"{major}.0", odoo_major=major))
         assert c.get(key) == "$((PORT + 1000))", (major, c)
@@ -1264,7 +1267,7 @@ def a_test_file_run_loads_the_browser_origin_shim_and_stays_uncounted():
 
 @case
 def the_browser_origin_shim_is_generated_for_odoo_16_alone():
-    for version in ("16.0", "20.0"):
+    for version in ("16.0", "17.0", "18.0", "19.0", "20.0"):
         text = render_script(TEST_SRC, odoo_version=version, odoo_major=version.removesuffix(".0"))
         is_16 = version == "16.0"
         assert ("wt_test_browser_origin" in text, "test-addons" in text) == (is_16,) * 2, version
@@ -1376,7 +1379,7 @@ def a_test_run_skips_the_xml_dev_mode_and_any_other_run_keeps_it():
 
 @case
 def every_line_of_the_block_is_one_option_or_a_section():
-    for answers in ({}, {"odoo_version": "20.0", "odoo_major": "20"}):
+    for answers in ({}, *({"odoo_version": f"{major}.0", "odoo_major": major} for major in ("17", "18", "19", "20"))):
         block = re.search(r'<<EOF\n(.*?)\nEOF\n', render(**answers), re.S).group(1).splitlines()
         assert block[0] == "[options]", block[0]
         assert all(re.fullmatch(r"[a-z_]+ = \S.*|\[[a-z_]+\]|", line) for line in block[1:]), (answers, block)
@@ -2574,9 +2577,10 @@ def a_new_vanilla_db_gets_base_then_the_country_then_the_modules_then_neutralize
 
 
 @case
-def odoo_20_takes_the_bare_without_demo_flag():
+def odoo_19_and_20_take_the_bare_without_demo_flag():
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    for major, flag in (("16", "--without-demo=all"), ("20", "--without-demo")):
+    for major, flag in (("16", "--without-demo=all"), ("17", "--without-demo=all"), ("18", "--without-demo=all"),
+                        ("19", "--without-demo"), ("20", "--without-demo")):
         text = env.from_string(INIT_SRC.read_text()).render(**{
             **BASE, "odoo_version": f"{major}.0", "odoo_major": major, "project_dir_var": "P", "project_name": "p",
             "custom_repo_name": "acme-addons", "nix_profile_rel": ".nix-profile", "dev_nix_profile_rel": ".nix-profile"})

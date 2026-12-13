@@ -91,7 +91,7 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   [Entire and git auto-gc](../template/README.md.jinja).
 - A worktree session's `odoo.conf` is written by `wt-start.sh`, not by `create-odoo-config`,
   so it follows the answers on its own: `queue_job` in `server_wide_modules` and its channels,
-  `gevent_port` on Odoo 20 (`longpolling_port` on 16), the database role
+  `gevent_port` from Odoo 17 (`longpolling_port` on 16), the database role
   from `db_user` / `db_password`. Reports read the `report.url` system parameter, not any
   config option, so `wt-start` pins it to the session's own `http://127.0.0.1:<port>`; without
   it a session on a restored production dump renders reports against the dump's

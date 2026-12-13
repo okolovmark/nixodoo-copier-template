@@ -61,21 +61,28 @@ raised with the user before any custom code is written.
 | Avatar | image field `class="oe_avatar"`, `many2one_avatar_user` |
 | Deadline colour | `remaining_days` |
 | Card grid | kanban: `oe_kanban_global_click`, `o_kanban_record_top/_headings/_title/_body/_bottom`, `oe_kanban_bottom_left/_right` |
-| Row colouring | `decoration-*` on `<{% if odoo_version == '16.0' %}tree{% else %}list{% endif %}>`; `optional="show"`, `widget="handle"`, `sum="..."` |
+| Row colouring | `decoration-*` on `<{% if odoo_version in ['16.0', '17.0'] %}tree{% else %}list{% endif %}>`; `optional="show"`, `widget="handle"`, `sum="..."` |
 | Charts | graph and pivot views in an action |
 
 ## Bootstrap in this Odoo
 
-{% if odoo_version == '16.0' %}
+{% if odoo_version in ['16.0', '17.0'] %}
 - Bootstrap **5.1.3** (banner of `src/odoo/addons/web/static/lib/bootstrap/scss/bootstrap.scss`).
+{% else %}
+- Bootstrap **5.3.3** (banner in `src/odoo/addons/web/static/lib/bootstrap/scss/mixins/_banner.scss`).
+{% endif %}
+{% if odoo_version in ['16.0', '17.0', '18.0'] %}
 - Grid classes keep the stock breakpoints (`col-xxl-*` from 1400px). Odoo's
   own form CSS and the JS screen size (`ui` service) use a separate map,
   `$o-extra-grid-breakpoints` in `web/static/src/scss/primary_variables.scss`:
   `vsm` 475px added, `xxl` 1534px.
+{% else %}
+- Stock breakpoints, `xxl` 1400px.
+{% endif %}
+{% if odoo_version in ['16.0', '17.0'] %}
 - No `fw-semibold` (5.2+): `fw-bold` or `fw-bolder`.
 {% else %}
-- Bootstrap **5.3.3** (banner in `src/odoo/addons/web/static/lib/bootstrap/scss/mixins/_banner.scss`).
-- Stock breakpoints, `xxl` 1400px. `fw-semibold` exists.
+- `fw-semibold` exists.
 {% endif %}
 - Odoo adds utilities in `web/static/src/scss/utilities_custom.scss`, among
   them `rounded-top/-end/-bottom/-start`, `cursor-pointer`, `min-w-0`,

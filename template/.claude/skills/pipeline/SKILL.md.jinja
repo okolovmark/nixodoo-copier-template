@@ -1,7 +1,6 @@
 {% set hours = 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' %}
-{% set ai_estimate = odoo_version == '16.0' %}
-{% set actual = ', "actual_hours": <focused hours>' if ai_estimate else '' %}
-{% set done = ', "state": "1_done"' if odoo_version == '20.0' else '' %}
+{% set actual = ', "actual_hours": <focused hours>' %}
+{% set done = ', "state": "1_done"' if odoo_version != '16.0' else '' %}
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
 ---
 name: pipeline
@@ -590,7 +589,7 @@ Report "Hand-off: child <name> for <TASK-KEYS> (card shown / started)".
    mother's part: the grill, the ticket, the brief, the children.
 3. On each group's kb task, `kb append <id> "mother <session id>: <h>h; child <session id> for <TASK-KEYS>"`:
    the mother's focused hours, split over the groups by their tickets' anchor prices (Phase 7
-   Step 1){% if ai_estimate %}; the child adds them to its tickets' actual hours{% endif %}.
+   Step 1); the child adds them to its tickets' actual hours.
 4. The open threads of its own part, asked as Phase 7 Step 2 asks, then its session record
    (`kb session close`, in Phase 7 Step 3's shape): the grill, the ticket, the brief, the
    children.
@@ -1136,11 +1135,11 @@ ported to yet) skips this step.
 - **Pipeline succeeded + PR merged** → `kb done <WIP_ID> "PR <url> merged"`, and close
   the ticket per `odoo-tickets`: revise its title and description to what the run
   found (*Revise title and description before Delivered*; the user confirms the
-  draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`.{% if ai_estimate %} `actual_hours` is the run's
+  draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`. `actual_hours` is the run's
   focused hours, the mother's share (on the group's kb task, `kb show <WIP_ID>`) and this session's
   together, overlaps counted once, waits excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
   `estimate_coefficient`, or `{{ hours }}` where the coefficient is empty; `estimate` →
-  Calibration loop).{% endif %} No `pr_uri` write here: Phase 6
+  Calibration loop). No `pr_uri` write here: Phase 6
   recorded the pull request on the task, and the closing rule sets Resolution `code`
   for a task that has one. A task of the block that ends without a pull request closes
   with its `resolution` (`odoo-tickets` → Lifecycle)

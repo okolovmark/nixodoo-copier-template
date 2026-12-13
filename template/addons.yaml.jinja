@@ -18,7 +18,7 @@ ENV:
 queue:
   - "queue_job"
 {# queue_job_cron is not ported to 19.0 and 20.0: there it is 18.0, installable False #}
-{% if odoo_version == '16.0' %}
+{% if odoo_version in ['16.0', '17.0', '18.0'] %}
   - "queue_job_cron"
 {% endif %}
 # web:
@@ -39,7 +39,7 @@ project:
 
 ---
 # Release notes, AI-driven tasks, project member access, the Support item and the modules
-# built on them; the repo has branches 16.0 and 20.0 only.
+# built on them; the repo has branches 16.0 to 20.0.
 ENV:
   DEFAULT_REPO_PATTERN: "https://github.com/okolovmark/{}.git"
   ODOO_VERSION: "{{ odoo_version }}"
@@ -51,7 +51,7 @@ nixodoo-addons:
 {% if use_team_dashboard %}
   - "project_team_dashboard"
 {# the glue has no 20.0 version: OCA project_timeline has none #}
-{% if odoo_version == '16.0' %}
+{% if odoo_version != '20.0' %}
   # installs itself where OCA project_timeline is installed too, else stays out
   - "project_team_dashboard_timeline"
 {% endif %}

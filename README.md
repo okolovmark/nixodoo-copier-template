@@ -46,10 +46,11 @@ sudo systemctl restart nix-daemon
 
 ## What it generates
 
-- **Odoo 16.0 or 20.0**, the two branches of
+- **Odoo 16.0 to 20.0**, the branches of
   [okolovmark/nixodoo-addons](https://github.com/okolovmark/nixodoo-addons) where the task, release
   note and support modules come from, on Python 3.10 to 3.14 and PostgreSQL 13 to 18, chosen at
-  generation time and verified end to end for both.
+  generation time; 16.0 and 20.0 are verified end to end, 17.0, 18.0 and 19.0 are rendered and
+  flake-checked in CI.
 - **Three toolchains** as flake packages: `dev-server`, `test-server`, `prod-server`, the first two
   wrapping `odoo` and the Postgres client tools against this project's cluster; `prod-server`
   carries Odoo alone - no proxy, no database client.
@@ -69,7 +70,7 @@ sudo systemctl restart nix-daemon
   AI-driven task stack with task keys, release notes, the Support item, project member access,
   decision records in Odoo, and OCA `queue_job`.
 - **Optional extras**, each behind a question: the Team Dashboard (or OCA `project_timeline`), the
-  Timelog timer on 16.0, status posting to Teams, Entire session recording, a local Odoo MCP
+  Timelog timer on 16.0 to 18.0, status posting to Teams, Entire session recording, a local Odoo MCP
   server, S3 backup restore with native neutralization, SSH helpers for the prod and test boxes.
 
 The full inventory, including every skill and agent, is in [docs/features.md](docs/features.md).
@@ -81,7 +82,7 @@ These are the ones worth a thought:
 
 | Question | Default | Why you might change it |
 | --- | --- | --- |
-| `odoo_version` | `20.0` | `16.0` or `20.0`; everything else follows from it |
+| `odoo_version` | `20.0` | `16.0` to `20.0`; everything else follows from it |
 | `custom_repo_pattern` / `custom_repo_name` | required / `<project_name>-addons` | your own addons repo, which every project has |
 | `scripts_repo` | `<owner of the addons repo>/<project_name>-scripts` | the private repo of the ticket scripts and their run records, cloned into `scripts/` |
 | `odoo_prod_url` | required | the production Odoo the tickets and decision records live in |
