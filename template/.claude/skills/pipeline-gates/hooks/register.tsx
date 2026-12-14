@@ -3,7 +3,6 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { BlockTask, Gate, GateName, Run, TaskState } from '../types'
 import {
-  bashCodeWrites,
   ASK_CONFIRM,
   ASK_HEADER,
   ASK_MECHANICAL,
@@ -17,6 +16,7 @@ import {
   addTasks,
   addressOf,
   askedNote,
+  bashCodeWrites,
   blockLine,
   bump,
   carriesDevelopment,
@@ -622,8 +622,11 @@ export const register: Register = on => {
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     const isPr = command !== '' && isPrCreate(command)
     const isDev = tool === 'Agent' && input.subagent_type === 'dev'
-    // code a Bash command writes counts as an edit of it
-    const bashWrites = command === '' ? [] : bashCodeWrites(command, await $.session.root())
+    // code a shell command writes counts as an edit of it; a subagent's shell starts at the root each call,
+    // the session's where its last cd left it
+    const shell = (tool === 'Bash' || tool === 'Monitor') && typeof input.command === 'string' ? input.command : ''
+    const start = shell === '' ? '' : agentId === undefined ? await $.session.cwd() : await $.session.root()
+    const bashWrites = shell === '' ? [] : bashCodeWrites(shell, start)
     const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
     const isWorktreeEdit = editedPath !== null
     const editing = path !== null && isCodeEdit(path) ? `editing ${path}` : `editing ${editedPath} through Bash`

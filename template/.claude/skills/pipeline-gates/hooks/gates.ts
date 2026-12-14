@@ -264,7 +264,8 @@ function scanShell(src: string, start = 0, isNested = false): { commands: ShellC
       // a redirection (2>&1, &>log, <<<text): a file descriptor before it is no word either
       if (word !== null && /^\d+$/.test(word)) word = null
       endWord()
-      current.words.push(c === '<' ? READ_REDIRECT : REDIRECT)
+      // <> opens it for writing too
+      current.words.push(c === '<' && next !== '>' ? READ_REDIRECT : REDIRECT)
       i++
       while (i < src.length && '<>&|'.includes(src.charAt(i))) i++
     } else {
@@ -321,8 +322,22 @@ export function isPrCreate(command: string, depth = 0): boolean {
 // by a copy or a formatter, git putting files back, and a script that writes the files it names.
 const FILE_WRITERS = new Set(['tee', 'rm', 'truncate', 'touch', 'unlink', 'shred'])
 const IN_PLACE_EDITORS = new Set(['sed', 'perl', 'ruby'])
+// the in-place flag of sed, perl and ruby, bundled or not; never -M, -m, -I or -r, whose values may hold an i
+const IN_PLACE = /^-(?![MmIr])[A-Za-z0-9]*i|^--in-place/
 const COPIERS = new Set(['cp', 'mv', 'install', 'ln', 'rsync'])
-const FORMATTERS = new Set(['black', 'isort', 'autopep8', 'autoflake', 'prettier', 'eslint', 'pre-commit'])
+// formatters, with the options that make them write; prettier, eslint and autopep8 print unless told to write
+const FORMATTERS: Record<string, (args: readonly string[]) => boolean> = {
+  ruff: args => args[0] === 'format' || args.some(arg => arg.startsWith('--fix') && arg !== '--fix=false'),
+  black: () => true,
+  isort: args => !args.some(arg => arg === '-c' || arg === '--check-only'),
+  autopep8: args => args.some(arg => /^-[A-Za-z]*i$|^--in-place$/.test(arg)),
+  autoflake: args => args.some(arg => /^-[A-Za-z]*i$|^--in-place$/.test(arg)),
+  prettier: args => args.includes('--write') || args.includes('-w'),
+  eslint: args => args.includes('--fix'),
+  'pre-commit': args => args[0] === 'run',
+}
+// launchers that run the program after them: uvx ruff, uv run ruff, npx prettier, pipx run black
+const LAUNCHERS: Record<string, number> = { uvx: 1, npx: 1, bunx: 1, uv: 2, pipx: 2 }
 const GIT_WRITES = new Set([
   'am',
   'apply',
@@ -341,11 +356,17 @@ const GIT_WRITES = new Set([
   'switch',
 ])
 const INTERPRETER = /^(?:python[\d.]*|node|perl|ruby|php|deno|bun)$/
-// a script that writes a file, in Python, Node, Perl or Ruby
-const WRITE_MARKER =
-  /\.write(?:_text|_bytes|lines)?\(|\bopen\([^)]*,\s*['"][wax]|\b(?:write|append)File(?:Sync)?\(|\b(?:rename|unlink|copyFile|rm)Sync\(|\bshutil\.|\bos\.(?:replace|rename|remove|unlink)\(|\.(?:unlink|rename|touch)\(|\bopen\(\s*\w+\s*,\s*['"][>+]|\bFile\.write\b/
-// a path a script names: an addons source file, or a file of a session worktree
-const CODE_TOKEN = /[^\s'"`;|&<>(),=[\]{}]*(?:\/\.worktrees\/[^\s'"`;|&<>(),[\]{}]+|\.(?:py|js|xml|csv|scss|css|sql|po)(?!\w))/g
+// a script that writes the file it opens: its target, a literal or a name the script assigned one
+const WRITE_CALL =
+  /\bopen\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?['"][wax]|\b(?:write|append)File(?:Sync)?\(\s*([^,()]+?)\s*,|\bPath\(\s*([^()]+?)\s*\)\.(?:write_text|write_bytes|touch|unlink)\(/g
+// a write whose target the script does not spell out
+const OTHER_WRITE =
+  /\bshutil\.(?:copy\w*|move|rmtree)\(|\bos\.(?:replace|rename|remove|unlink)\(|\b(?:rename|unlink|copyFile|rm)Sync\(|(?<=\w)\.(?:write_text|write_bytes|unlink|rename|touch)\(|\bFile\.write\b|\bopen\(\s*(?:my\s+)?\$?\w+\s*,\s*['"][>+]/
+// a path a script names: an addons source file, or a file of a session worktree; no glob
+const CODE_TOKEN =
+  /[^\s'"`;|&<>(),=[\]{}*?]{0,400}(?:\/\.worktrees\/[^\s'"`;|&<>(),[\]{}*?]{1,400}|\.(?:py|js|xml|csv|scss|css|sql|po)(?!\w))/g
+// a script file of the tooling writes no code; a scratch script is judged by what it is given
+const TOOLING_SCRIPT = /\/\.claude\/|\/\.kb\/|\/\.worktrees\/_env\//
 
 // a word of a command as a path: its leading variable expanded where the line set it, relative to the
 // folder the line moved to
@@ -356,17 +377,116 @@ function pathOf(word: string, dir: string, vars: ReadonlyMap<string, string>): s
   return /^[/~$]/.test(expanded) ? expanded : `${dir}/${expanded.replace(/^\.\//, '')}`
 }
 
-// The code files a Bash command writes, as far as its text tells: what Edit and Write would have done.
-// `root` is the folder it starts in; a script that writes and names no code file counts for none.
-export function bashCodeWrites(command: string, root: string): string[] {
-  return [...new Set(shellWrites(command, root, new Map(), 0))].filter(isCodeEdit)
+// The files an inline script writes: the targets of its writes where it spells them out; every code
+// file it names where one is not; none where it writes nothing.
+function scriptWrites(script: string, args: string): string[] {
+  // the literals an expression stands for: itself quoted, or every value a name is assigned; null when
+  // one is not a literal, or the name is a parameter, whose values come from the calls
+  const literals = (expression: string): string[] | null => {
+    const quoted = /^(['"])(.*)\1$/.exec(expression.trim())
+    if (quoted !== null) return [quoted[2] ?? '']
+    const name = /^[A-Za-z_]\w*$/.exec(expression.trim())?.[0]
+    if (name === undefined) return null
+    const isParameter = new RegExp(`\\bdef\\s+\\w+\\([^)]*\\b${name}\\b|\\blambda\\b[^:]*\\b${name}\\b|\\bfunction\\b[^(]*\\([^)]*\\b${name}\\b`).test(script)
+    const values = [...script.matchAll(new RegExp(`(?:^|[^\\w.])${name}\\s*=(?!=)\\s*([^\\n;]*)`, 'g'))].map(
+      match => /^(?:Path\()?(['"])([^'"]*)\1/.exec(match[1] ?? '')?.[2] ?? null,
+    )
+    return isParameter || values.length === 0 || values.includes(null) ? null : (values as string[])
+  }
+  const targets = [...script.matchAll(WRITE_CALL)].map(match => literals(match[1] ?? match[2] ?? match[3] ?? ''))
+  const isOtherWrite = OTHER_WRITE.test(script)
+  if (!isOtherWrite && targets.every(target => target !== null)) return targets.flat() as string[]
+  return [script, args].flatMap(text => [...text.matchAll(CODE_TOKEN)].map(match => match[0]))
 }
 
-function shellWrites(command: string, root: string, outer: ReadonlyMap<string, string>, depth: number): string[] {
-  let dir = root
+// The code files a Bash command writes, as far as its text tells: what Edit and Write would have done.
+// `dir` is the folder it starts in.
+export function bashCodeWrites(command: string, dir: string): string[] {
+  return [...new Set(shellWrites(command, dir, new Map(), 0))].filter(isCodeEdit)
+}
+
+function shellWrites(command: string, start: string, outer: ReadonlyMap<string, string>, depth: number): string[] {
+  let dir = start
   const vars = new Map(outer)
   const written: string[] = []
   const at = (word: string) => pathOf(word, dir, vars)
+  const run = (name: string, rest: readonly string[], heredocs: readonly string[]): void => {
+    const operands = rest.filter(arg => !arg.startsWith('-'))
+    if (name in LAUNCHERS) {
+      const skip = LAUNCHERS[name] ?? 1
+      if (name === 'uvx' || name === 'npx' || name === 'bunx' || rest[0] === 'run') {
+        const program = rest.slice(skip - 1).filter(arg => !arg.startsWith('-'))
+        const at0 = rest.indexOf(program[0] ?? '')
+        if (at0 !== -1) run(program[0] ?? '', rest.slice(at0 + 1), heredocs)
+      }
+    } else if (name === 'cd') dir = at(operands[0] ?? '~')
+    else if (FILE_WRITERS.has(name)) written.push(...operands.map(at))
+    else if (IN_PLACE_EDITORS.has(name) && rest.some(arg => IN_PLACE.test(arg))) {
+      // the script: the first operand of sed without -e or -f, the value of perl's and ruby's -e
+      const values = new Set(rest.filter((_, i) => /^-[A-Za-z]*[eEf]$/.test(rest[i - 1] ?? '')))
+      const files = operands.filter(arg => !values.has(arg))
+      written.push(...(name === 'sed' && values.size === 0 ? files.slice(1) : files).map(at))
+    } else if (COPIERS.has(name)) {
+      const target = rest.findIndex(arg => arg === '-t' || arg === '--target-directory')
+      const isLinkHere = name === 'ln' && target === -1 && operands.length === 1
+      const dest = isLinkHere ? '.' : target === -1 ? (operands[operands.length - 1] ?? '') : (rest[target + 1] ?? '')
+      const sources = isLinkHere ? operands : target === -1 ? operands.slice(0, -1) : operands.filter(arg => arg !== dest)
+      // into a folder: the files land there under their own names
+      const isFolder = dest.endsWith('/') || !/\.\w+$/.test(dest)
+      const base = (source: string) => source.slice(source.lastIndexOf('/') + 1)
+      written.push(...(isFolder ? sources.map(source => at(`${dest.replace(/\/$/, '')}/${base(source)}`)) : [at(dest)]))
+      if (name === 'mv') written.push(...sources.map(at))
+    } else if (name in FORMATTERS) {
+      const writes = FORMATTERS[name]?.(rest) === true && !rest.some(arg => ['--check', '--diff', '--version'].includes(arg))
+      const paths = operands.filter(arg => !['format', 'check', 'run'].includes(arg))
+      if (writes) written.push(...(paths.length > 0 ? paths.map(at) : [`${dir}/*.py`]))
+    } else if (name === 'git') {
+      let repo = dir
+      let i = 0
+      while (i < rest.length && (rest[i] ?? '').startsWith('-')) {
+        if (rest[i] === '-C') repo = at(rest[i + 1] ?? '')
+        i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+      }
+      const verb = rest[i] ?? ''
+      const after = rest.slice(i + 1)
+      const named = after.filter(arg => !arg.startsWith('-'))
+      const readsOnly =
+        (verb === 'stash' && ['list', 'show'].includes(named[0] ?? '')) ||
+        (verb === 'reset' && after.includes('--soft')) ||
+        (verb === 'clean' && after.some(arg => arg === '-n' || arg === '--dry-run')) ||
+        ((verb === 'checkout' || verb === 'switch') && after.some(arg => /^-[bBc]$/.test(arg)) && named.length <= 1)
+      if (GIT_WRITES.has(verb) && !readsOnly) {
+        // a patch applied changes the files it holds, not the patch
+        const dash = after.indexOf('--')
+        const files = verb === 'apply' || verb === 'am' ? [] : dash === -1 ? named.filter(arg => /\.\w+$/.test(arg)) : after.slice(dash + 1)
+        written.push(...(files.length > 0 ? files.map(file => pathOf(file, repo, vars)) : [`${repo}/*.py`]))
+      }
+    } else if (name === 'find') {
+      const deletes = rest.includes('-delete') || rest.some((arg, i) => /^-exec(?:dir)?$/.test(arg) && /^(?:sed|perl|rm|ruff|black)$/.test(rest[i + 1] ?? ''))
+      if (deletes) written.push(...operands.slice(0, 1).map(folder => `${at(folder)}/*.py`))
+    } else if (name === 'xargs' || name === 'parallel') {
+      // the files come in on stdin: the folder they are likely in
+      const inner = operands[0] ?? ''
+      const before = written.length
+      run(inner, rest.slice(rest.indexOf(inner) + 1), [])
+      if (written.length === before && (IN_PLACE_EDITORS.has(inner) || FILE_WRITERS.has(inner) || inner in FORMATTERS)) written.push(`${dir}/*.py`)
+    } else if (INTERPRETER.test(name)) {
+      if (rest[0] === '-m') {
+        run(rest[1] ?? '', rest.slice(2), heredocs)
+        return
+      }
+      const inline = rest.findIndex(arg => /^-[A-Za-z]{0,3}[ceE]$/.test(arg) || arg === '--eval')
+      const script = [...heredocs, inline === -1 ? '' : (rest[inline + 1] ?? '')].join('\n')
+      const file = inline === -1 && heredocs.length === 0 ? (operands[0] ?? '') : ''
+      if (file !== '') {
+        if (!TOOLING_SCRIPT.test(at(file))) written.push(...operands.slice(1).map(at))
+      } else written.push(...scriptWrites(script, rest.join(' ')).map(at))
+    } else if ((SHELLS.has(name) || name === 'eval') && depth < 3) {
+      const flag = rest.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
+      const inner = name === 'eval' ? rest.join(' ') : flag !== -1 ? (rest[flag + 1] ?? '') : heredocs.join('\n')
+      written.push(...shellWrites(inner, dir, vars, depth + 1))
+    }
+  }
   for (const { words, heredocs } of scanShell(command).commands) {
     const args = programOf(words)
     if (args.length === 0) {
@@ -380,58 +500,7 @@ function shellWrites(command: string, root: string, outer: ReadonlyMap<string, s
       if (words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word)) written.push(at(word))
     })
     const [program = '', ...rest] = args
-    const name = program.slice(program.lastIndexOf('/') + 1)
-    const operands = rest.filter(arg => !arg.startsWith('-'))
-    const isCheckOnly = rest.some(arg => arg === '--check' || arg === '--diff')
-    if (name === 'cd') dir = at(operands[0] ?? '~')
-    else if (FILE_WRITERS.has(name)) written.push(...operands.map(at))
-    else if (IN_PLACE_EDITORS.has(name) && rest.some(arg => /^-[A-Za-z]*i|^--in-place/.test(arg))) {
-      written.push(...operands.map(at))
-    } else if (COPIERS.has(name)) {
-      const target = rest.findIndex(arg => arg === '-t' || arg === '--target-directory')
-      const dest = target === -1 ? (operands[operands.length - 1] ?? '') : (rest[target + 1] ?? '')
-      const sources = target === -1 ? operands.slice(0, -1) : operands.filter(arg => arg !== dest)
-      // into a folder: the files land there under their own names
-      const isFolder = dest.endsWith('/') || !/\.\w+$/.test(dest)
-      written.push(...(isFolder ? sources.map(source => at(`${dest.replace(/\/$/, '')}/${source.slice(source.lastIndexOf('/') + 1)}`)) : [at(dest)]))
-      if (name === 'mv') written.push(...sources.map(at))
-    } else if (
-      (name === 'ruff' && (rest[0] === 'format' || rest.some(arg => arg.startsWith('--fix') && arg !== '--fix=false'))) ||
-      (FORMATTERS.has(name) && (name !== 'prettier' || rest.includes('--write')) && (name !== 'eslint' || rest.includes('--fix')))
-    ) {
-      if (!isCheckOnly) {
-        const paths = operands.filter(arg => !['format', 'check', 'run'].includes(arg))
-        written.push(...(paths.length > 0 ? paths.map(at) : [`${dir}/*.py`]))
-      }
-    } else if (name === 'git') {
-      let repo = dir
-      let i = 0
-      while (i < rest.length && (rest[i] ?? '').startsWith('-')) {
-        if (rest[i] === '-C') repo = at(rest[i + 1] ?? '')
-        i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
-      }
-      if (GIT_WRITES.has(rest[i] ?? '')) {
-        const after = rest.slice(i + 1)
-        const dash = after.indexOf('--')
-        const files = dash === -1 ? after.filter(arg => /\.\w+$/.test(arg) && !arg.startsWith('-')) : after.slice(dash + 1)
-        written.push(...(files.length > 0 ? files.map(file => pathOf(file, repo, vars)) : [`${repo}/*.py`]))
-      }
-    } else if (INTERPRETER.test(name)) {
-      const inline = rest.findIndex(arg => /^-[A-Za-z]*[ce]$/.test(arg))
-      const script = [...heredocs, inline === -1 ? '' : (rest[inline + 1] ?? '')].join('\n')
-      const file = inline === -1 && heredocs.length === 0 ? (operands[0] ?? '') : ''
-      if (file !== '') {
-        // a script file of the tooling writes no code; another is judged by the code files it is given
-        if (!TOOLING_PATH.test(at(file))) written.push(...operands.slice(1).map(at))
-      } else if (WRITE_MARKER.test(script)) {
-        const named = [script, rest.join(' ')].flatMap(text => [...text.matchAll(CODE_TOKEN)].map(match => at(match[0])))
-        written.push(...named)
-      }
-    } else if ((SHELLS.has(name) || name === 'eval') && depth < 3) {
-      const flag = rest.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
-      const inner = name === 'eval' ? rest.join(' ') : flag !== -1 ? (rest[flag + 1] ?? '') : heredocs.join('\n')
-      written.push(...shellWrites(inner, dir, vars, depth + 1))
-    }
+    run(program.slice(program.lastIndexOf('/') + 1), rest, heredocs)
   }
   return written
 }
