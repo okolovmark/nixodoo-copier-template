@@ -52,11 +52,15 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
   in production Odoo (`project.decision.record`, keys `<project key>-ADR-<n>`) and agents read
   them through kb; see [ADR 0004](adr/0004-decision-records-live-where-the-project-chooses-and-agents-read-them-through-kb.md)
-  and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`documenter` agents,
+  and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`judge`/`scenario-writer`/`documenter` agents,
   memory in kb ([Memory](#memory)), and the workflow skills:
   the **pipeline** orchestrator (task → dev → QC gate → docs → demo video → PR → deploy; after a
   grill the run splits into a mother session that grills and hands off and a child session that
-  carries it to its close, see [ADR 0009](adr/0009-a-pipeline-run-is-handed-over-one-way.md); a
+  carries it to its close, see [ADR 0009](adr/0009-a-pipeline-run-is-handed-over-one-way.md);
+  acceptance judged apart from the session that develops: a `judge` agent runs every test case and
+  the hidden holdout scenarios a `scenario-writer` agent wrote at the end of task reading, see
+  [ADR 0011](adr/0011-acceptance-is-judged-apart-from-the-session-that-develops.md), and a monthly
+  acceptance metric; a
   user-facing release note written after the docs as a file in the PR, which the deploy skill
   stamps with its deployer and gives the task's demo video), **release-note** (how that
   note is written, and the holder module
@@ -103,7 +107,10 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   **deploy-watch**, the deploy skill's T+60 re-check as a timer that survives a restart,
   with a countdown, run-now and cancel; **pipeline-gates**, the pipeline's gates as code: no `dev`
   agent and no worktree edit before the Teams status and the user's grill press, no
-  `gh pr create` before a QC pass that rests on a review and a green test run, with a phase pane;
+  `gh pr create` before a QC pass that rests on a review, a green test run and a judge with nothing
+  blocking, with a phase pane; the holdout store answers only the judge and the scenario-writer
+  (every other attempt refused and shown on the run), only the judge records a test case's result,
+  and its prompt is a fixed template;
   a step that waits on the grill press pushes to the phone and asks in a dialog (Confirm /
   Mechanical / Not yet); the mother's run ends at the hand-off, and a child session runs on the
   status and grill gates the user opened there, each naming that run, behind a QC gate of its

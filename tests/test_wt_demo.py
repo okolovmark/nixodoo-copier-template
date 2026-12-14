@@ -89,6 +89,16 @@ def not_run_waiting_and_failed_cases_read_their_state():
 
 
 @case
+def a_case_the_judge_passed_or_disputed_reads_so():
+    got = lines([{"id": 7, "name": "a", "state": "passed", "kind": "judge"},
+                 {"id": 8, "name": "b", "state": "disputed", "kind": "judge"},
+                 {"id": 9, "name": "c", "state": "failed", "kind": "judge"}])
+    assert [g["why"] for g in got] == ["Checked by the acceptance judge, not shown in this video",
+                                       "Set aside: it contradicts a decision (the task says which)",
+                                       "Failed in testing (the task says why)"], got
+
+
+@case
 def a_not_applicable_case_is_left_out():
     assert lines([{"id": 7, "name": "a", "state": "not_applicable", "kind": "automated", "reference": ""}]) == []
 

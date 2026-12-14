@@ -305,20 +305,27 @@ after that `create` or `user_ids` write, post one note per task that names them:
   "steps_to_execute": "<ol>…</ol>", "expected_results": "<p>…</p>"}` —
   state defaults to `not_run`.
 - The result is the `state`: `not_run` / `passed` / `failed` / `waiting` /
-  `not_applicable`. With it: `verified_by_id`, `verified_on`,
-  `verification_kind` (`manual` / `automated` / `demo`), `test_reference`.
-  The result has no passed flag, and `todo` / `done` / `cancelled` are refused
-  (`project_ai_driven` 16.0.2.15.0 or later; a branch not ported yet still has both).
-- Record a result: `write {"state": "passed", "verification_kind": "<kind>"}`;
-  `failed` the same way, what failed in `comments`; a case that does not apply →
-  `state: "not_applicable"`. A write of `passed` or `failed` stamps
-  `verified_by_id` and `verified_on` with you and now, also on a case already in
-  that state.
-  - `<kind>`: `automated` when a test proves the case, with `"test_reference":
-    "<selector>"` in the same write (e.g. `/module:TestClass.test_method`);
-    `manual` for a check by hand (shell, UI); `demo` for one the demo video
-    shows. A reference written earlier stays until a write replaces it.
+  `disputed` / `not_applicable`. With it: `verified_by_id`, `verified_on`,
+  `verification_kind` (`judge` / `manual` / `automated` / `demo`), `test_reference`,
+  `comments` (the evidence), and `is_from_holdout` on a case copied from a failed holdout
+  scenario. The result has no passed flag, and `todo` / `done` / `cancelled` are refused
+  (`project_ai_driven` 16.0.2.15.0 or later; `disputed`, `judge` and `is_from_holdout` from
+  16.0.2.34.0; a branch not ported yet lacks them).
+- **Only the `judge` agent records a result** (pipeline Phase 3, Check 2): the pipeline-gates
+  mod refuses `state`, the verification fields, `comments` and `is_from_holdout` to every other
+  agent and session, and once the run develops refuses the session any change to an existing case
+  but `test_reference` (information, never evidence). People set results in the Odoo UI: a Waiting
+  case after the deploy, Not applicable.
+  - The judge writes `{"state": "<state>", "verification_kind": "judge", "comments": "<per-step
+    evidence>"}`. A write of `passed`, `failed` or `disputed` stamps `verified_by_id` and
+    `verified_on` with the login and now, also on a case already in that state.
+  - `disputed`: the case contradicts the task's confirmed Alignment Summary or a decision
+    record, quoted in `comments`; it does not block.
 - Back to `not_run` clears verified by, on and the kind; the reference stays.
+- **Holdout scenarios** (`project.holdout.scenario`, their results `project.holdout.result`)
+  are hidden acceptance checks only the `judge` and `scenario-writer` agents read and write;
+  every other Odoo call naming them is refused and recorded. Never look for them; never put one
+  in a note, a brief or kb. A failed one comes back as a visible case with `is_from_holdout`.
 
 ## Pull requests (`project.pull.request`) and resolution
 

@@ -4,7 +4,7 @@
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
 ---
 name: pipeline
-description: "Full Odoo development lifecycle orchestrator: task reading, kb context, grill, status, ticket with test cases -> worktree env -> dev -> QC gate (review + validation, loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR -> review comments and CI -> deploy on the user's command -> closure. After a grill, or for independent groups run in parallel, a mother session hands the run to a child session per group, which carries it to the end; otherwise one session runs it all. Subagents: dev (writes code), review (read-only QC/review), documenter (writes module docs)."
+description: "Full Odoo development lifecycle orchestrator: task reading, kb context, grill, status, ticket with test cases -> worktree env -> dev -> QC gate (review + validation, loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR -> review comments and CI -> deploy on the user's command -> closure. After a grill, or for independent groups run in parallel, a mother session hands the run to a child session per group, which carries it to the end; otherwise one session runs it all. Subagents: dev (writes code), review (read-only QC/review), judge (acceptance: runs the test cases and hidden holdout scenarios), scenario-writer (writes those scenarios in Phase 1), documenter (writes module docs)."
 argument-hint: "[task URL or description] | child <TASK-KEYS>"
 ---
 
@@ -78,6 +78,8 @@ Defined in `.claude/agents/`:
 | `dev` | Development — writes code | Files, Bash, Skill, browser | style, code-patterns, ui-design |
 | `review` | QC + code review — read-only analysis | Read, Grep, Glob, Bash | style, testing, ui-design |
 | `verify` | Adversarial check of ONE Critical / Major review finding → CONFIRMED / PLAUSIBLE / REFUTED | Read, Grep, Glob, Bash | — |
+| `judge` | Acceptance: runs every test case, the tasks' holdout scenarios and the changed modules' library on the session env as a black box, records each result | all but file edits, Agent and Monitor; no source or test output, no git, gh or folder scan | — |
+| `scenario-writer` | Writes up to five hidden holdout scenarios per task at the end of Phase 1, and on a bug run a library scenario per touched module; returns the count only | all but file edits, Agent and Monitor; its shell runs kb reads only | — |
 | `documenter` | Module docs — readme fragments, `readme/*.puml`, docstrings, manifest summary/description, PR description | Files, Bash, Skill | style, find-code |
 
 Debugging is the **`debug` skill** (targeted test, {{ dev_odoo_cmd }} shell script, logs), run in-context — not a subagent.
@@ -93,7 +95,10 @@ Every `dev` / `review` / `documenter` subagent returns a structured closing bloc
 `documenter` additionally returns a `PR_DESCRIPTION:` block — hold it for Phase 6 (PR).
 `review` additionally returns a `VERIFY:` block — consumed by the Phase-3
 verification pass (Check 1b). `verify` agents return a one-word verdict line plus
-evidence, no closing block.
+evidence, no closing block. `judge` ends with its `JUDGE:` line (Check 2, step 6);
+`scenario-writer` returns one line, `SCENARIOS: <n> task, <m> library` (plus
+`; decision records unavailable` when kb could not say, `; no store` on a database without the
+store), and nothing else.
 
 Maintain running lists across ALL phases:
 
@@ -214,11 +219,29 @@ text:
   {%+ endif %}the user pressed **confirm** (or **mechanical**): in the pipeline pane, or in the dialog the
   mod opens, with a push to their phone, when a step waits on the grill gate. `gh pr create` is refused
   until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`
-  agent and a green test run (more than 0 tests) since the last code change; a later code change
-  voids it.
-- A fix round is `dev` work handed out after a `review` finished, in Phases 2–3. A `SendMessage`
-  into an old `dev` agent is refused, and a fourth round waits for the user's
-  `/pipeline-gate open rounds <reason>` (three more), typed in the session that develops.
+  agent, a green test run (more than 0 tests) and a `judge` whose `JUDGE:` line ends
+  `blocking: none`, all since the last code change; a later code change voids it.
+- A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3: one
+  budget for both. A `SendMessage` into an old `dev` agent or into a judge is refused, and a
+  fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in
+  the session that develops.
+- **The holdout store** (`project.holdout.*`): an Odoo call that names it is refused to every
+  session and agent but `judge` and `scenario-writer`, in a run or not, and each refusal is kept on
+  the run. The scenarios are hidden from the session that develops on purpose: never look for them.
+- **Test cases**: only `judge` writes a result (`state`, `verified_by_id`, `verified_on`,
+  `verification_kind`, `comments`, `is_from_holdout`). In task reading the session creates, edits and
+  deletes cases; once the run develops (its first `dev` agent, a code change, the QC gate, or a
+  child's start), and whatever phase it calls after, the session and its agents only create new
+  ones (and may set `test_reference`); a handed-off session and `scenario-writer` write none; the
+  judge never edits a case's text or deletes one. People in the Odoo UI are not gated.
+- **The scenario-writer** is spawned in task reading only: once the run develops, or from a
+  handed-off session, the spawn is refused, and so is a `SendMessage` into one. In the store it
+  reads and creates scenarios; its shell runs `kb search`, `kb show` and `kb adr check` only.
+- **The judge's prompt** is the template of Check 2, step 6, and nothing else: its slug an env of
+  this project, its URL that env's own, its modules modules of that env's farm. The judge reads no
+  source and no test output (under `.worktrees/` only the env's `odoo.log`, `odoo.conf`, `port`,
+  `db` and `browser/`), runs no `git`, `gh` or folder scan, and its verdict counts only when no code change came
+  after its spawn; a blocking verdict after a QC pass voids the pass.
 - A block of tasks is one run (one status, one grill alignment): start it with all the keys, or
   call `mcp__pipeline-gates__tasks` with `add` (`"{{ ticket_prefix }}-1234 short title <its _url>"`, the `_url` the
   {{ odoo_channel }} returns for the task: the pane gives it an open-in-Odoo link) before the first phase
@@ -428,6 +451,10 @@ Before spawning any subagent:
      the grill's **Rule tables** round: it runs that round and waits for the
      requester's confirmation before Phase 2.
 
+   The confirmed Alignment Summary goes on each task of the block as a `Design Decision` internal
+   note headed "Alignment Summary (confirmed by <user>, <date>)": the judge reads it there as the
+   top of its precedence.
+
    **Persist every clarifying round to the task's Technical Solution tab**
    per `odoo-tickets` (question rows, `project.task.question`):
    - A round of rows: one per question you asked, `round` naming the round,
@@ -494,6 +521,23 @@ Before spawning any subagent:
    big to ship as one clean PR, propose a **sub-task** split now (see "Sub-tasks
    & Blockers" above — user first, then link via `parent_id`).
 
+6b. **Holdout scenarios** — the session that runs Phase 1 (the mother, or the single session)
+   spawns one **`scenario-writer`** for the run, after the test cases and the scope, before any
+   code, with this prompt:
+
+   > Write the holdout scenarios of: <TASK-KEYS>. Bug run: <yes | no>. Modules the task will
+   > touch: <names from step 6>.
+   >
+   > Confirmed Alignment Summary:
+   > <the summary verbatim, or "Mechanical: grill skipped">
+
+   It reads the tickets, the visible cases and the modules' bug history itself and writes up to
+   five scenarios per task straight to the store, plus on a bug run one library scenario per
+   touched module (the one that would have caught the bug). It returns its one
+   `SCENARIOS: <n> task, <m> library` line and nothing else: no scenario reaches this session, the
+   brief, a note or kb. Report "Holdout scenarios: <n> task, <m> library". On a database without
+   the store its line ends `; no store`: the judge then runs the visible cases only.
+
 7. **Summarize** the task scope for subagents (include Technical Solution highlights). In a
    split run this summary is the brief's Task section (see the hand-off below).
 
@@ -557,7 +601,8 @@ conversation:
 
     ## Acceptance and test cases
     <the acceptance bar in one to three lines>; <N> test cases (the ticket's Test Cases tab):
-    Phase 3 verifies every one.
+    in Phase 3 the judge runs every one, with hidden holdout scenarios, and records each
+    result; you write no result and never look for the scenarios.
 
     ## Do not
     - <scope cuts, modules and files not to touch, decisions not to re-open,
@@ -609,7 +654,8 @@ its end:
    record the brief lists added. No kb task of its own: the brief names its group's, `WIP_ID`.
 2. **Its env.** Phase 1 step 8 with the brief's slug, which captures `<WT>`, `<CONF>`, `<URL>`,
    `<DB>` and `<PORT>`; `kb append <WIP_ID> "env <slug>"`.
-3. **Phases 2–7** as written below: dev, the QC gate (every test case of the brief), docs, the
+3. **Phases 2–7** as written below: dev, the QC gate (the judge runs every test case of the
+   brief and the hidden scenarios), docs, the
    release note, the demo video, the PR and what follows it (review comments, CI, the merge and
    deploy on the user's command), Phase 7.
 4. **Questions**: the mother first, then the user with the mother's answer (Sessions: mother
@@ -655,7 +701,7 @@ Report: "Development complete. Files changed: <list>"
 
 ### Phase 3: QC Gate (review + validation, loops back to dev)
 
-The quality gate. Two checks run here; either one failing sends the code back to `dev`, then the gate re-runs. This is the only quality gate — the code is reviewed here, before the PR, so there is no review agent after the PR; a reviewer's comment or a red check on the PR is a fix round of this gate (Phase 6, After the PR).
+The quality gate. Two checks run here, the second ending in the judge's acceptance run; either one failing sends the code back to `dev`, then the gate re-runs. This is the only quality gate — the code is reviewed here, before the PR, so there is no review agent after the PR; a reviewer's comment or a red check on the PR is a fix round of this gate (Phase 6, After the PR).
 
 Before each review, snapshot the tree it will see:
 `git -C <WT> add -A && git -C <WT> write-tree` → `<REVIEWED_TREE>`. The next round's delta is
@@ -718,7 +764,7 @@ first-line verdicts:
 Minor findings and Nits are not verified. A `verify` agent is read-only and
 returns no closing block. The fix brief waits for every verdict.
 
-**Check 2 — validation.** Run directly (NOT via subagent): it needs this session's running Odoo and its browser. Everything here targets THIS session (`<CONF>` / `<DB>` / `<URL>`), never another session.
+**Check 2 — validation.** Steps 0–5 run directly (NOT via subagent): they need this session's running Odoo and its browser; step 6 is the judge. Everything here targets THIS session (`<CONF>` / `<DB>` / `<URL>`), never another session.
 
 0. Backend checks run against THIS session from its conf — `{{ dev_odoo_cmd }} shell -c <CONF> --no-http`
 {% if odoo_mcp_server %}
@@ -779,39 +825,66 @@ returns no closing block. The fix brief waits for every verdict.
      hidden (`tabs_context`) the web client renders nothing: stop and report, never pass
      the gate on a page that did not render.
    - Never the Chrome extension for a session env.
-6. **Test Case Verification (MANDATORY)** — verify EVERY test case from the
-   **Test Cases** tab populated in Phase 1. Do NOT skip; if one can't be
-   verified automatically (e.g. needs specific data setup), document what was
-   checked and any limitations.
-   - **Read over the {{ odoo_channel }}** (production): `search_read` `project.task.testcase` by `task_id`,
-     fields `["id", "name", "state", "verification_kind", "test_reference", "steps_to_execute", "expected_results"]`
-   - **Execute each**: backend via the Odoo shell on the session
-     (`{{ dev_odoo_cmd }} shell -c <CONF>`) or Python tests; UI through `wt-browser.sh` on
-     `<URL>`, as a user who holds the role the test case names (worktree-env skill, "As a
-     real user"); access control via `with_user()` in shell or a second user's session
-     (`--as <label>`).
-   - **Mark over the {{ odoo_channel }}** (per `odoo-tickets`, Test cases): `write {"state":
-     "passed"}` or `{"state": "failed"}` (details in `comments`), each with
-     `verification_kind`: `automated` and the test's selector in `test_reference` when a
-     test proves it, `manual` for a shell or UI check, `demo` for the demo video. A case
-     that does not apply → `not_applicable`.
-   - **Post a `Progress` note** (per `odoo-tickets`): "<p><b>Progress</b> — Test Case
-     Verification: X/Y passed. [Details of any failures and fixes]</p>"
+6. **Acceptance: the judge (MANDATORY)** — a **`judge`** agent, which neither wrote nor steered
+   the code, runs every test case of the run's tasks, their holdout scenarios and the library
+   scenarios of the changed modules on this env, and records each result. This session marks no
+   case: the pipeline-gates mod refuses it.
+   - **Modules**: the top-level directories of the change that hold a `__manifest__.py`
+     (`git -C <WT> diff --name-only origin/{{ odoo_version }}` plus untracked files), or `none`.
+   - **Spawn** it in the foreground with this prompt and nothing else (the mod refuses any other;
+     no finding, diff or hint goes to it):
+     ```
+     Judge the acceptance of a pipeline run.
+     slug: <slug>
+     url: <URL>
+     tasks: <TASK-KEYS, space-separated>
+     modules: <module names, space-separated, or none>
+     ```
+   - **Every round is a full run**: after each fix round a fresh judge runs everything again (a
+     fix can break what passed). Nothing is sent into a judge.
+   - **Read its last line**, `JUDGE: <p> passed · <f> failed · <r> not run · <w> waiting ·
+     <d> disputed · from holdout <h> · blocking: <none | ids>`: the mod takes the QC pass only
+     after a judge whose line ends `blocking: none`, since the last code change.
+   - **Record the run** on production, right after it returns: `create` `project.judge.run`
+     `{"task_ids": [[6, 0, <task ids>]], "session_id": "<$CLAUDE_CODE_SESSION_ID>",
+     "is_round_first": <true for the first judge after a dev round>, "passed": <p>, "failed": <f>,
+     "not_run": <r>, "waiting": <w>, "disputed": <d>, "from_holdout": <h>, "tokens": <the agent's
+     total tokens>, "duration_seconds": <its duration>}` (`project_ai_driven` 16.0.2.34.0 or
+     later; skipped where the model is missing). The monthly acceptance metric reads these rows
+     ([references/acceptance-metric.md](references/acceptance-metric.md)).
+   - **What blocks** (the judge applies it): a visible case Failed or Not run; a "from holdout"
+     case Failed, a failed scenario or a scenario Not run only while
+     `project_ai_driven.holdout_scenarios_block` is `True`. Before that (the shadow weeks) a failed
+     scenario comes back as advice, in full, as a visible case "from holdout": fix it within the
+     round budget if it is a real fault; the gate does not wait for it. Waiting and Disputed
+     never block.
+   - **Not run** (the judge could not do a step as written: no browser, data it cannot make)
+     blocks the pass without a dev round: stop and tell the user what the judge lacked.
+   - **A dispute**: a failed case that contradicts the confirmed Alignment Summary or a live
+     decision record may be disputed once, as a `Dispute` internal note on its task quoting the
+     case id and the decision line with its source; the next judge, a fresh one, rules on it by
+     the same precedence. No other appeal, and no human arbiter.
+   - **A requirement that changed mid-run** (a child question answered, Sessions: mother and
+     child): create a replacement case; the judge sets the old one Disputed, citing the question
+     row or the `Design Decision` note.
+   - **Post a `Progress` note** (per `odoo-tickets`): "<p><b>Progress</b> — Judge: <the JUDGE:
+     line>.</p>", the failed cases named; nothing about scenarios beyond the "from holdout" cases.
 
 **Gate decision:**
 
 - **BLOCKING** — any CONFIRMED or PLAUSIBLE CRITICAL review finding, any
   CONFIRMED MAJOR (a PLAUSIBLE Major and a REFUTED finding never block), OR a
-  test/validation failure, OR a
-  failed test case: report to the user, spawn a **fresh** `dev` agent to fix (Agent
-  economy). Its brief: `<PROJECT_RULES_BLOB>`,
-  the "work in `<WT>`" instruction, the verified findings with their decisive lines,
+  test/validation failure, OR a judge line that does not end `blocking: none` (a Not run
+  stops the run for the user instead, step 6): report to the user, spawn a **fresh** `dev`
+  agent to fix (Agent economy). Its brief: `<PROJECT_RULES_BLOB>`,
+  the "work in `<WT>`" instruction, the verified findings with their decisive lines, each
+  failed case as the judge reported it (steps, expected, what it saw),
   the Check 1 list of behaviour changed on purpose (the only tests it may edit),
   and `git -C <WT> diff --cached --stat <REVIEWED_TREE>` as what earlier rounds
   changed. Append its returns to the running lists, post a `Bug Fix` internal note,
   then **loop back and re-run this whole gate**.
 - **STOP after 3 fix rounds** that still leave it blocking (every `dev` round after a
-  review counts, whatever it fixes): report to the user what still blocks, what keeps
+  review or a judge counts, whatever it fixes): report to the user what still blocks, what keeps
   coming back, and the choice — narrow the design, split the rest into a follow-up
   task, or more rounds. Recurring findings after three rounds point at the design,
   not at the last fix.
@@ -826,7 +899,7 @@ a design call goes to the user. A fix is a code change: the round-delta review a
 foreground run of the classes it touches follow it before the pass, so the pass covers the code
 the PR carries and no fix after it voids it.
 
-Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · test cases <X/Y> — PASS (after <k> fix loops)."
+Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · judge <the JUDGE: line> — PASS (after <k> fix loops)."
 With the pipeline-gates mod, record the decision with `mcp__pipeline-gates__qc_verdict`: `pass`
 with that report line, or `blocking` with the reason before the fix loop.
 
@@ -915,7 +988,7 @@ a demo" and "Mail".
 Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` and `demo-scenario.json` to
 `.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and `<TASK-KEY>_demo.json`.
 
-- The data: `cases` are the task's test cases as the ticket has them (Check 6 read them:
+- The data: `cases` are the task's test cases as the ticket has them (`search_read` them after the judge:
   id, name, state, verification kind, test reference); `steps` one per UI test case, its
   expected result in plain English, the role from its steps, `cases` the ids it covers;
   `cast` one made-up person per role. A case that cannot be shown on fictional data, or
@@ -946,9 +1019,10 @@ program, every step with its check and caption, the closing cards, nothing the t
 about and no real person's data. Past 5 min, cut steps or pauses.
 
 **A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
-Read the failed take's last frames, then decide which side is wrong. The change: mark the
-case `failed` with the take's finding in `comments` (per `odoo-tickets`), run a fix round of the
-QC gate (`phase` 3, a fresh `dev` agent, then the whole gate again), and record again after it. The
+Read the failed take's last frames, then decide which side is wrong. The change: run a fix
+round of the QC gate (`phase` 3, a fresh `dev` agent with the take's finding, then the whole
+gate again, the judge included), and record again after it; the video verifies nothing and
+this session marks no case. The
 scenario (a locator, a wait, a wrong reading of the case): fix it and record again. The
 failed take goes nowhere. A scenario that breaks off for another reason is fixed and
 recorded again.
@@ -1278,7 +1352,7 @@ Final summary:
 ## Pipeline Summary
 - Task: <TASK-KEY> — <description>
 - Development: DONE — <files changed>
-- QC gate: PASS — <review summary> · tests green · test cases X/Y · <N fix loops>
+- QC gate: PASS — <review summary> · tests green · judge <the JUDGE: line> · <N fix loops>
 - Docs: <modules documented — fragments / diagrams / README>
 - Release note: <notes/<key>.html — title / none — why>
 - Demo video: <attached / skipped (<reason>)>

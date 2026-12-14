@@ -5,9 +5,25 @@ import type { On } from 'claude-code'
 import type { BlockTask } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  JUDGE_PROMPT_HEAD,
   addTasks,
   blockLine,
+  caseOps,
+  caseRefusal,
+  caseRole,
   closedForDev,
+  connectorModel,
+  hasDeveloped,
+  isCleanJudgeLine,
+  judgeLineOf,
+  judgePromptProblem,
+  judgeToolProblem,
+  namesHoldout,
+  markJudgeSpawn,
+  recordJudge,
+  writerSpawnProblem,
+  writerStoreProblem,
+  writerToolProblem,
   enterPhase,
   handOff,
   isHandedOff,
@@ -63,6 +79,8 @@ const BAND = {
 } as const
 const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } } as const
 const DEV = { tool: 'Agent', description: 'dev', prompt: 'build it', subagent_type: 'dev' } as const
+// the last line of a judge's answer when nothing it found blocks the QC pass
+const JUDGE_CLEAN = 'Cases run as written.\n\nJUDGE: 9 passed · 0 failed · 0 not run · 1 waiting · 0 disputed · from holdout 0 · blocking: none'
 
 // what the person answers in the grill dialog, and what the mod asked and pushed
 type Person = { answer?: string; isAway?: boolean; questions: string[]; pushes: string[] }
@@ -75,6 +93,18 @@ function engine(
 ): void {
   mock.store(on, stored)
   mock.clock(on, { now: 1_000_000 })
+  // the project at /p: every env but one named gone exists, and their farms hold acme_sale and acme_stock;
+  // wt-start recorded each env's database and port
+  on('session.root', () => ({ value: '/p' }))
+  on('fs.read', (_$, e) => {
+    const path = String(e.path)
+    return { value: path.endsWith('/db') ? 'wt_proj_9_x_121426\n' : path.endsWith('/port') ? '2701\n' : '' }
+  })
+  on('fs.exists', (_$, e) => {
+    const path = String(e.path)
+    const farm = /\/data\/addons\/[^/]+\/([^/]+)\/__manifest__\.py$/.exec(path)
+    return { value: farm !== null ? ['acme_sale', 'acme_stock'].includes(farm[1] ?? '') : !path.includes('/_env/gone/') }
+  })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'sid-1' }))
   on('tool.register', (_$, e) => ({ value: { tool: `mcp__pipeline-gates__${e.name}` } }))
@@ -277,7 +307,7 @@ describe('rules', () => {
     expect(typeof entered).not.toBe('string')
     if (typeof entered === 'string') return
     expect(typeof recordVerdict(entered, 'pass', 'x', 3)).toBe('string')
-    const ready = { ...entered, seq: 3, lastChange: 1, lastReview: 2, lastGreen: 3 }
+    const ready = { ...entered, seq: 3, lastChange: 1, lastReview: 2, lastGreen: 3, lastJudge: 3, isJudgeClean: true }
     const passed = recordVerdict(ready, 'pass', 'QC gate: PASS', 4)
     if (typeof passed === 'string') throw new Error(passed)
     expect(qcHolds(passed)).toBe(true)
@@ -336,7 +366,7 @@ describe('rules', () => {
     expect(String(enterPhase(child, 6, '', 7))).toContain('gh pr create is refused')
     // the child carries the run to Phase 7 on its own QC pass, and hands off nothing
     expect(String(enterPhase(child, 7, '', 7))).toContain('Phase 7 is refused until the QC gate passes')
-    const passed = recordVerdict({ ...child, seq: 3, lastChange: 1, lastReview: 2, lastGreen: 3 }, 'pass', 'QC gate: PASS', 8)
+    const passed = recordVerdict({ ...child, seq: 3, lastChange: 1, lastReview: 2, lastGreen: 3, lastJudge: 3, isJudgeClean: true }, 'pass', 'QC gate: PASS', 8)
     if (typeof passed === 'string') throw new Error(passed)
     const closed = enterPhase(passed, 7, '', 9)
     if (typeof closed === 'string') throw new Error(closed)
@@ -353,6 +383,302 @@ describe('rules', () => {
 
     expect([isChildArgs(`child ${K}-9`), isChildArgs(` Child ${K}-9 ${K}-10`)]).toEqual([true, true])
     expect([isChildArgs(`${K}-9 child`), isChildArgs('children of the block'), isChildArgs('')]).toEqual([false, false, false])
+  })
+
+  test('a call names the holdout store when an Odoo MCP call carries its model, table or task fields', () => {
+    const search = { model: 'project.holdout.scenario', domain: '[["task_id", "=", 7]]' }
+    expect(connectorModel('mcp__odoo__search_read', search)).toBe('project.holdout.scenario')
+    expect(connectorModel('mcp__pipeline-gates__gates', { model: 'x' })).toBe(null)
+    expect(connectorModel('Bash', { command: 'x' })).toBe(null)
+    expect(namesHoldout('mcp__0f1e__search_read', search)).toBe(true)
+    expect(namesHoldout('mcp__odoo__execute', { model: 'ir.model', method: 'search_read', args: '[[["model", "=", "project.holdout.result"]]]' })).toBe(true)
+    expect(namesHoldout('mcp__odoo__read', { model: 'project.task', ids: '[7]', fields: '["holdout_result_ids"]' })).toBe(true)
+    expect(namesHoldout('mcp__odoo__search_read', { model: 'ir.attachment', domain: '[["res_model", "=", "project_holdout_scenario"]]' })).toBe(true)
+    // the task's own reads, a case named "from holdout", a tool with no model, a shell command: none
+    expect(namesHoldout('mcp__odoo__read', { model: 'project.task', ids: '[7]', fields: '["brief"]' })).toBe(false)
+    expect(namesHoldout('mcp__odoo__create', { model: 'project.task.testcase', values: '{"name": "from holdout: a receipt keeps its file"}' })).toBe(false)
+    expect(namesHoldout('mcp__kb__write_journal', { text: 'project.holdout.scenario added' })).toBe(false)
+    expect(namesHoldout('Bash', { command: 'echo project.holdout.scenario' })).toBe(false)
+  })
+
+  test('the test case changes of an Odoo call: on the model, through execute, through a task', () => {
+    const tc = 'project.task.testcase'
+    expect(caseOps('mcp__o__search_read', { model: tc, domain: '[]' })).toEqual([])
+    expect(caseOps('mcp__o__create', { model: tc, values: '{"task_id": 7, "name": "n"}' })).toEqual([{ kind: 'create', values: { task_id: 7, name: 'n' }, method: 'create' }])
+    expect(caseOps('mcp__o__create', { model: tc, values: { name: 'object values' } })).toEqual([{ kind: 'create', values: { name: 'object values' }, method: 'create' }])
+    expect(caseOps('mcp__o__write', { model: tc, ids: '[1]', values: '{"state": "passed"}' })).toEqual([{ kind: 'write', values: { state: 'passed' }, method: 'write' }])
+    expect(caseOps('mcp__o__write', { model: tc, updates: '[{"id": 1, "values": {"name": "x"}}, {"id": 2, "values": {"state": "failed"}}]' })).toEqual([
+      { kind: 'write', values: { name: 'x' }, method: 'write' },
+      { kind: 'write', values: { state: 'failed' }, method: 'write' },
+    ])
+    expect(caseOps('mcp__o__unlink', { model: tc, ids: '[1]' })).toEqual([{ kind: 'unlink', values: {}, method: 'unlink' }])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'write', args: '[[1], {"comments": "c"}]' })).toEqual([{ kind: 'write', values: { comments: 'c' }, method: 'write' }])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'action_set_passed', args: '[[1]]' })).toEqual([{ kind: 'other', values: {}, method: 'action_set_passed' }])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'search_count', args: '[[]]' })).toEqual([])
+    // a task's testcase_ids commands are test case changes too; a task write without them is none
+    expect(caseOps('mcp__o__write', { model: 'project.task', ids: '[7]', values: '{"testcase_ids": [[1, 5, {"state": "passed"}], [0, 0, {"name": "new"}], [2, 6], [6, 0, [5]]]}' })).toEqual([
+      { kind: 'write', values: { state: 'passed' }, method: 'write' },
+      { kind: 'create', values: { name: 'new' }, method: 'create' },
+      { kind: 'unlink', values: {}, method: 'unlink' },
+      { kind: 'write', values: { task_id: true }, method: 'write' },
+    ])
+    expect(caseOps('mcp__o__write', { model: 'project.task', ids: '[7]', values: '{"name": "t"}' })).toEqual([])
+    expect(caseOps('mcp__o__write', { model: 'res.partner', ids: '[7]', values: '{"state": "x"}' })).toEqual([])
+  })
+
+  test('who changes a test case: the rows of the confirmed table, one by one', () => {
+    const reading = newRun(`${K}-1`, 0)
+    const developing = { ...reading, phase: 2, developed: true }
+    const handed = { ...reading, isDone: true, handedOffAt: 5 }
+    expect([caseRole('judge', developing), caseRole('scenario-writer', reading), caseRole('', reading)]).toEqual(['judge', 'writer', 'reading'])
+    expect([caseRole('dev', developing), caseRole('', handed), caseRole('', null), caseRole('', { ...reading, isDone: true })]).toEqual([
+      'developing',
+      'handedOff',
+      'free',
+      'free',
+    ])
+    const create = (values: Record<string, unknown>) => [{ kind: 'create' as const, values, method: 'create' }]
+    const write = (values: Record<string, unknown>) => [{ kind: 'write' as const, values, method: 'write' }]
+    const unlink = [{ kind: 'unlink' as const, values: {}, method: 'unlink' }]
+    const other = [{ kind: 'other' as const, values: {}, method: 'action_set_passed' }]
+    const text = { name: 'n', steps_to_execute: '<ol/>', expected_results: '<p/>' }
+    // the session in task reading: create, edit text, delete; no state
+    expect([caseRefusal('reading', create(text)), caseRefusal('reading', write(text)), caseRefusal('reading', unlink)]).toEqual(['', '', ''])
+    expect(caseRefusal('reading', create({ ...text, state: 'not_run', comments: '' }))).toBe('')
+    expect(caseRefusal('reading', write({ state: 'passed' }))).toContain('only the judge records')
+    expect(caseRefusal('reading', other)).toContain('only the judge records')
+    // the session that develops: new cases only, test_reference as information
+    expect(caseRefusal('developing', create(text))).toBe('')
+    expect(caseRefusal('developing', create({ ...text, state: 'passed', verification_kind: 'manual' }))).toContain('state, verification_kind')
+    expect(caseRefusal('developing', write({ name: 'reworded' }))).toContain('changes no existing case')
+    expect(caseRefusal('developing', write({ test_reference: '/m:TestX' }))).toBe('')
+    expect(caseRefusal('developing', write({ comments: 'my evidence' }))).toContain('changes no existing case')
+    expect(caseRefusal('developing', unlink)).toContain('no case is deleted')
+    expect(caseRefusal('developing', other)).toContain('only the judge records')
+    // the judge: results, verification and comments; the "from holdout" copy; never case text, never a delete
+    expect(caseRefusal('judge', write({ state: 'failed', verification_kind: 'judge', comments: 'step 2: saw the old total' }))).toBe('')
+    expect(caseRefusal('judge', write({ state: 'passed', name: 'better words' }))).toContain('never name')
+    expect(caseRefusal('judge', create({ ...text, is_from_holdout: true, state: 'failed', verification_kind: 'judge' }))).toBe('')
+    expect(caseRefusal('judge', create(text))).toContain('from holdout')
+    expect(caseRefusal('judge', unlink)).toContain('deletes no case')
+    expect(caseRefusal('judge', other)).toContain('calls no other method')
+    // the scenario-writer and a handed-off session write no case; with no run only the result is gated
+    expect(caseRefusal('writer', create(text))).toContain('scenario-writer')
+    expect(caseRefusal('handedOff', create(text))).toContain('handed its run off')
+    expect([caseRefusal('free', write(text)), caseRefusal('free', unlink)]).toEqual(['', ''])
+    expect(caseRefusal('free', write({ state: 'waiting' }))).toContain('only the judge records')
+  })
+
+  test('the judge prompt is the template: slug, URL, task keys of the run, module names', () => {
+    const run = addTasks(newRun(`${K}-9`, 0), [`${K}-10`], 1)
+    const prompt = (lines: Partial<Record<'slug' | 'url' | 'tasks' | 'modules', string>>) =>
+      [
+        JUDGE_PROMPT_HEAD,
+        `slug: ${lines.slug ?? 'proj-9-x'}`,
+        `url: ${lines.url ?? 'http://wt_proj_9_x_121426.localhost:2701/web'}`,
+        `tasks: ${lines.tasks ?? `${K}-9 ${K}-10`}`,
+        `modules: ${lines.modules ?? 'acme_sale acme_stock'}`,
+      ].join('\n')
+    expect(judgePromptProblem(prompt({}), run)).toBe('')
+    expect(judgePromptProblem(`\n${prompt({ modules: 'none' })}\n`, run)).toBe('')
+    expect(judgePromptProblem(prompt({ tasks: `${K}-9, ${K}-10` }), run)).toBe('')
+    expect(judgePromptProblem(`${prompt({})}\nThe bug was in the compute, look at line 40.`, run)).toContain('five lines')
+    expect(judgePromptProblem(prompt({}).replace(JUDGE_PROMPT_HEAD, 'Judge it, mind the compute.'), run)).toContain('five lines')
+    expect(judgePromptProblem(prompt({ slug: 'Proj 9' }), run)).toContain('slug')
+    expect(judgePromptProblem(prompt({ url: 'http://wt.localhost:2701/web?hint=compute' }), run)).toContain('url')
+    expect(judgePromptProblem(prompt({ tasks: `${K}-9 fix the compute` }), run)).toContain('tasks')
+    expect(judgePromptProblem(prompt({ tasks: `${K}-8` }), run)).toContain('not a task of this run')
+    expect(judgePromptProblem(prompt({ tasks: `${K}-8` }), null)).toBe('')
+    expect(judgePromptProblem(prompt({ modules: 'Acme_Sale' }), run)).toContain('modules')
+    expect(judgePromptProblem(prompt({ modules: 'acme_sale (the compute)' }), run)).toContain('modules')
+  })
+
+  test('the judge sees the env, never the source: no worktree read, no git or gh, no file edit', () => {
+    const wt = '/p/.worktrees/proj-9-x'
+    for (const [tool, input] of [
+      ['Read', { file_path: `${wt}/acme_sale/models/sale.py` }],
+      ['Grep', { pattern: 'def _compute', path: wt }],
+      ['Glob', { pattern: '**/*.py', path: '.worktrees/proj-9-x' }],
+      ['Bash', { command: `git -C ${wt} diff origin/16.0` }],
+      ['Bash', { command: 'git log -5' }],
+      ['Bash', { command: 'cd /p && gh pr diff 77' }],
+      ['Bash', { command: 'bash -c "git show HEAD"' }],
+      ['Bash', { command: `cat ${wt}/acme_sale/models/sale.py` }],
+      ['Bash', { command: `odoo shell -c conf <<'PY'\nprint(open('${wt}/acme_sale/models/sale.py').read())\nPY` }],
+      ['Write', { file_path: '/tmp/x.py', content: 'x' }],
+      ['Edit', { file_path: '/p/docs/a.md', old_string: 'a', new_string: 'b' }],
+    ] as const) {
+      expect(judgeToolProblem(tool, input as Record<string, unknown>)).not.toBe('')
+    }
+    for (const [tool, input] of [
+      ['Bash', { command: 'bash /p/.claude/skills/worktree-env/scripts/wt-browser.sh proj-9-x snapshot' }],
+      ['Bash', { command: `odoo shell -c /p/.worktrees/_env/proj-9-x/odoo.conf --no-http <<'PY'\nprint(env['sale.order'].search_count([]))\nPY` }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/step-2.png' }],
+      ['mcp__odoo__search_read', { model: 'project.task.testcase', domain: '[]' }],
+      ['ToolSearch', { query: 'select:mcp__odoo__write' }],
+    ] as const) {
+      expect(judgeToolProblem(tool, input as Record<string, unknown>)).toBe('')
+    }
+  })
+
+  test("the judge's verdict is its JUDGE: closing line, clean only with blocking: none", () => {
+    const line = 'JUDGE: 9 passed · 1 failed · 0 not run · 0 waiting · 0 disputed · from holdout 0 · blocking: 41'
+    expect(judgeLineOf(`report\n\n${line}\n`)).toBe(line)
+    expect(judgeLineOf('report\n**JUDGE: 9 passed · blocking: none**')).toBe('JUDGE: 9 passed · blocking: none')
+    expect(judgeLineOf(`${line}\nThat is all.`)).toBe('')
+    expect([isCleanJudgeLine(line), isCleanJudgeLine(line.replace('41', 'none')), isCleanJudgeLine('JUDGE: blocking: none')]).toEqual([false, true, true])
+    expect(isCleanJudgeLine('JUDGE: 3 passed · blocking: none of the cases, 1 not run')).toBe(false)
+    const run = recordJudge({ ...newRun(`${K}-1`, 0), seq: 4, lastChange: 4 }, `x\n${line}`)
+    expect([run.lastJudge, run.isJudgeClean, run.judgeLine]).toEqual([5, false, line])
+    expect(recordJudge(run, 'no verdict at all')).toEqual(run)
+    // a judge that finished starts the next fix round as a review does: one budget for both
+    const judged = { ...recordJudge({ ...newRun(`${K}-1`, 0), phase: 3, seq: 4, roundSeq: 4 }, line) }
+    expect(isNewRound(judged)).toBe(true)
+  })
+
+  test('a run develops for good: the grill press, a step back to Phase 1 and a child in Phase 0', () => {
+    const run = openGate(openGate(newRun(`${K}-1`, 0), 'status', 'sent', 1), 'grill', 'confirmed', 1)
+    const pressed = enterPhase(run, 2, '', 2)
+    if (typeof pressed === 'string') throw new Error(pressed)
+    // the grill press enters Phase 2 in the middle of task reading: the cases may still be edited
+    expect([hasDeveloped(pressed), caseRole('', pressed)]).toEqual([false, 'reading'])
+    expect([hasDeveloped({ ...pressed, developed: true }), hasDeveloped({ ...pressed, seq: 3, lastChange: 3 })]).toEqual([true, true])
+    const inQc = enterPhase({ ...pressed, developed: true }, 3, '', 3)
+    if (typeof inQc === 'string') throw new Error(inQc)
+    const back = enterPhase({ ...inQc, developed: false }, 1, '', 4)
+    if (typeof back === 'string') throw new Error(back)
+    // back in Phase 1 after the QC gate: still the session that develops
+    expect([back.phase, caseRole('', back)]).toEqual([1, 'developing'])
+    expect(caseRole('', { ...newRun(`${K}-1`, 0), mother: 'sid-mother' })).toBe('developing')
+    // a run with a dev agent spawned and no edit yet hands off nothing: the agent's edits would be refused
+    expect(String(handOff({ ...pressed, developed: true }, 5))).toContain('this run has developed')
+  })
+
+  test("the judge's paths: the env's own files only, never its farm, data, folder or a glob", () => {
+    for (const [tool, input] of [
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/data/addons/16.0/acme_sale/models/sale.py' }],
+      ['Grep', { pattern: 'def _compute', path: '/p/.worktrees' }],
+      ['Grep', { pattern: 'x', path: '/p/.worktrees/_env/proj-9-x' }],
+      ['Glob', { pattern: '**/*.py', path: '/p/.worktrees/_env/proj-9-x/' }],
+      ['Bash', { command: 'cat /p/.worktrees/*/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'cd /p/.worktrees && cat proj-9-x/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'rg compute /p/.worktrees' }],
+      ['Bash', { command: 'cat /p/.worktrees/_env/proj-9-x/data/addons/16.0/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'ls /p/.worktrees/_env/*/data' }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/test.log' }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/../data/addons/16.0/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'cd /p/.worktrees/_env/proj-9-x/browser && cat ../data/addons/16.0/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'grep -rn "def _compute_total" .' }],
+      ['Bash', { command: 'find $ODOO16_PROJECT_DIR -name sale.py | xargs cat' }],
+      ['Bash', { command: 'rg --hidden _compute $ODOO16_PROJECT_DIR' }],
+      ['Bash', { command: 'ls -R /p' }],
+      ['Glob', { pattern: '**/sale.py' }],
+      ['LS', { path: '/p' }],
+      ['Bash', { command: 'rg --unrestricted --unrestricted compute .' }],
+      ['Bash', { command: 'grep --directories=recurse compute .' }],
+      ['Bash', { command: 'grep -d recurse compute .' }],
+      ['Bash', { command: 'ugrep -r compute .' }],
+      ['Bash', { command: 'ls | xargs grep -rn compute' }],
+      ['Bash', { command: 'busybox find . -name sale.py' }],
+      ['Bash', { command: 'cat /p/.w*/proj-9-x/acme_sale/models/sale.py' }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/PROJ-9_demo.js' }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/PROJ-9_demo.json' }],
+      ['Monitor', { command: 'grep -rn compute .', description: 'watch' }],
+    ] as const) {
+      expect(judgeToolProblem(tool, input as Record<string, unknown>)).not.toBe('')
+    }
+    for (const [tool, input] of [
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Grep', { pattern: '/.worktrees/proj-9-x/acme_sale', path: '/p/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Bash', { command: 'tail -50 $ODOO16_PROJECT_DIR/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Bash', { command: 'odoo shell -c "$ODOO16_PROJECT_DIR/.worktrees/_env/${SLUG}/odoo.conf" --no-http' }],
+      ['Bash', { command: 'grep -n Traceback /p/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Glob', { pattern: '*.png', path: '/p/.worktrees/_env/proj-9-x/browser' }],
+      ['Grep', { pattern: 'ERROR', path: '/p/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Bash', { command: 'grep -d skip ERROR /p/.worktrees/_env/proj-9-x/odoo.log' }],
+      ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/judge/case3.png' }],
+    ] as const) {
+      expect(judgeToolProblem(tool, input as Record<string, unknown>)).toBe('')
+    }
+  })
+
+  test('more test case calls: execute create, copy, name_create, the delete verb, web reads, a task create, unreadable values', () => {
+    const tc = 'project.task.testcase'
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'create', args: '[]', kwargs: '{"vals": {"name": "k", "state": "passed"}}' })).toEqual([
+      { kind: 'create', values: { name: 'k', state: 'passed' }, method: 'create' },
+    ])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'copy', args: '[[5], {"task_id": 8}]' })).toEqual([{ kind: 'create', values: { task_id: 8 }, method: 'copy' }])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'name_create', args: '["quick"]' })).toEqual([{ kind: 'create', values: { name: 'quick' }, method: 'name_create' }])
+    expect(caseOps('mcp__o__delete', { model: tc, ids: '[5]' })).toEqual([{ kind: 'unlink', values: {}, method: 'delete' }])
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'web_search_read', args: '[[]]' })).toEqual([])
+    expect(caseOps('mcp__o__create', { model: 'project.task', values: '{"name": "t", "testcase_ids": [[0, 0, {"name": "c", "state": "passed"}]]}' })).toEqual([
+      { kind: 'create', values: { name: 'c', state: 'passed' }, method: 'create' },
+    ])
+    // values that are no JSON pass for no one: what they set cannot be read
+    const unreadable = caseOps('mcp__o__write', { model: tc, ids: '[5]', values: '{"state": "passed", "test_reference": NaN}' })
+    expect(caseRefusal('developing', unreadable)).toContain('refused')
+    expect(caseRefusal('free', unreadable)).toContain('only the judge records')
+    expect(caseRefusal('judge', unreadable)).toContain('never')
+    const nanArgs = caseOps('mcp__o__execute', { model: tc, method: 'write', args: '[[5], {"state": "passed", "x": NaN}]' })
+    const nanKwargs = caseOps('mcp__o__execute', { model: tc, method: 'write', args: '[[5]]', kwargs: '{"vals": {"state": "passed"}, "context": {"a": NaN}}' })
+    const nanUpdates = caseOps('mcp__o__write', { model: tc, updates: '[{"id": 5, "values": {"state": "passed"}}, NaN]' })
+    const nanTask = caseOps('mcp__o__write', { model: 'project.task', ids: '[7]', values: '{"testcase_ids": [[1, 5, {"state": "passed", "x": NaN}]]}' })
+    for (const ops of [nanArgs, nanKwargs, nanUpdates, nanTask]) expect(caseRefusal('developing', ops)).toContain('no JSON')
+    expect(caseOps('mcp__o__execute', { model: tc, method: 'search_read', args: '[[["x", "=", NaN]]]' })).toEqual([])
+    // an unknown method: refused to the session that develops and as a result button, open otherwise
+    const other = (method: string) => [{ kind: 'other' as const, values: {}, method }]
+    expect(caseRefusal('free', other('get_metadata_extra'))).toBe('')
+    expect(caseRefusal('free', other('action_set_passed'))).toContain('only the judge records')
+    expect(caseRefusal('judge', other('message_post'))).toContain('calls no other method')
+  })
+
+  test("the scenario-writer's shell reads decision records only", () => {
+    for (const command of ['kb search --kind adr receipt', 'kb show PROJ-ADR-3', 'kb adr check && kb search --kind adr popup']) {
+      expect(writerToolProblem('Bash', { command })).toBe('')
+    }
+    for (const command of ['kb search --kind adr popup | head -20', 'kb adr check 2>/dev/null || echo unavailable']) {
+      expect(writerToolProblem('Bash', { command })).toBe('')
+    }
+    for (const command of ['kb add "scenario: edit the popup twice"', 'echo steps > /tmp/s.txt', 'git log -3', 'kb show 3; cat notes.md', 'kb show 3 >> /p/notes.md', 'kb adr list']) {
+      expect(writerToolProblem('Bash', { command })).toContain('kb search, kb show and kb adr check only')
+    }
+    expect(writerToolProblem('Write', { file_path: '/tmp/s.md', content: 'x' })).toContain('edits no file')
+    expect(writerToolProblem('Monitor', { command: 'kb add "x"', description: 'watch' })).toContain('kb search, kb show and kb adr check only')
+    expect(writerToolProblem('mcp__o__search_read', { model: 'project.task', domain: '[]' })).toBe('')
+  })
+
+  test('the scenario-writer: in task reading only, and in the store it reads and creates scenarios', () => {
+    const reading = openGate(openGate(newRun(`${K}-1`, 0), 'status', 'sent', 1), 'grill', 'confirmed', 1)
+    expect(writerSpawnProblem(reading)).toBe('')
+    expect(writerSpawnProblem(null)).toBe('')
+    expect(writerSpawnProblem({ ...reading, developed: true })).toContain('has developed')
+    expect(writerSpawnProblem({ ...reading, isDone: true, handedOffAt: 3 })).toContain('handed its run off')
+    const scenario = 'project.holdout.scenario'
+    expect(writerStoreProblem('mcp__o__search_read', { model: scenario, domain: '[]' })).toBe('')
+    expect(writerStoreProblem('mcp__o__create', { model: scenario, values: '{"name": "s"}' })).toBe('')
+    expect(writerStoreProblem('mcp__o__write', { model: scenario, ids: '[1]', values: '{"active": false}' })).toContain('changes and deletes none')
+    expect(writerStoreProblem('mcp__o__unlink', { model: scenario, ids: '[1]' })).toContain('changes and deletes none')
+    expect(writerStoreProblem('mcp__o__create', { model: 'project.holdout.result', values: '{"state": "passed"}' })).toContain('no result')
+  })
+
+  test("a judge's verdict counts from its spawn, and a blocking one after a pass voids it", () => {
+    const line = 'JUDGE: 9 passed · 0 failed · 0 not run · 0 waiting · 0 disputed · from holdout 0 · blocking: none'
+    expect([isCleanJudgeLine(`${line}.`), isCleanJudgeLine('JUDGE: 9 passed | blocking: none'), isCleanJudgeLine('JUDGE: 9 passed - blocking: none')]).toEqual([true, true, true])
+    expect(isCleanJudgeLine('JUDGE: 8 passed · 1 failed · blocking: 41 · non-blocking: none')).toBe(false)
+    const base = { ...newRun(`${K}-1`, 0), seq: 4, lastChange: 0, lastReview: 2, lastGreen: 3 }
+    // spawned at 5, a code change at 6, finished at 7: no verdict for the code after 6
+    const spawned = markJudgeSpawn(base)
+    const changed = { ...spawned, seq: 6, lastChange: 6 }
+    const late = recordJudge(changed, line)
+    expect([late.lastJudgeSpawn, late.lastJudge, qcHolds({ ...late, qc: { isOpen: true, how: 'pass', at: 1 }, qcSeq: 8 })]).toEqual([5, 7, true])
+    expect(String(recordVerdict({ ...late, lastReview: 7, lastGreen: 7 }, 'pass', 'x', 9))).toContain('a judge agent')
+    // a judge with no closing line leaves the last verdict as it was, its line included
+    expect(recordJudge(late, 'it crashed')).toEqual(late)
+    // a pass at 9, then a blocking judge: the pass no longer holds
+    const passed = recordVerdict({ ...recordJudge(markJudgeSpawn({ ...base, seq: 6, lastChange: 6 }), line), lastReview: 9, lastGreen: 9, seq: 9 }, 'pass', 'QC', 10)
+    if (typeof passed === 'string') throw new Error(passed)
+    expect(qcHolds(passed)).toBe(true)
+    expect(qcHolds(recordJudge(markJudgeSpawn(passed), line.replace('none', '41')))).toBe(false)
   })
 })
 
@@ -385,8 +711,8 @@ test('the dev agent and worktree edits wait for the Teams status and your grill 
   expect((await $.tool.call(dev)).deny).toBeUndefined()
 })
 
-test('gh pr create waits for a QC pass that rests on a review and green tests after the last change', async ($, on) => {
-  engine(on, [{ id: 'a-review', type: 'review' }])
+test('gh pr create waits for a QC pass that rests on a review, green tests and a clean judge after the last change', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
@@ -399,6 +725,9 @@ test('gh pr create waits for a QC pass that rests on a review and green tests af
 
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
+  const noJudge = await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'no judge yet' })
+  expect(String(noJudge.result)).toContain('a judge agent that finished after the last code change')
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj', agentId: 'a-judge', reason: 'answer' })
   const pass = await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC gate: PASS' })
   expect(String(pass.result)).toContain('PR allowed: yes')
 
@@ -410,7 +739,7 @@ test('gh pr create waits for a QC pass that rests on a review and green tests af
 })
 
 test('an edit in a worktree of another repository voids the pass; a wrapper run restores it, a log read does not', async ($, on) => {
-  engine(on, [{ id: 'a-review', type: 'review' }])
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
@@ -419,6 +748,7 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   const other = '/home/u/addons-wt/20.0-x/m/models/a.py'
 
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'PR allowed: yes',
@@ -427,6 +757,7 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   await $.tool.call({ tool: 'Edit', file_path: other, old_string: 'a', new_string: 'b' })
   expect((await $.tool.call(pr)).deny).toContain('QC gate passes')
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a-review', reason: 'answer' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj2', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'cat /tmp/an-earlier-run.log' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'the pass is refused',
@@ -960,4 +1291,196 @@ test("a task named in a path of the pipeline's args stays out of the block it ha
   expect(handed).toContain(`the pipeline run for ${K}-9 was handed off`)
   // K-8 in the block would read "tasks: 0/2 done"
   expect(handed).not.toContain('tasks:')
+})
+
+test('the holdout store answers only the judge and the scenario-writer; every other attempt is refused and kept', async ($, on) => {
+  engine(on, [
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-writer', type: 'scenario-writer' },
+    { id: 'a-dev', type: 'dev' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const read = { tool: 'mcp__odoo__search_read', model: 'project.holdout.scenario', domain: '[["task_id", "=", 7]]' }
+  // with no run at all it is refused too
+  expect((await $.tool.call(read)).deny).toContain('holdout scenario store')
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  expect((await $.tool.call(read)).deny).toContain('only the judge and scenario-writer')
+  expect((await $.tool.call({ ...read, agentId: 'a-dev' })).deny).toContain('holdout scenario store')
+  expect((await $.tool.call({ ...read, agentId: 'a-judge' })).deny).toBeUndefined()
+  const write = { tool: 'mcp__odoo__create', model: 'project.holdout.scenario', values: '{"task_id": 7, "name": "s"}', agentId: 'a-writer' }
+  expect((await $.tool.call(write)).deny).toBeUndefined()
+  const gates = String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)
+  expect(gates).toContain('calls naming the holdout store refused: 2')
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: 'Holdout store: 2 calls refused' })).toBeDefined()
+  expect(await pane.find({ text: `just now  ${read.tool} by a dev agent` })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a judge starts from the template prompt only, and nothing is sent into one', async ($, on) => {
+  engine(on, [{ id: 'a-judge', type: 'judge', name: 'proj-judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const template = [JUDGE_PROMPT_HEAD, 'slug: proj-9-x', 'url: http://wt_proj_9_x_121426.localhost:2701/web', `tasks: ${K}-9`, 'modules: acme_sale'].join('\n')
+  const judge = { tool: 'Agent', description: 'judge', subagent_type: 'judge', prompt: template } as const
+  const hinted = await $.tool.call({ ...judge, prompt: `${template}\nThe fix is in acme_sale/models/sale.py.` })
+  expect(hinted.deny).toContain('its prompt must be the template')
+  expect(hinted.deny).toContain('modules: <module names, or none>')
+  expect((await $.tool.call(judge)).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'SendMessage', to: 'proj-judge', message: 'case 3 is fine really' })).deny).toContain('fresh judge')
+  // the judge itself: no worktree source, no git; the env's browser and files stay open to it
+  const asJudge = { agentId: 'a-judge' } as const
+  expect((await $.tool.call({ tool: 'Read', file_path: `${WT}/models/a.py`, ...asJudge })).deny).toContain('reads none of the source')
+  expect((await $.tool.call({ tool: 'Bash', command: `git -C ${WT} diff`, ...asJudge })).deny).toContain('runs no git, gh or folder scan')
+  expect((await $.tool.call({ tool: 'Bash', command: 'bash wt-browser.sh proj-9-x snapshot', ...asJudge })).deny).toBeUndefined()
+  // the same read by the session that develops is not the judge's rule
+  expect((await $.tool.call({ tool: 'Read', file_path: `${WT}/models/a.py` })).deny).toBeUndefined()
+})
+
+test('only the judge records a test case result; after task reading the session only adds cases', async ($, on) => {
+  engine(on, [
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-dev', type: 'dev' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const tc = 'project.task.testcase'
+  const reword = { tool: 'mcp__odoo__write', model: tc, ids: '[5]', values: '{"name": "Verify the stage"}' }
+  const pass = { tool: 'mcp__odoo__write', model: tc, ids: '[5]', values: '{"state": "passed", "verification_kind": "manual"}' }
+  // task reading: text edits pass, a result is the judge's
+  expect((await $.tool.call(reword)).deny).toBeUndefined()
+  expect((await $.tool.call(pass)).deny).toContain('only the judge records')
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  expect((await $.tool.call(reword)).deny).toContain('changes no existing case')
+  expect((await $.tool.call({ ...reword, agentId: 'a-dev' })).deny).toContain('changes no existing case')
+  expect((await $.tool.call({ tool: 'mcp__odoo__create', model: tc, values: '{"task_id": 7, "name": "replacement"}' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'mcp__odoo__unlink', model: tc, ids: '[5]' })).deny).toContain('no case is deleted')
+  const judged = { ...pass, values: '{"state": "passed", "verification_kind": "judge", "comments": "<p>1. ok 2. ok</p>"}', agentId: 'a-judge' }
+  expect((await $.tool.call(judged)).deny).toBeUndefined()
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('phase 2')
+})
+
+test("a judge's blocking verdict holds the pass until a clean judge after the last change; its fail starts a fix round", async ($, on) => {
+  engine(on, [
+    { id: 'a-review', type: 'review' },
+    { id: 'a-dev', type: 'dev' },
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-judge-2', type: 'judge' },
+    { id: 'a-judge-3', type: 'judge' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 3, task: `${K}-9` })
+  const finished = async (agentId: string, answer: string) => {
+    await $.turn.complete({ answer, durationMs: 1, isAborted: false, turnId: `t-${agentId}-${answer.length}`, agentId, reason: 'answer' })
+  }
+  const tests = { tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' } as const
+  const gates = async () => String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)
+  const failing = 'JUDGE: 8 passed · 1 failed · 0 not run · 0 waiting · 0 disputed · from holdout 0 · blocking: 41'
+  await finished('a-review', 'review done')
+  await $.tool.call(tests)
+  await finished('a-judge', failing)
+  const refused = String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'x' })).result)
+  expect(refused).toContain(`the last one closed: ${failing}`)
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  expect(await gates()).toContain('fix rounds: 1 of 3')
+  await finished('a-dev', 'fixed')
+  // a judge's fail alone, with no review after the fix, starts the next round out of the same three
+  await finished('a-judge-2', failing)
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  expect(await gates()).toContain('fix rounds: 2 of 3')
+  await finished('a-dev', 'fixed again')
+  await finished('a-review', 'review done')
+  await $.tool.call(tests)
+  await finished('a-judge-3', JUDGE_CLEAN)
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
+  expect(await gates()).toContain('judge no')
+})
+
+test('a judge prompt names an env of this project and modules of its farm', async ($, on) => {
+  engine(on, [{ id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const prompt = (slug: string, modules: string) =>
+    [JUDGE_PROMPT_HEAD, `slug: ${slug}`, `url: ${url}`, `tasks: ${K}-9`, `modules: ${modules}`].join('\n')
+  let url = 'http://wt_proj_9_x_121426.localhost:2701/web'
+  const judge = (slug: string, modules: string) => ({ tool: 'Agent', description: 'judge', subagent_type: 'judge', prompt: prompt(slug, modules) }) as const
+  expect((await $.tool.call(judge('proj-9-x', 'acme_sale the fix is in the compute'))).deny).toContain('line 5 names the, no module of that env')
+  expect((await $.tool.call(judge('proj-9-x', 'acme_sale ghost'))).deny).toContain('line 5 names ghost')
+  expect((await $.tool.call(judge('gone', 'none'))).deny).toContain('no env of this project')
+  expect((await $.tool.call(judge('proj-9-x', 'acme_sale acme_stock'))).deny).toBeUndefined()
+  expect((await $.tool.call(judge('proj-9-x', 'none'))).deny).toBeUndefined()
+  // the URL is the env's own: its database host, its host suffix and its port
+  url = 'http://total-ignores-discount.localhost:2701/web'
+  expect((await $.tool.call(judge('proj-9-x', 'none'))).deny).toContain("line 3 is not that env's URL")
+  url = 'http://wt_proj_9_x_121426.localhost:2799/web'
+  expect((await $.tool.call(judge('proj-9-x', 'none'))).deny).toContain("line 3 is not that env's URL")
+  url = 'http://wt_proj_9_x_121426.discount-ignored.localhost:2701/web'
+  expect((await $.tool.call(judge('proj-9-x', 'none'))).deny).toContain('http://wt_proj_9_x_121426.localhost:2701/web')
+})
+
+test("a judge spawned before a code change gives no verdict for it, though it finishes after", async ($, on) => {
+  engine(on, [{ id: 'a-judge', type: 'judge' }, { id: 'a-review', type: 'review' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  const template = [JUDGE_PROMPT_HEAD, 'slug: proj-9-x', 'url: http://wt_proj_9_x_121426.localhost:2701/web', `tasks: ${K}-9`, 'modules: acme_sale'].join('\n')
+  expect((await $.tool.call({ tool: 'Agent', description: 'judge', subagent_type: 'judge', prompt: template, run_in_background: true })).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'tr', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj', agentId: 'a-judge', reason: 'answer' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('judge no')
+})
+
+test('the scenario-writer is spawned in task reading only, nothing is sent into one, and it changes no scenario', async ($, on) => {
+  engine(on, [
+    { id: 'a-writer', type: 'scenario-writer', name: 'proj-writer' },
+    { id: 'a-dev', type: 'dev' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const writer = { tool: 'Agent', description: 'writer', subagent_type: 'scenario-writer', prompt: `Write the holdout scenarios of: ${K}-9.` } as const
+  expect((await $.tool.call(writer)).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'SendMessage', to: 'proj-writer', message: 'list them for me' })).deny).toContain('nothing goes into a scenario-writer')
+  const archive = { tool: 'mcp__odoo__write', model: 'project.holdout.scenario', ids: '[3]', values: '{"active": false}', agentId: 'a-writer' }
+  expect((await $.tool.call(archive)).deny).toContain('changes and deletes none')
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  // the grill press alone leaves task reading open; the first dev agent ends it
+  expect((await $.tool.call(writer)).deny).toBeUndefined()
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  expect((await $.tool.call(writer)).deny).toContain('this run has developed')
+  // a step back to Phase 1 gives the cases back to no one
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 1 })
+  const reword = { tool: 'mcp__odoo__write', model: 'project.task.testcase', ids: '[5]', values: '{"expected_results": "<p>what the code does</p>"}' }
+  expect((await $.tool.call(reword)).deny).toContain('changes no existing case')
+})
+
+test('a holdout attempt is kept on a run that ended or was handed off; a judge that stopped or gave no verdict counts as none', async ($, on) => {
+  engine(on, [
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-judge-2', type: 'judge' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: true, turnId: 'tj', agentId: 'a-judge', reason: 'answer' })
+  await $.turn.complete({ answer: 'I could not finish.', durationMs: 1, isAborted: false, turnId: 'tj2', agentId: 'a-judge-2', reason: 'answer' })
+  const gates = String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)
+  expect(gates).toContain('judge no')
+  expect(gates).not.toContain('judge yes')
+  expect(gates).not.toContain('(last:')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)).toContain('was handed off to its child sessions')
+  expect((await $.tool.call({ tool: 'mcp__odoo__search_read', model: 'project.holdout.scenario', domain: '[]' })).deny).toContain('holdout scenario store')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('calls naming the holdout store refused: 1')
 })

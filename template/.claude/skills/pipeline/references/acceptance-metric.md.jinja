@@ -1,0 +1,47 @@
+# The monthly acceptance metric
+
+Run once a month (a scheduled task, or by hand) over the month just ended, in a session that is no
+pipeline run. It needs `project_ai_driven` 16.0.2.34.0 or later in production; the holdout store
+itself stays hidden (pipeline-gates refuses calls naming it), so the numbers come from one method
+that answers aggregates only.
+
+## 1. The numbers
+
+Over the {{ odoo_channel }}: `execute` `project.judge.run` `get_acceptance_metric`
+`["<YYYY-MM-01>", "<first day of the next month>"]`. It answers:
+
+| Key | What |
+|---|---|
+| `judge_runs`, `judge_tokens_per_run`, `judge_seconds_per_run` | judge cost per run (the rows the session that develops records after each judge run) |
+| `round_first_cases`, `round_first_failed`, `judge_overturned_per_100` | cases the judge failed on its first run of a QC round, per 100 cases it judged on those runs |
+| `judge_cases` | test cases verified with kind Judge (early signals count only these) |
+| `holdout_hits` | failed scenarios promoted to a visible case ("from holdout") |
+| `labeled_failures`, `real_bugs`, `invented`, `unlabeled_failures`, `scenario_precision` | the maintainer's labels on failed scenarios; precision = real bugs / labelled |
+| `disputed_cases`, `disputed_scenarios` | disputes the judge ruled |
+| `blocking_bar_met` | at least 10 labelled failures, at least two thirds of them real bugs |
+| `judged_task_ids` | the tasks a judge ran on in the month |
+
+## 2. Escapes per class
+
+Every bug task created in the month (`task_type` `bug`): find its origin, the task delivered
+within the 60 days before it whose change the fault is in (the same modules, `module_ids`, and
+the bug's description against the origin's solution). Classify against the origin's visible
+cases as they stood at delivery:
+
+- **false pass**: a case covering the fault was passed;
+- **coverage gap**: no case covered it (note an origin with no case, or only Not run cases);
+- **requirement change**: the origin did what was asked, the requirement moved;
+- **caught**: a failed case had shown it.
+
+Count each class twice: origins the judge ran on (`judged_task_ids` of this month or the one
+before) and origins without a judge. Check every count at the source before writing it down.
+
+## 3. Read it against the bar
+
+- Scenarios advise until `blocking_bar_met`; then the maintainer sets the system parameter
+  `project_ai_driven.holdout_scenarios_block` to `True` and they block. Below the bar they stay
+  advice and the writer's inputs are reworked.
+- Success: no false-pass escape over the last two months and at least one holdout hit a month.
+  Coverage gaps are reported, not a target.
+
+Write the month's numbers and the escape table to the project's memory, and show them to the user.

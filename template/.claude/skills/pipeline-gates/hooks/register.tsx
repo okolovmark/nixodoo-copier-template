@@ -8,6 +8,9 @@ import {
   ASK_MECHANICAL,
   ASK_NOT_YET,
   GATE_LABELS,
+  JUDGE,
+  JUDGE_RESUME_REFUSAL,
+  SCENARIO_WRITER,
   PHASES,
   RESUME_REFUSAL,
   addTasks,
@@ -15,6 +18,9 @@ import {
   askedNote,
   blockLine,
   bump,
+  caseOps,
+  caseRefusal,
+  caseRole,
   closedForDev,
   devRefusal,
   enterPhase,
@@ -25,6 +31,7 @@ import {
   handOffBar,
   handedOffRefusal,
   hasTask,
+  holdoutRefusal,
   isActive,
   isAwayGrillAnswer,
   isChildArgs,
@@ -37,14 +44,23 @@ import {
   isOpen,
   isPrCreate,
   isTestRun,
+  judgePromptFields,
+  judgePromptProblem,
+  judgePromptRefusal,
+  judgeToolProblem,
+  judgeToolRefusal,
+  markJudgeSpawn,
   mayAskGrill,
+  mayReachHoldout,
   moveTasks,
+  namesHoldout,
   newRun,
   openGate,
   prRefusal,
   prUrlIn,
   qcEvidence,
   qcHolds,
+  recordJudge,
   recordVerdict,
   roundsLeft,
   roundsLine,
@@ -57,9 +73,14 @@ import {
   tasksOf,
   testSummary,
   withBlock,
+  withHoldoutRefusal,
   withoutStrayTasks,
+  writerRefusal,
+  writerSpawnProblem,
+  writerStoreProblem,
+  writerToolProblem,
 } from './gates'
-import { HAS_STATUS_GATE, ODOO_WEB_URL, TASK_URL_BASE, TICKET_PREFIXES } from './config'
+import { HAS_STATUS_GATE, ODOO_VERSION, ODOO_WEB_URL, TASK_URL_BASE, TICKET_PREFIXES } from './config'
 
 const PANE = 'pipeline'
 const RUNS_KEPT = 20
@@ -72,6 +93,41 @@ const TASK_STATES: readonly TaskState[] = ['pending', 'active', 'done']
 const SAMPLE_KEY = `${TICKET_PREFIXES[0] ?? 'PROJ'}-1234`
 
 const run = atom({ plugin: 'pipeline-gates', key: 'run' } as const, null)
+
+// the copier answers file at a project's root
+const ANSWERS_FILE = '.copier-answers.yml'
+let project: string | null = null
+
+// the project root: the nearest folder up from the session's root holding the copier answers file
+async function projectDir($: EngineInterface): Promise<string> {
+  if (project !== null) return project
+  const root = await $.session.root()
+  for (let dir = root; dir !== ''; dir = dir.slice(0, dir.lastIndexOf('/'))) {
+    if (await $.fs.exists(`${dir}/${ANSWERS_FILE}`)) return (project = dir)
+  }
+  return (project = root)
+}
+
+// A judge prompt that is the template names an env of this project, that env's own URL (as wt-start
+// prints it from the database and port it recorded) and modules of that env's farm.
+async function judgeEnvProblem($: EngineInterface, prompt: string): Promise<string> {
+  const { slug, url, modules } = judgePromptFields(prompt)
+  const env = `${await projectDir($)}/.worktrees/_env/${slug}`
+  if (!(await $.fs.exists(`${env}/odoo.conf`))) return `line 2 names no env of this project (.worktrees/_env/${slug})`
+  const recorded = async (name: string) => (await $.fs.read(`${env}/${name}`).catch(() => '')).trim()
+  const [db, port] = [await recorded('db'), await recorded('port')]
+  // wt-start prints http://<db>.<WT_HOST_SUFFIX>:<port>/web, the suffix localhost unless the .env names one
+  const dotenv = await $.fs.read(`${await projectDir($)}/.env`).catch(() => '')
+  const suffix = /^WT_HOST_SUFFIX=["']?([^"'\s]+)/m.exec(dotenv)?.[1] ?? 'localhost'
+  const envUrl = `http://${db}.${suffix}:${port}/web`
+  if (db === '' || port === '' || url.replace(/^https:/, 'http:').replace(/\/$/, '') !== envUrl) {
+    return `line 3 is not that env's URL (${db !== '' && port !== '' ? envUrl : 'its db or port file is missing'})`
+  }
+  for (const name of modules) {
+    if (!(await $.fs.exists(`${env}/data/addons/${ODOO_VERSION}/${name}/__manifest__.py`))) return `line 5 names ${name}, no module of that env`
+  }
+  return ''
+}
 
 // subagent id -> its type (dev, review, documenter, ...), from $.agent.list()
 const agentTypes = new Map<string, string>()
@@ -281,6 +337,7 @@ function describe(current: Run | null): string {
       `pipeline-gates: ${endedLine(current)}${isHandedOff(current) ? '.' : '; nothing is gated any more.'}`,
       ...(blockLine(current) === '' ? [] : [`tasks: ${blockLine(current)}`]),
       `PR: ${current.pr ?? 'no gh pr create seen in this run'}`,
+      ...((current.holdoutRefusalCount ?? 0) > 0 ? [`calls naming the holdout store refused: ${current.holdoutRefusalCount}`] : []),
       ...(isHandedOff(current)
         ? [
             'A child session (the pipeline skill loaded as `child <TASK-KEYS>`) takes its status and grill gates and carries the run to its PR and Phase 7.',
@@ -297,9 +354,10 @@ function describe(current: Run | null): string {
       const gate = current[name]
       return `${GATE_LABELS[name]}: ${gate === null ? 'closed' : `${gate.how}${gate.isOpen ? '' : ' (closed)'}`}`
     }),
-    `QC evidence since the last code change: review ${evidence.review ? 'yes' : 'no'}, green tests ${evidence.tests ? 'yes' : 'no'}${current.lastTests ? ` (last run: ${current.lastTests})` : ''}`,
+    `QC evidence since the last code change: review ${evidence.review ? 'yes' : 'no'}, green tests ${evidence.tests ? 'yes' : 'no'}${current.lastTests ? ` (last run: ${current.lastTests})` : ''}, judge ${evidence.judge ? 'yes' : 'no'}${current.judgeLine ? ` (last: ${current.judgeLine})` : ''}`,
     `dev allowed: ${closedForDev(current).length === 0 ? 'yes' : 'no'} · PR allowed: ${qcHolds(current) ? 'yes' : 'no'}`,
     roundsLine(current),
+    ...((current.holdoutRefusalCount ?? 0) > 0 ? [`calls naming the holdout store refused: ${current.holdoutRefusalCount}`] : []),
   ].join('\n')
 }
 
@@ -362,13 +420,13 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'hand_off',
       description:
-        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a code change, or a phase past 2): that run carries on to its own PR and Phase 7.",
+        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a dev agent, a code change, or a phase past 2): that run carries on to its own PR and Phase 7.",
       inputSchema: { type: 'object', properties: {} },
     })
     await $.tool.register({
       name: 'qc_verdict',
       description:
-        "Records the Phase-3 QC gate decision. A pass is accepted only when a review agent finished and a green Odoo test run (more than 0 tests) happened after the last code change in the worktree; otherwise it is refused with what is missing. Until a pass stands, gh pr create is refused; a later code change voids it.",
+        'Records the Phase-3 QC gate decision. A pass is accepted only when a review agent finished, a green Odoo test run (more than 0 tests) happened, and a judge agent spawned and finished with "blocking: none" in its JUDGE: closing line, all after the last code change in the worktree; otherwise it is refused with what is missing. Until a pass stands, gh pr create is refused; a later code change, or a judge that blocks, voids it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -492,6 +550,54 @@ export const register: Register = on => {
     if (tool === 'Skill' && input.skill === 'pipeline') await startPipeline($, String(input.args ?? ''))
 
     const current = await read($, run)
+    const agentId = (e as { agentId?: string }).agentId
+    const caller = agentId === undefined ? '' : await agentType($, agentId)
+    const refuse = async (what: string, deny: string) => {
+      const latest = await read($, run)
+      if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+      $.ui.toast(`pipeline-gates: ${what} blocked`)
+      return { deny }
+    }
+
+    // the holdout store: only the judge and the scenario-writer reach it, in a run or not; every
+    // other attempt is refused and kept on the session's run, ended or handed off included
+    if (namesHoldout(tool, input) && !mayReachHoldout(caller)) {
+      const latest = await read($, run)
+      const who = caller === '' ? 'the session' : `a ${caller} agent`
+      if (latest !== null) await save($, withHoldoutRefusal(latest, `${tool} by ${who}`, await $.clock.now()))
+      $.ui.toast('pipeline-gates: a call naming the holdout store blocked')
+      return { deny: holdoutRefusal(tool) }
+    }
+    if (caller === SCENARIO_WRITER) {
+      const problem = namesHoldout(tool, input) ? writerStoreProblem(tool, input) : writerToolProblem(tool, input)
+      if (problem !== '') return refuse(`${tool} by the scenario-writer`, writerRefusal(problem))
+    }
+    // the judge judges the running env as a black box: no source, no diff, no file edit
+    if (caller === JUDGE) {
+      const problem = judgeToolProblem(tool, input)
+      if (problem !== '') return refuse(`${tool} by the judge`, judgeToolRefusal(problem))
+    }
+    // a test case's result is the judge's; after task reading the session only adds cases
+    const ops = caseOps(tool, input)
+    if (ops.length > 0) {
+      const refusal = caseRefusal(caseRole(caller, current), ops)
+      if (refusal !== '') return refuse('a test case change', refusal)
+    }
+    // the judge starts from the template prompt only, and nothing goes into one afterwards
+    if (tool === 'Agent' && input.subagent_type === JUDGE) {
+      const prompt = typeof input.prompt === 'string' ? input.prompt : ''
+      const problem = judgePromptProblem(prompt, current) || (await judgeEnvProblem($, prompt))
+      if (problem !== '') return refuse('a judge spawn off the template', judgePromptRefusal(problem))
+      await change($, markJudgeSpawn)
+    }
+    if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
+      const problem = writerSpawnProblem(current)
+      if (problem !== '') return refuse('a scenario-writer spawn', writerRefusal(`spawning the scenario-writer: ${problem}`))
+    }
+    const addressee = tool === 'SendMessage' ? await addresseeType($, input.to) : ''
+    if (addressee === JUDGE) return refuse('a message into a judge', JUDGE_RESUME_REFUSAL)
+    if (addressee === SCENARIO_WRITER) return refuse('a message into a scenario-writer', writerRefusal('nothing goes into a scenario-writer: it gets its prompt, writes and returns the counts'))
+
     const path = filePathOf(tool, input)
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     const isPr = command !== '' && isPrCreate(command)
@@ -537,13 +643,12 @@ export const register: Register = on => {
       }
     }
 
+    if (isDev) await change($, r => (r.developed === true ? r : { ...r, developed: true }))
     const ran = await next(e)
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
-    const agentId = (e as { agentId?: string }).agentId
     if (path !== null && isCodeEdit(path) && !isDocPath(path)) {
-      const isDocumenter = agentId !== undefined && (await agentType($, agentId)) === 'documenter'
-      if (!isDocumenter) {
+      if (caller !== 'documenter') {
         await change($, r => {
           const [next2, seq] = bump(r)
           return { ...next2, lastChange: seq }
@@ -572,11 +677,16 @@ export const register: Register = on => {
     return ran
   })
 
-  // a subagent's end: dev counts as a code change, review as the review the QC gate needs
+  // a subagent's end: dev counts as a code change, review as the review the QC gate needs, the
+  // judge's closing line as its verdict
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined && !e.isAborted && isActive(await read($, run))) {
       const type = await agentType($, e.agentId)
+      if (type === JUDGE) {
+        const answer = typeof (e as { answer?: unknown }).answer === 'string' ? String((e as { answer?: unknown }).answer) : ''
+        await change($, r => recordJudge(r, answer))
+      }
       if (type === 'dev' || type === 'review') {
         await change($, r => {
           const [next2, seq] = bump(r)
@@ -622,6 +732,9 @@ export const register: Register = on => {
         <Box flexDirection="column" rowGap={1}>
           <Text key="pipeline-ended" bold>{`${ended.charAt(0).toUpperCase()}${ended.slice(1)}.`}</Text>
           {blockLine(current) !== '' && <Text key="pipeline-ended-tasks" dimColor>{`tasks: ${blockLine(current)}`}</Text>}
+          {(current.holdoutRefusalCount ?? 0) > 0 && (
+            <Text key="pipeline-ended-holdout" dimColor>{`calls naming the holdout store refused: ${current.holdoutRefusalCount}`}</Text>
+          )}
           {current.pr !== undefined && (
             <Box key="pipeline-ended-pr" flexDirection="row" columnGap={1}>
               <Text dimColor>PR</Text>
@@ -743,13 +856,24 @@ export const register: Register = on => {
               'qc',
               qcHolds(current),
               <Box flexDirection="column" paddingLeft={2}>
-                <Text dimColor>{`since the last code change: review ${evidence.review ? '✓' : '○'} · green tests ${evidence.tests ? '✓' : '○'}`}</Text>
+                <Text dimColor>{`since the last code change: review ${evidence.review ? '✓' : '○'} · green tests ${evidence.tests ? '✓' : '○'} · judge ${evidence.judge ? '✓' : '○'}`}</Text>
                 {current.lastTests !== '' && <Text dimColor>{`last test run: ${current.lastTests}`}</Text>}
+                {current.judgeLine !== undefined && <Text dimColor>{`last judge: ${current.judgeLine}`}</Text>}
                 <Text dimColor>{roundsLine(current)}</Text>
               </Box>,
             )}
           </Box>,
         )}
+        {(current.holdoutRefusals ?? []).length > 0 &&
+          card(
+            'pipeline-holdout',
+            <Box flexDirection="column">
+              <Text bold>{`Holdout store: ${current.holdoutRefusalCount ?? 0} calls refused`}</Text>
+              {(current.holdoutRefusals ?? []).map(refusal => (
+                <Text dimColor>{`${ago(refusal.at)}  ${refusal.what}`}</Text>
+              ))}
+            </Box>,
+          )}
         {current.blocked.length > 0 &&
           card(
             'pipeline-blocked',

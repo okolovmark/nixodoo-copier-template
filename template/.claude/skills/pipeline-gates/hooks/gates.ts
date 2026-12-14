@@ -408,13 +408,19 @@ export function closedForDev(run: Run): GateName[] {
   return (['status', 'grill'] as const).filter(name => !isOpen(run[name]))
 }
 
+// a pass holds until the next code change, or a judge that blocks after it
 export function qcHolds(run: Run): boolean {
-  return isOpen(run.qc) && run.qcSeq > run.lastChange
+  const isVoidedByJudge = (run.lastJudge ?? 0) > run.qcSeq && run.isJudgeClean !== true
+  return isOpen(run.qc) && run.qcSeq > run.lastChange && !isVoidedByJudge
 }
 
-// what a QC pass rests on, since the last code change
-export function qcEvidence(run: Run): { review: boolean; tests: boolean } {
-  return { review: run.lastReview > run.lastChange, tests: run.lastGreen > run.lastChange }
+// what a QC pass rests on, since the last code change: the judge's verdict is the last judge's
+export function qcEvidence(run: Run): { review: boolean; tests: boolean; judge: boolean } {
+  return {
+    review: run.lastReview > run.lastChange,
+    tests: run.lastGreen > run.lastChange,
+    judge: Math.min(run.lastJudge ?? 0, run.lastJudgeSpawn ?? run.lastJudge ?? 0) > run.lastChange && run.isJudgeClean === true,
+  }
 }
 
 export function bump(run: Run): [Run, number] {
@@ -469,9 +475,11 @@ export function askedNote(answer: string): string {
 // what a QC pass still lacks since the last code change
 export function qcMissing(run: Run): string[] {
   const evidence = qcEvidence(run)
+  const lastJudge = run.judgeLine !== undefined && (run.lastJudge ?? 0) > run.lastChange ? ` (the last one closed: ${run.judgeLine})` : ''
   return [
     !evidence.review ? 'a review agent that finished after the last code change' : '',
     !evidence.tests ? 'a green Odoo test run (more than 0 tests) after the last code change' : '',
+    !evidence.judge ? `a judge agent that finished after the last code change, its closing line "JUDGE: … blocking: none"${lastJudge}` : '',
   ].filter(part => part !== '')
 }
 
@@ -502,10 +510,10 @@ export function recordVerdict(run: Run, verdict: string, summary: string, now: n
 
 export const MAX_FIX_ROUNDS = 3
 
-// A fix round: dev work handed out in Phases 2-3 after a review finished since the last round began.
-// Several dev agents spawned for one round count once.
+// A fix round: dev work handed out in Phases 2-3 after a review or a judge finished since the last
+// round began: one budget for both. Several dev agents spawned for one round count once.
 export function isNewRound(run: Run): boolean {
-  return run.phase >= 2 && run.phase <= 3 && run.lastReview > (run.roundSeq ?? 0)
+  return run.phase >= 2 && run.phase <= 3 && Math.max(run.lastReview, run.lastJudge ?? 0) > (run.roundSeq ?? 0)
 }
 
 export function roundsLeft(run: Run): number {
@@ -597,8 +605,8 @@ export function handOffBar(run: Run): string {
   if (run.mother !== undefined) {
     return 'pipeline-gates: the hand-off is refused: this run took its gates from another session, so it is a child, and a child carries its run on to its PR and Phase 7.'
   }
-  if (run.phase > 2 || run.lastChange > 0) {
-    return 'pipeline-gates: the hand-off is refused: this run has developed (a code change, or a phase past 2), so it carries on to its own PR and Phase 7.'
+  if (run.phase > 2 || hasDeveloped(run)) {
+    return 'pipeline-gates: the hand-off is refused: this run has developed (a dev agent, a code change, or a phase past 2), so it carries on to its own PR and Phase 7.'
   }
   return ''
 }
@@ -634,4 +642,432 @@ export function openGate(run: Run, name: GateName, how: string, now: number): Ru
   if (name !== 'qc') return { ...run, [name]: gate }
   const [next, seq] = bump(run)
   return { ...next, qc: gate, qcSeq: seq }
+}
+
+// Acceptance is judged apart from the session that develops: a `judge` agent runs the task's test
+// cases and its hidden holdout scenarios, which a `scenario-writer` agent wrote at the end of task
+// reading. The scenarios live in their own models of the production Odoo (project.holdout.*), which
+// every copy of the database drops; only those two agents reach them, and only the judge records a
+// test case's result.
+export const JUDGE = 'judge'
+export const SCENARIO_WRITER = 'scenario-writer'
+const HOLDOUT_AGENTS = new Set([JUDGE, SCENARIO_WRITER])
+// the store's models (and their tables), and the task's fields that list them
+const HOLDOUT = /project[._]holdout|holdout_(?:scenario|result)_ids/i
+const HOLDOUT_REFUSALS_KEPT = 20
+
+// The model an Odoo MCP call (the connector or a local server) works on: an MCP tool whose input
+// names one. The mod's own tools are none.
+export function connectorModel(tool: string, input: Record<string, unknown>): string | null {
+  if (!tool.startsWith('mcp__') || tool.startsWith('mcp__pipeline-gates__')) return null
+  return typeof input.model === 'string' ? input.model : null
+}
+
+// an Odoo call that names the holdout store anywhere in its input: the model, a domain, an
+// execute's arguments, a field of the task
+export function namesHoldout(tool: string, input: Record<string, unknown>): boolean {
+  return connectorModel(tool, input) !== null && HOLDOUT.test(JSON.stringify(input))
+}
+
+export function mayReachHoldout(agentType: string): boolean {
+  return HOLDOUT_AGENTS.has(agentType)
+}
+
+export function holdoutRefusal(tool: string): string {
+  return `pipeline-gates: ${tool} is refused: it names the holdout scenario store (project.holdout.*), which only the judge and scenario-writer agents read and write. The scenarios are hidden from every other session and agent on purpose: do not look for them, the judge tells you any that fails. This attempt is recorded on the run.`
+}
+
+export function withHoldoutRefusal(run: Run, what: string, at: number): Run {
+  return {
+    ...run,
+    holdoutRefusals: [{ what, at }, ...(run.holdoutRefusals ?? [])].slice(0, HOLDOUT_REFUSALS_KEPT),
+    holdoutRefusalCount: (run.holdoutRefusalCount ?? 0) + 1,
+  }
+}
+
+// Who changes a test case (project.task.testcase) over the connector. People in the Odoo UI are not
+// gated. A case's result is the judge's alone; after task reading the session that develops adds
+// cases and changes none (a changed requirement gets a replacement case, the judge disputes the old
+// one); test_reference is information on a case, no verdict.
+export const TESTCASE_MODEL = 'project.task.testcase'
+const TASK_MODEL = 'project.task'
+const JUDGE_FIELDS = new Set(['state', 'verified_by_id', 'verified_on', 'verification_kind', 'comments', 'is_from_holdout'])
+const INFO_FIELDS = new Set(['test_reference'])
+const READ_VERBS = new Set([
+  'search_read',
+  'read',
+  'search',
+  'search_count',
+  'read_group',
+  'get_model_fields',
+  'fields_get',
+  'name_search',
+  'name_get',
+  'default_get',
+  'get_metadata',
+  'check_access_rights',
+  'check_access_rule',
+  'exists',
+  'onchange',
+  'web_read',
+  'web_search_read',
+  'web_read_group',
+  'read_progress_bar',
+  'get_views',
+  'load_views',
+  'fields_view_get',
+])
+
+export type CaseOp = { kind: 'create' | 'write' | 'unlink' | 'other'; values: Record<string, unknown>; method: string }
+export type CaseRole = 'judge' | 'writer' | 'reading' | 'developing' | 'handedOff' | 'free'
+
+// the connector takes values and arguments as JSON text; a local server may take them as objects.
+// Text that is no JSON stands for values nobody can read, which only a person may send (fails closed).
+const UNREADABLE = '(values that are no JSON)'
+
+function parsed(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    return { [UNREADABLE]: true }
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+function recordsOf(value: unknown): Record<string, unknown>[] {
+  const found = parsed(value)
+  if (Array.isArray(found)) return found.map(asRecord).filter((record): record is Record<string, unknown> => record !== null)
+  const record = asRecord(found)
+  return record === null ? [] : [record]
+}
+
+type ModelOps = { kind: CaseOp['kind']; values: Record<string, unknown>[]; method: string }
+
+// what a call of one model changes: create (copy and name_create too), write, unlink, an execute of
+// one of those, or another method (action_set_passed, ...), which may record a result; a read, none
+function modelOps(verb: string, input: Record<string, unknown>): ModelOps | null {
+  if (verb === 'create') return { kind: 'create', values: recordsOf(input.values), method: verb }
+  if (verb === 'write') {
+    const updates = recordsOf(input.updates).map(update => (update[UNREADABLE] === true ? update : asRecord(parsed(update.values)) ?? {}))
+    return { kind: 'write', values: [...recordsOf(input.values), ...updates], method: verb }
+  }
+  if (verb === 'unlink' || verb === 'delete') return { kind: 'unlink', values: [], method: verb }
+  if (verb !== 'execute') return READ_VERBS.has(verb) ? null : { kind: 'other', values: [], method: verb }
+  const method = typeof input.method === 'string' ? input.method : ''
+  const args = parsed(input.args)
+  const list = Array.isArray(args) ? args : []
+  const kwargs = asRecord(parsed(input.kwargs)) ?? {}
+  if (asRecord(args)?.[UNREADABLE] === true || kwargs[UNREADABLE] === true) {
+    return READ_VERBS.has(method) ? null : { kind: 'write', values: [{ [UNREADABLE]: true }], method }
+  }
+  if (method === 'create') return { kind: 'create', values: recordsOf(list[0] ?? kwargs.vals_list ?? kwargs.vals), method }
+  if (method === 'copy') return { kind: 'create', values: recordsOf(list[1] ?? kwargs.default ?? {}), method }
+  if (method === 'name_create') return { kind: 'create', values: [{ name: list[0] ?? kwargs.name ?? '' }], method }
+  if (method === 'write') return { kind: 'write', values: recordsOf(list[1] ?? kwargs.vals), method }
+  if (method === 'unlink') return { kind: 'unlink', values: [], method }
+  return READ_VERBS.has(method) ? null : { kind: 'other', values: [], method }
+}
+
+// a task's testcase_ids commands: (0, _, vals) creates, (1, id, vals) writes, (2|3, id) removes,
+// (4|5|6, ...) moves cases between tasks
+function commandOps(values: Record<string, unknown>): CaseOp[] {
+  if (values[UNREADABLE] === true) return [{ kind: 'write', values, method: 'write' }]
+  const commands = parsed(values.testcase_ids)
+  if (!Array.isArray(commands)) return asRecord(commands)?.[UNREADABLE] === true ? [{ kind: 'write', values: { [UNREADABLE]: true }, method: 'write' }] : []
+  return commands.map((command): CaseOp => {
+    const [code, , vals] = Array.isArray(command) ? (command as unknown[]) : []
+    if (code === 0) return { kind: 'create', values: asRecord(vals) ?? {}, method: 'create' }
+    if (code === 1) return { kind: 'write', values: asRecord(vals) ?? {}, method: 'write' }
+    if (code === 2 || code === 3) return { kind: 'unlink', values: {}, method: 'unlink' }
+    return { kind: 'write', values: { task_id: true }, method: 'write' }
+  })
+}
+
+// The test case changes an Odoo call makes: on project.task.testcase itself, or through a task's
+// testcase_ids. A read makes none.
+export function caseOps(tool: string, input: Record<string, unknown>): CaseOp[] {
+  const model = connectorModel(tool, input)
+  if (model !== TESTCASE_MODEL && model !== TASK_MODEL) return []
+  const ops = modelOps(tool.slice(tool.lastIndexOf('__') + 2), input)
+  if (ops === null) return []
+  if (model === TASK_MODEL) return ops.kind === 'create' || ops.kind === 'write' ? ops.values.flatMap(commandOps) : []
+  const values = ops.values.length === 0 ? [{}] : ops.values
+  return values.map(each => ({ kind: ops.kind, values: each, method: ops.method }))
+}
+
+// A run has developed once a dev agent was spawned, a code change was made, the QC gate was entered,
+// or it took its gates from a mother (a child develops from its start). It stays so, whatever phase
+// it calls next: the grill press enters Phase 2 in the middle of task reading, and a step back to
+// Phase 1 gives nothing back.
+export function hasDeveloped(run: Run): boolean {
+  return run.developed === true || run.lastChange > 0 || run.mother !== undefined || run.phaseAt.slice(3).some(at => at > 0)
+}
+
+// Who is calling, for the test case rules: the two holdout agents by their type, else the session's
+// run: task reading (until it develops), development, handed off, or no run at all.
+export function caseRole(agentType: string, run: Run | null): CaseRole {
+  if (agentType === JUDGE) return 'judge'
+  if (agentType === SCENARIO_WRITER) return 'writer'
+  if (isHandedOff(run)) return 'handedOff'
+  if (isActive(run)) return hasDeveloped(run) ? 'developing' : 'reading'
+  return 'free'
+}
+
+// the judge's fields a change sets; a new case may come Not run, and empty
+function verdictFields(op: CaseOp): string[] {
+  return Object.entries(op.values)
+    .filter(([name, value]) => name === UNREADABLE || (JUDGE_FIELDS.has(name) && !(op.kind === 'create' && (value === 'not_run' || !value))))
+    .map(([name]) => name)
+}
+
+function opRefusal(role: CaseRole, op: CaseOp): string {
+  const names = Object.keys(op.values)
+  const verdict = verdictFields(op)
+  const onlyJudge = verdict.includes(UNREADABLE)
+    ? 'its values are no JSON the gate can read, so it cannot tell whether they record a result: only the judge records one.'
+    : `only the judge records a test case's result (${verdict.join(', ') || 'state'}); no other agent or session writes one (people in the Odoo UI are not gated).`
+  if (role === 'writer') return 'the scenario-writer writes holdout scenarios only, never a test case.'
+  if (role === 'handedOff') return 'this session handed its run off: its child creates cases, and the judge records their results.'
+  if (role === 'judge') {
+    if (op.kind === 'create') return op.values.is_from_holdout === true ? '' : 'the judge creates only the "from holdout" copy of a failed scenario (is_from_holdout true).'
+    if (op.kind === 'write') {
+      const others = names.filter(name => !JUDGE_FIELDS.has(name))
+      return others.length === 0 ? '' : `the judge writes a case's result, verification and comments only, never ${others.join(', ')}.`
+    }
+    return op.kind === 'unlink'
+      ? 'the judge deletes no case.'
+      : 'the judge records a result with a write of state, verification_kind and comments, and calls no other method on a case.'
+  }
+  if (verdict.includes(UNREADABLE)) return onlyJudge
+  if (op.kind === 'other' && (role === 'developing' || op.method.startsWith('action_set_'))) return onlyJudge
+  if (role === 'developing') {
+    if (op.kind === 'create') return verdict.length === 0 ? '' : onlyJudge
+    if (op.kind === 'write') {
+      return names.every(name => INFO_FIELDS.has(name))
+        ? ''
+        : 'after task reading the session that develops changes no existing case: it creates a new one (a changed requirement gets a replacement case, which the judge sets against the old one), and may set test_reference.'
+    }
+    return 'after task reading no case is deleted: the judge disputes one that no longer applies, or a person sets it in the Odoo UI.'
+  }
+  return verdict.length === 0 ? '' : onlyJudge
+}
+
+export function caseRefusal(role: CaseRole, ops: readonly CaseOp[]): string {
+  for (const op of ops) {
+    const why = opRefusal(role, op)
+    if (why !== '') return `pipeline-gates: this test case ${op.kind === 'other' ? 'call' : op.kind} is refused: ${why}`
+  }
+  return ''
+}
+
+// The judge's prompt is a fixed template: the env, its URL, the tasks and the modules the change
+// touches, nothing of the session that developed (no diff, no conversation, no hint).
+export const JUDGE_PROMPT_HEAD = 'Judge the acceptance of a pipeline run.'
+export const JUDGE_PROMPT_TEMPLATE = `${JUDGE_PROMPT_HEAD}\nslug: <slug>\nurl: <the env's URL, ending in /web>\ntasks: <task keys>\nmodules: <module names, or none>`
+const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/
+const ENV_URL = /^https?:\/\/[A-Za-z0-9._-]+(?::\d{2,5})?\/web\/?$/
+const MODULE_NAME = /^[a-z][a-z0-9_]{0,99}$/
+
+// '' for a prompt that is the template, else what is wrong with it
+export function judgePromptProblem(prompt: string, run: Run | null): string {
+  const lines = prompt.trim().split(/\r?\n/).map(line => line.trim())
+  if (lines.length !== 5 || lines[0] !== JUDGE_PROMPT_HEAD) return 'it is not the five lines of the template'
+  const value = (at: number, name: string): string | null => {
+    const line = lines[at] ?? ''
+    return line.startsWith(`${name}:`) ? line.slice(name.length + 1).trim() : null
+  }
+  const slug = value(1, 'slug')
+  if (slug === null || !SLUG.test(slug)) return 'line 2 is not "slug: <slug>" (lowercase letters, digits and -)'
+  const url = value(2, 'url')
+  if (url === null || !ENV_URL.test(url)) return `line 3 is not "url: <the env's URL>" (http(s)://host[:port]/web)`
+  const keys = (value(3, 'tasks') ?? '').split(/[\s,]+/).filter(key => key !== '')
+  if (value(3, 'tasks') === null || keys.length === 0 || keys.some(key => taskKeyIn(key) !== key)) return 'line 4 is not "tasks: <task keys>"'
+  if (isActive(run) && run.task !== '') {
+    const ofRun = new Set([run.task, ...tasksOf(run).map(task => task.key)])
+    const others = keys.filter(key => !ofRun.has(key))
+    if (others.length > 0) return `line 4 names ${others.join(', ')}, not a task of this run`
+  }
+  const modules = (value(4, 'modules') ?? '').split(/[\s,]+/).filter(name => name !== '')
+  const isNone = modules.length === 1 && modules[0] === 'none'
+  if (value(4, 'modules') === null || modules.length === 0 || (!isNone && modules.some(name => !MODULE_NAME.test(name)))) {
+    return 'line 5 is not "modules: <module names>" (or "modules: none")'
+  }
+  return ''
+}
+
+// the env and the modules a prompt that is the template names
+export function judgePromptFields(prompt: string): { slug: string; url: string; modules: string[] } {
+  const lines = prompt.trim().split(/\r?\n/).map(line => line.trim())
+  const value = (at: number, name: string) => (lines[at] ?? '').slice(name.length + 1).trim()
+  const modules = value(4, 'modules').split(/[\s,]+/).filter(name => name !== '' && name !== 'none')
+  return { slug: value(1, 'slug'), url: value(2, 'url'), modules }
+}
+
+export function judgePromptRefusal(problem: string): string {
+  return `pipeline-gates: spawning the judge is refused: its prompt must be the template and nothing else (${problem}). The judge reads the cases, the decisions and the scenarios itself; nothing of the development goes to it:\n${JUDGE_PROMPT_TEMPLATE}`
+}
+
+// The judge is a black box: no file edit, no read of the source or of the developer's test output,
+// no git or gh (no diff, log or pull request). Under .worktrees/ it reads only an env's own files
+// (.worktrees/_env/<slug>/: odoo.log, odoo.conf, port, db and the browser's folder); the env's data/
+// holds the addons farm, links into the worktree, and its other logs are the developer's test runs.
+// A bare .worktrees, a glob, a step up (..) and a recursive scan (it would descend into .worktrees
+// from any folder above it) count as source.
+const FS_READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS'])
+const WORKTREES_PATH = /\.worktrees((?:\/[^\s'"`;|&<>(),]*)?)/g
+// a glob that spells the folder (.w*, .wor?trees)
+const WORKTREES_GLOB = /\/\.w[^/\s]*[*?[][^/\s]*(?:\/|$)/
+const ENV_FILES = new Set(['odoo.log', 'odoo.conf', 'port', 'db', 'browser'])
+// in browser/: the developer's demo scenario, its data and its takes
+const DEMO_FILE = /_demo\.|\.(?:js|json|webm|mp4)$/
+const SCANNERS = new Set(['find', 'fd', 'fdfind', 'bfs', 'tree', 'ag', 'ack', 'locate', 'du', 'rgrep'])
+const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep', 'ugrep', 'ug'])
+// programs that run the program after them
+const RUNNERS = new Set(['xargs', 'busybox', 'parallel'])
+
+function namesSource(text: string): boolean {
+  if (/(?:^|\/)\.\.(?:\/|$)/.test(text) || WORKTREES_GLOB.test(text)) return true
+  for (const [, tail = ''] of text.matchAll(WORKTREES_PATH)) {
+    const parts = tail.split('/').slice(1)
+    const [top = '', slug = '', below = ''] = parts
+    // ${VAR} is a variable, not a brace expansion
+    const isGlob = /[*?[{]/.test(parts.join('/').replace(/\$\{[^}]*\}/g, 'x'))
+    const isDemo = below === 'browser' && DEMO_FILE.test(parts[parts.length - 1] ?? '')
+    if (!(top === '_env' && slug !== '' && ENV_FILES.has(below) && !isGlob && !isDemo)) return true
+  }
+  return false
+}
+
+// a scan of whole folders: find and its kin, a recursive grep, rg into hidden or ignored folders, ls -R
+function scansFolders(name: string, args: readonly string[]): boolean {
+  if (SCANNERS.has(name)) return true
+  if (RUNNERS.has(name)) {
+    const at = args.findIndex(arg => !arg.startsWith('-'))
+    const program = (args[at] ?? '').slice((args[at] ?? '').lastIndexOf('/') + 1)
+    return at !== -1 && (scansFolders(program, args.slice(at + 1)) || program === 'git' || program === 'gh')
+  }
+  const flags = args.filter(arg => arg.startsWith('-'))
+  if (GREPS.has(name)) {
+    const recursesDirectories = args.some((arg, i) => /^(?:--directories|-d)$/.test(arg) && args[i + 1] === 'recurse')
+    return recursesDirectories || flags.some(flag => /^-[A-Za-z]*[rR]/.test(flag) || /^--(?:dereference-)?rec|^--directories=recurse/.test(flag))
+  }
+  if (name === 'rg') return flags.some(flag => /^-[A-Za-z]*[u.]/.test(flag) || /^--(?:hidden|no-ignore|unrestricted)/.test(flag))
+  if (name === 'ls') return flags.some(flag => /^-[A-Za-z]*R/.test(flag) || flag === '--recursive')
+  return false
+}
+
+function runsSourceTool(command: string, depth = 0): boolean {
+  if (depth > 3) return /\b(?:git|gh)\s/.test(command)
+  return scanShell(command).commands.some(({ words, heredocs }) => {
+    if (words.some(word => word !== REDIRECT && namesSource(word))) return true
+    if (heredocs.some(namesSource)) return true
+    const [program = '', ...args] = programOf(words)
+    const name = program.slice(program.lastIndexOf('/') + 1)
+    if (name === 'git' || name === 'gh' || scansFolders(name, args)) return true
+    if (name === 'eval') return runsSourceTool(args.join(' '), depth + 1)
+    if (!SHELLS.has(name)) return false
+    const script = args.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
+    return script === -1 ? heredocs.some(body => runsSourceTool(body, depth + 1)) : runsSourceTool(args[script + 1] ?? '', depth + 1)
+  })
+}
+
+// '' when the judge may make this call, else why not
+export function judgeToolProblem(tool: string, input: Record<string, unknown>): string {
+  if (FILE_TOOLS.has(tool)) return 'the judge edits no file'
+  if (FS_READ_TOOLS.has(tool)) {
+    // Grep's pattern is a regex to search for, not a place; Grep skips the folders .gitignore lists
+    // (.worktrees among them); Glob and LS take an absolute path into the env folder
+    const places = [input.file_path, input.path, tool === 'Grep' ? input.glob : input.pattern]
+    const isUnnamedListing = (tool === 'Glob' || tool === 'LS') && !(typeof input.path === 'string' && input.path.includes('/.worktrees/_env/'))
+    if (isUnnamedListing) return 'the judge lists only in the env folder: Glob and LS take its absolute path (browser/)'
+    return places.some(place => typeof place === 'string' && namesSource(place))
+      ? "the judge reads none of the source or the developer's test output: name the env's file (odoo.log, odoo.conf, port, db, browser/)"
+      : ''
+  }
+  // a shell of any tool (Bash, Monitor)
+  if (typeof input.command === 'string' && runsSourceTool(input.command)) {
+    return "the judge runs no git, gh or folder scan and reads none of the source or the developer's test output: it judges the running env, never the code"
+  }
+  return ''
+}
+
+export function judgeToolRefusal(problem: string): string {
+  return `pipeline-gates: refused: ${problem}. Run each step as written: the UI through wt-browser.sh as the role named, a backend step by your own odoo shell check on the session database.`
+}
+
+export const JUDGE_RESUME_REFUSAL =
+  'pipeline-gates: nothing goes into a judge that is running or done: a ruling on a dispute, or the next round, is a fresh judge with the template prompt.'
+
+// The judge's verdict is the last line of its answer: "JUDGE: … · blocking: none" when nothing in
+// it blocks the QC pass, else "blocking: <case ids>"; no such line blocks.
+export function judgeLineOf(answer: string): string {
+  const lines = answer
+    .split(/\r?\n/)
+    .map(line => line.trim().replace(/^[`*_>\s]+|[`*_\s]+$/g, ''))
+    .filter(line => line !== '')
+  const last = lines[lines.length - 1] ?? ''
+  return last.startsWith('JUDGE:') ? last.slice(0, 300) : ''
+}
+
+export function isCleanJudgeLine(line: string): boolean {
+  return /(?:^JUDGE:|[·|;,]|\s-)\s*blocking:\s*none\.?\s*$/i.test(line)
+}
+
+// a judge spawned: its verdict counts only when no code change came after this
+export function markJudgeSpawn(run: Run): Run {
+  const [next, seq] = bump(run)
+  return { ...next, judgeSpawnSeq: seq }
+}
+
+// A judge's verdict, when it finished: when it was spawned and when it finished (a code change in
+// between voids it, a blocking verdict after a pass voids that pass). A judge that ended with no
+// JUDGE: line gave no verdict: the last one stands.
+export function recordJudge(run: Run, answer: string): Run {
+  const line = judgeLineOf(answer)
+  if (line === '') return run
+  const [next, seq] = bump(run)
+  return { ...next, lastJudge: seq, lastJudgeSpawn: run.judgeSpawnSeq ?? seq, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
+}
+
+// The scenario-writer works in task reading: a spawn once the run has developed, or from a session
+// that handed its run off, is refused, and so is anything sent into one. In the store it reads and
+// creates scenarios; it changes and deletes none, and writes no result.
+export function writerSpawnProblem(run: Run | null): string {
+  if (isHandedOff(run)) return 'this session handed its run off'
+  return isActive(run) && hasDeveloped(run) ? 'this run has developed; scenarios are written in task reading, before any code' : ''
+}
+
+export function writerStoreProblem(tool: string, input: Record<string, unknown>): string {
+  const ops = modelOps(tool.slice(tool.lastIndexOf('__') + 2), input)
+  if (ops === null || (ops.kind === 'create' && connectorModel(tool, input) === 'project.holdout.scenario')) return ''
+  return 'the scenario-writer reads the store and creates scenarios; it changes and deletes none, and writes no result'
+}
+
+// the writer's shell is for decision records only: kb search, kb show, kb adr check
+const WRITER_FILTERS = new Set(['head', 'tail', 'grep', 'jq', 'echo', 'true'])
+
+export function writerToolProblem(tool: string, input: Record<string, unknown>): string {
+  if (FILE_TOOLS.has(tool)) return 'the scenario-writer edits no file'
+  // a shell of any tool (Bash, Monitor)
+  if (typeof input.command !== 'string') return ''
+  const commands = scanShell(input.command).commands
+  const isAllowed = ({ words }: ShellCommand) => {
+    const [program = '', verb = '', sub = ''] = programOf(words)
+    const name = program.slice(program.lastIndexOf('/') + 1)
+    const writesFile = words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^\d$/.test(word))
+    const isKbRead = name === 'kb' && (verb === 'search' || verb === 'show' || (verb === 'adr' && sub === 'check'))
+    return !writesFile && (isKbRead || WRITER_FILTERS.has(name))
+  }
+  const hasKbRead = commands.some(({ words }) => (programOf(words)[0] ?? '').endsWith('kb'))
+  return hasKbRead && commands.every(isAllowed)
+    ? ''
+    : "the scenario-writer's shell runs kb search, kb show and kb adr check only (filters after them, no file written): a scenario goes nowhere but the store"
+}
+
+export function writerRefusal(problem: string): string {
+  return `pipeline-gates: refused: ${problem}.`
 }
