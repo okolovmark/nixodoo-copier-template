@@ -243,12 +243,17 @@ async function save($: EngineInterface, next: Run | null): Promise<void> {
 
 // applied to the run as it is when the change lands: two calls at once lose neither
 async function change($: EngineInterface, apply: (current: Run) => Run): Promise<void> {
+  await changeAny($, current => (isActive(current) ? apply(current) : current))
+}
+
+// the same for the session's run whatever its state, ended or handed off included
+async function changeAny($: EngineInterface, apply: (current: Run) => Run): Promise<void> {
   let changed: Run | null = null
   await update($, run, current => {
-    changed = isActive(current) ? apply(current) : current
+    changed = current === null ? null : apply(current)
     return changed
   })
-  if (isActive(changed)) await $.store.set(`run:${await $.session.id()}`, changed)
+  if (changed !== null) await $.store.set(`run:${await $.session.id()}`, changed)
 }
 
 // A run for another task is a new run with its gates closed again: an earlier run left open (stopped
@@ -654,8 +659,8 @@ export const register: Register = on => {
     const agentId = (e as { agentId?: string }).agentId
     const caller = agentId === undefined ? '' : await agentType($, agentId)
     const refuse = async (what: string, deny: string) => {
-      const latest = await read($, run)
-      if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+      const at = await $.clock.now()
+      await change($, r => withBlock(r, what, at))
       $.ui.toast(`pipeline-gates: ${what} blocked`)
       return { deny }
     }
@@ -663,9 +668,9 @@ export const register: Register = on => {
     // the holdout store: only the judge and the scenario-writer reach it, in a run or not; every
     // other attempt is refused and kept on the session's run, ended or handed off included
     if (namesHoldout(tool, input) && !mayReachHoldout(caller)) {
-      const latest = await read($, run)
       const who = caller === '' ? 'the session' : `a ${caller} agent`
-      if (latest !== null) await save($, withHoldoutRefusal(latest, `${tool} by ${who}`, await $.clock.now()))
+      const at = await $.clock.now()
+      await changeAny($, r => withHoldoutRefusal(r, `${tool} by ${who}`, at))
       $.ui.toast('pipeline-gates: a call naming the holdout store blocked')
       return { deny: holdoutRefusal(tool) }
     }
@@ -689,13 +694,12 @@ export const register: Register = on => {
       const prompt = typeof input.prompt === 'string' ? input.prompt : ''
       const problem = judgePromptProblem(prompt, current) || (await judgeEnvProblem($, prompt))
       if (problem !== '') return refuse('a judge spawn off the template', judgePromptRefusal(problem))
-      const latest = await read($, run)
-      if (isActive(latest)) {
-        const [marked, seq] = markJudgeSpawn(latest)
-        await save($, marked)
+      await change($, r => {
+        const [marked, seq] = markJudgeSpawn(r)
         judgeSpawn = seq
-        judgeRun = latest.startedAt
-      }
+        judgeRun = r.startedAt
+        return marked
+      })
     }
     if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
       const problem = writerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
@@ -767,7 +771,8 @@ export const register: Register = on => {
         const answer = mayAskGrill(current) ? await waitForGrill($, current, what) : null
         const latest = await read($, run)
         if (isActive(latest) && closedForDev(latest).length > 0) {
-          await save($, withBlock(latest, what, await $.clock.now()))
+          const at = await $.clock.now()
+          await change($, r => withBlock(r, what, at))
           $.ui.toast(`pipeline-gates: ${what} blocked`)
           return { deny: devRefusal(latest, what, answer === null || isOpen(latest.grill) ? '' : askedNote(answer)) }
         }
@@ -775,13 +780,15 @@ export const register: Register = on => {
       // a fix round: a fresh dev agent, and no more than the rounds the person allows
       if (isNewRound(current) && closedForDev(current).length === 0) {
         if (tool === 'SendMessage' && (await addresseeType($, input.to)) === 'dev') {
-          await save($, withBlock(current, 'a fix round sent into an old dev agent', await $.clock.now()))
+          const at = await $.clock.now()
+          await change($, r => withBlock(r, 'a fix round sent into an old dev agent', at))
           $.ui.toast('pipeline-gates: fix round into an old dev agent blocked')
           return { deny: RESUME_REFUSAL }
         }
         if (isDev) {
           if (roundsLeft(current) <= 0) {
-            await save($, withBlock(current, `fix round ${(current.fixRounds ?? 0) + 1}`, await $.clock.now()))
+            const at = await $.clock.now()
+            await change($, r => withBlock(r, `fix round ${(r.fixRounds ?? 0) + 1}`, at))
             $.ui.toast('pipeline-gates: fix round blocked, the user decides')
             return { deny: roundsRefusal(current) }
           }
@@ -789,7 +796,8 @@ export const register: Register = on => {
         }
       }
       if (isPr && !qcHolds(current)) {
-        await save($, withBlock(current, 'gh pr create', await $.clock.now()))
+        const at = await $.clock.now()
+        await change($, r => withBlock(r, 'gh pr create', at))
         $.ui.toast('pipeline-gates: gh pr create blocked')
         return { deny: prRefusal(current) }
       }

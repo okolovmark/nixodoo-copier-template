@@ -1231,6 +1231,22 @@ test('a folder outside any repository is asked once', async ($, on) => {
   expect(gitCalls.filter(call => call === 'rev-parse /tmp/s')).toHaveLength(1)
 })
 
+test('two calls refused at once both keep their block: the run is updated as it is when each lands', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  const refused = await Promise.all([
+    $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' }),
+    $.tool.call({ tool: 'Bash', command: 'cd /p && gh pr create --fill' }),
+  ])
+  expect(refused.map(result => result.deny === undefined)).toEqual([false, false])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.findAll({ type: 'Text', text: /  gh pr create$/ })).toHaveLength(2)
+  await pane.unmount()
+})
+
 test('a staged nested repository leaves the code state readable: a write next to it is seen', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
