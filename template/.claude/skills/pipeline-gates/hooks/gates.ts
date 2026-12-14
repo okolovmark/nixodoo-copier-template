@@ -122,6 +122,9 @@ export function isReleaseNotePath(path: string): boolean {
 // to it. REDIRECT stands before a redirection's target, which is no word of the command.
 type ShellCommand = { words: string[]; heredocs: string[] }
 const REDIRECT = '\u0000>'
+// before the source of an input redirection, which is read, not written
+const READ_REDIRECT = '\u0000<'
+const isRedirect = (word: string | undefined): boolean => word === REDIRECT || word === READ_REDIRECT
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
 // what may stand before the program a simple command runs
 const RESERVED = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do'])
@@ -261,7 +264,7 @@ function scanShell(src: string, start = 0, isNested = false): { commands: ShellC
       // a redirection (2>&1, &>log, <<<text): a file descriptor before it is no word either
       if (word !== null && /^\d+$/.test(word)) word = null
       endWord()
-      current.words.push(REDIRECT)
+      current.words.push(c === '<' ? READ_REDIRECT : REDIRECT)
       i++
       while (i < src.length && '<>&|'.includes(src.charAt(i))) i++
     } else {
@@ -276,7 +279,7 @@ function scanShell(src: string, start = 0, isNested = false): { commands: ShellC
 // the program a simple command runs, then its arguments: past assignments, redirections, reserved
 // words and the wrappers that run the program after them
 function programOf(words: readonly string[]): string[] {
-  const args = words.filter((word, i) => word !== REDIRECT && words[i - 1] !== REDIRECT)
+  const args = words.filter((word, i) => !isRedirect(word) && !isRedirect(words[i - 1]))
   let at = 0
   let isWrapped = false
   while (at < args.length) {
@@ -312,6 +315,125 @@ export function isPrCreate(command: string, depth = 0): boolean {
     const script = args.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
     return script === -1 ? heredocs.some(body => isPrCreate(body, depth + 1)) : isPrCreate(args[script + 1] ?? '', depth + 1)
   })
+}
+
+// The programs that change files, as a Bash command runs them: a file written by the shell, in place,
+// by a copy or a formatter, git putting files back, and a script that writes the files it names.
+const FILE_WRITERS = new Set(['tee', 'rm', 'truncate', 'touch', 'unlink', 'shred'])
+const IN_PLACE_EDITORS = new Set(['sed', 'perl', 'ruby'])
+const COPIERS = new Set(['cp', 'mv', 'install', 'ln', 'rsync'])
+const FORMATTERS = new Set(['black', 'isort', 'autopep8', 'autoflake', 'prettier', 'eslint', 'pre-commit'])
+const GIT_WRITES = new Set([
+  'am',
+  'apply',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'merge',
+  'mv',
+  'pull',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+])
+const INTERPRETER = /^(?:python[\d.]*|node|perl|ruby|php|deno|bun)$/
+// a script that writes a file, in Python, Node, Perl or Ruby
+const WRITE_MARKER =
+  /\.write(?:_text|_bytes|lines)?\(|\bopen\([^)]*,\s*['"][wax]|\b(?:write|append)File(?:Sync)?\(|\b(?:rename|unlink|copyFile|rm)Sync\(|\bshutil\.|\bos\.(?:replace|rename|remove|unlink)\(|\.(?:unlink|rename|touch)\(|\bopen\(\s*\w+\s*,\s*['"][>+]|\bFile\.write\b/
+// a path a script names: an addons source file, or a file of a session worktree
+const CODE_TOKEN = /[^\s'"`;|&<>(),=[\]{}]*(?:\/\.worktrees\/[^\s'"`;|&<>(),[\]{}]+|\.(?:py|js|xml|csv|scss|css|sql|po)(?!\w))/g
+
+// a word of a command as a path: its leading variable expanded where the line set it, relative to the
+// folder the line moved to
+function pathOf(word: string, dir: string, vars: ReadonlyMap<string, string>): string {
+  const expanded = word.replace(/^\$\{?([A-Za-z_]\w*)\}?/, (whole, name: string) =>
+    name === 'PWD' ? dir : name === 'HOME' ? '~' : (vars.get(name) ?? whole),
+  )
+  return /^[/~$]/.test(expanded) ? expanded : `${dir}/${expanded.replace(/^\.\//, '')}`
+}
+
+// The code files a Bash command writes, as far as its text tells: what Edit and Write would have done.
+// `root` is the folder it starts in; a script that writes and names no code file counts for none.
+export function bashCodeWrites(command: string, root: string): string[] {
+  return [...new Set(shellWrites(command, root, new Map(), 0))].filter(isCodeEdit)
+}
+
+function shellWrites(command: string, root: string, outer: ReadonlyMap<string, string>, depth: number): string[] {
+  let dir = root
+  const vars = new Map(outer)
+  const written: string[] = []
+  const at = (word: string) => pathOf(word, dir, vars)
+  for (const { words, heredocs } of scanShell(command).commands) {
+    const args = programOf(words)
+    if (args.length === 0) {
+      for (const word of words) {
+        const assigned = /^([A-Za-z_]\w*)=(.*)$/.exec(word)
+        if (assigned !== null) vars.set(assigned[1] ?? '', at(assigned[2] ?? ''))
+      }
+      continue
+    }
+    words.forEach((word, i) => {
+      if (words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word)) written.push(at(word))
+    })
+    const [program = '', ...rest] = args
+    const name = program.slice(program.lastIndexOf('/') + 1)
+    const operands = rest.filter(arg => !arg.startsWith('-'))
+    const isCheckOnly = rest.some(arg => arg === '--check' || arg === '--diff')
+    if (name === 'cd') dir = at(operands[0] ?? '~')
+    else if (FILE_WRITERS.has(name)) written.push(...operands.map(at))
+    else if (IN_PLACE_EDITORS.has(name) && rest.some(arg => /^-[A-Za-z]*i|^--in-place/.test(arg))) {
+      written.push(...operands.map(at))
+    } else if (COPIERS.has(name)) {
+      const target = rest.findIndex(arg => arg === '-t' || arg === '--target-directory')
+      const dest = target === -1 ? (operands[operands.length - 1] ?? '') : (rest[target + 1] ?? '')
+      const sources = target === -1 ? operands.slice(0, -1) : operands.filter(arg => arg !== dest)
+      // into a folder: the files land there under their own names
+      const isFolder = dest.endsWith('/') || !/\.\w+$/.test(dest)
+      written.push(...(isFolder ? sources.map(source => at(`${dest.replace(/\/$/, '')}/${source.slice(source.lastIndexOf('/') + 1)}`)) : [at(dest)]))
+      if (name === 'mv') written.push(...sources.map(at))
+    } else if (
+      (name === 'ruff' && (rest[0] === 'format' || rest.some(arg => arg.startsWith('--fix') && arg !== '--fix=false'))) ||
+      (FORMATTERS.has(name) && (name !== 'prettier' || rest.includes('--write')) && (name !== 'eslint' || rest.includes('--fix')))
+    ) {
+      if (!isCheckOnly) {
+        const paths = operands.filter(arg => !['format', 'check', 'run'].includes(arg))
+        written.push(...(paths.length > 0 ? paths.map(at) : [`${dir}/*.py`]))
+      }
+    } else if (name === 'git') {
+      let repo = dir
+      let i = 0
+      while (i < rest.length && (rest[i] ?? '').startsWith('-')) {
+        if (rest[i] === '-C') repo = at(rest[i + 1] ?? '')
+        i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+      }
+      if (GIT_WRITES.has(rest[i] ?? '')) {
+        const after = rest.slice(i + 1)
+        const dash = after.indexOf('--')
+        const files = dash === -1 ? after.filter(arg => /\.\w+$/.test(arg) && !arg.startsWith('-')) : after.slice(dash + 1)
+        written.push(...(files.length > 0 ? files.map(file => pathOf(file, repo, vars)) : [`${repo}/*.py`]))
+      }
+    } else if (INTERPRETER.test(name)) {
+      const inline = rest.findIndex(arg => /^-[A-Za-z]*[ce]$/.test(arg))
+      const script = [...heredocs, inline === -1 ? '' : (rest[inline + 1] ?? '')].join('\n')
+      const file = inline === -1 && heredocs.length === 0 ? (operands[0] ?? '') : ''
+      if (file !== '') {
+        // a script file of the tooling writes no code; another is judged by the code files it is given
+        if (!TOOLING_PATH.test(at(file))) written.push(...operands.slice(1).map(at))
+      } else if (WRITE_MARKER.test(script)) {
+        const named = [script, rest.join(' ')].flatMap(text => [...text.matchAll(CODE_TOKEN)].map(match => at(match[0])))
+        written.push(...named)
+      }
+    } else if ((SHELLS.has(name) || name === 'eval') && depth < 3) {
+      const flag = rest.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
+      const inner = name === 'eval' ? rest.join(' ') : flag !== -1 ? (rest[flag + 1] ?? '') : heredocs.join('\n')
+      written.push(...shellWrites(inner, dir, vars, depth + 1))
+    }
+  }
+  return written
 }
 
 // the pull request a gh pr create printed, '' when none

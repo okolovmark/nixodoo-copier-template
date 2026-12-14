@@ -3,6 +3,7 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { BlockTask, Gate, GateName, Run, TaskState } from '../types'
 import {
+  bashCodeWrites,
   ASK_CONFIRM,
   ASK_HEADER,
   ASK_MECHANICAL,
@@ -621,16 +622,20 @@ export const register: Register = on => {
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     const isPr = command !== '' && isPrCreate(command)
     const isDev = tool === 'Agent' && input.subagent_type === 'dev'
-    const isWorktreeEdit = path !== null && isCodeEdit(path)
+    // code a Bash command writes counts as an edit of it
+    const bashWrites = command === '' ? [] : bashCodeWrites(command, await $.session.root())
+    const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
+    const isWorktreeEdit = editedPath !== null
+    const editing = path !== null && isCodeEdit(path) ? `editing ${path}` : `editing ${editedPath} through Bash`
     // a session that handed its run off develops nothing more: its children do
     if (isHandedOff(current) && (isDev || isWorktreeEdit || isPr)) {
-      const what = isDev ? 'spawning the dev agent' : isPr ? 'gh pr create' : `editing ${path}`
+      const what = isDev ? 'spawning the dev agent' : isPr ? 'gh pr create' : editing
       $.ui.toast(`pipeline-gates: ${what} blocked`)
       return { deny: handedOffRefusal(what) }
     }
     if (isActive(current)) {
       if ((isDev || isWorktreeEdit) && closedForDev(current).length > 0) {
-        const what = isDev ? 'spawning the dev agent' : `editing ${path}`
+        const what = isDev ? 'spawning the dev agent' : editing
         const answer = mayAskGrill(current) ? await waitForGrill($, current, what) : null
         const latest = await read($, run)
         if (isActive(latest) && closedForDev(latest).length > 0) {
@@ -672,7 +677,8 @@ export const register: Register = on => {
     }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
-    if (path !== null && isCodeEdit(path) && !isDocPath(path)) {
+    const changed = [...(path === null ? [] : [path]), ...bashWrites].filter(file => isCodeEdit(file) && !isDocPath(file))
+    if (changed.length > 0) {
       if (caller !== 'documenter') {
         await change($, r => {
           const [next2, seq] = bump(withDevelopedTask(r))

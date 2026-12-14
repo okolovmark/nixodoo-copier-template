@@ -215,7 +215,9 @@ text:
   key. It refuses Phase 2 and later while {% if status_mcp == 'teams' %}the Teams status or {% endif %}the grill gate is closed, and Phase 6
   and later until the QC verdict passed; the refusal says what is missing.
 - The `dev` agent and every code edit (a file under `.worktrees/`, or an addons source file in any
-  other checkout, the tooling's own `.claude/` and `/tmp/` aside) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
+  other checkout, the tooling's own `.claude/` and `/tmp/` aside; written by Edit or Write, or by a
+  Bash command: a redirection, `sed -i`, a copy, a formatter, git putting files back, a script that
+  writes a file it names) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
   {%+ endif %}the user pressed **confirm** (or **mechanical**): in the pipeline pane, or in the dialog the
   mod opens, with a push to their phone, when a step waits on the grill gate. `gh pr create` is refused
   until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`

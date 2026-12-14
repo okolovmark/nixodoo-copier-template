@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import type { BlockTask, Run } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  bashCodeWrites,
   JUDGE_PROMPT_HEAD,
   addTasks,
   blockLine,
@@ -188,6 +189,47 @@ describe('rules', () => {
       '/home/u/addons-wt/20.0-x/m/notes.txt',
     ]) {
       expect(isCodeEdit(path)).toBe(false)
+    }
+  })
+
+  test('a Bash command edits the code it writes: shell, in place, copies, formatters, git, scripts', () => {
+    const writes = (command: string) => bashCodeWrites(command, '/p')
+    const addons = '/home/u/addons-wt/20.0-x'
+    // a script after a cd, its paths relative to the folder; a variable the line set
+    expect(writes(`cd ${addons} && python3 - <<'EOF'\np = 'm/models/a.py'\nopen(p, 'w').write(s)\nEOF`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`W=${WT}; python3 - "$W/models/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF`)).toEqual([
+      `${WT}/models/a.py`,
+    ])
+    expect(writes(`node -e "require('fs').writeFileSync('${WT}/static/a.js', s)"`)).toEqual([`${WT}/static/a.js`])
+    // the shell writes, in place, copies and moves
+    expect(writes(`echo x > ${WT}/a.xml 2>&1`)).toEqual([`${WT}/a.xml`])
+    expect(writes(`sed -i 's/a/b/' ${addons}/m/views/v.xml`)).toEqual([`${addons}/m/views/v.xml`])
+    expect(writes(`perl -pi -e 's/a/b/' ${addons}/m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`cat x | tee ${WT}/a.py`)).toEqual([`${WT}/a.py`])
+    expect(writes(`S=/tmp/s; cp $S/a.py ${addons}/m/models/a.py`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`cp /tmp/s/a.py ${addons}/m/models/`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`mv ${WT}/a.py ${WT}/b.py`)).toEqual([`${WT}/b.py`, `${WT}/a.py`])
+    expect(writes(`rm ${addons}/m/a.py`)).toEqual([`${addons}/m/a.py`])
+    // formatters, git putting files back, a shell's script
+    expect(writes(`cd ${addons} && ruff format m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`cd ${addons} && ruff check --fix`)).toEqual([`${addons}/*.py`])
+    expect(writes(`git -C ${addons} checkout -- m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`bash -c "sed -i s/a/b/ ${WT}/a.py"`)).toEqual([`${WT}/a.py`])
+    // reads, checks, logs and the tooling write no code
+    for (const command of [
+      `grep -n x ${WT}/a.py; cat ${addons}/m/a.py | head`,
+      `sed -n 1,9p ${addons}/m/a.py`,
+      `python3 - <<'EOF'\nprint(open('${WT}/a.py').read())\nEOF`,
+      `python3 .claude/skills/find-code/lsp.py who x ${addons}/m/a.py`,
+      `S=/tmp/s; cp ${addons}/m/models/a.py $S/a.py`,
+      `cd ${addons} && ruff check m/a.py && ruff format --check m/a.py`,
+      `git -C ${addons} diff -- m/a.py; git -C ${addons} add -A && git -C ${addons} commit -m x`,
+      `L=/p/.worktrees/_env/proj-9-x/test.log; bash wt-test.sh proj-9-x -u m > $L 2>&1 < /dev/null`,
+      `wc -l < ${WT}/a.py`,
+      `python3 - <<'EOF'\nopen('/tmp/s/body.md', 'w').write(s)\nEOF`,
+      `echo x > /dev/null; cp ${addons}/m/a.py /tmp/x.py`,
+    ]) {
+      expect(writes(command)).toEqual([])
     }
   })
 
@@ -847,6 +889,30 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
     'PR allowed: yes',
   )
   expect((await $.tool.call(pr)).deny).toBeUndefined()
+})
+
+test('code a Bash command writes waits for the gates and voids the pass, as an edit does', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const script = `cd ${WT} && python3 - <<'EOF'\nopen('models/a.py', 'w').write('x')\nEOF`
+  expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toContain(`editing ${WT}/models/a.py through Bash`)
+  expect((await $.tool.call({ tool: 'Bash', command: `grep -n x ${WT}/models/a.py` })).deny).toBeUndefined()
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
+    'PR allowed: yes',
+  )
+  // a read, a doc written by the shell, and a copy out of the code leave the pass standing
+  await $.tool.call({ tool: 'Bash', command: `cat ${WT}/models/a.py; echo x > ${WT}/readme/USAGE.rst; cp ${WT}/models/a.py /tmp/a.py` })
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
 })
 
 test('only the person opens a gate by hand', async ($, on) => {
