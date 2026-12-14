@@ -51,8 +51,10 @@ export type Run = {
   // verdict that last finished
   judgeSpawns?: number[]
   lastJudgeSpawn?: number
-  // a dev agent was spawned in this run: it develops from then on, whatever phase it calls
+  // a dev agent was spawned in this run: it develops from then on, whatever phase it calls; and the
+  // tasks of the block it developed (absent until the first)
   developed?: boolean
+  developedTasks?: string[]
   // connector calls that named the holdout scenario store and were refused: the latest few, and
   // how many in all (absent until the first)
   holdoutRefusals?: { what: string; at: number }[]

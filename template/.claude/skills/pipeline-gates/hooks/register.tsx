@@ -25,6 +25,7 @@ import {
   closedForDev,
   connectorModel,
   devRefusal,
+  dropJudgeSpawn,
   enterPhase,
   filePathOf,
   grantRounds,
@@ -32,6 +33,7 @@ import {
   handOff,
   handOffBar,
   handedOffRefusal,
+  hasDeveloped,
   hasTask,
   holdoutRefusal,
   isActive,
@@ -75,6 +77,7 @@ import {
   tasksOf,
   testSummary,
   withBlock,
+  withDevelopedTask,
   withHoldoutRefusal,
   withoutStrayTasks,
   writerRefusal,
@@ -346,7 +349,11 @@ function describe(current: Run | null): string {
             'A child session (the pipeline skill loaded as `child <TASK-KEYS>`) takes its status and grill gates and carries the run to its PR and Phase 7.',
             'This session only answers its children: no dev agent, code edit or gh pr create, and no new run, until the person releases it with /pipeline-gate end.',
           ]
-        : ['A new pipeline (the pipeline skill, Phase 0, or tasks with `add` naming another task) starts a new run.']),
+        : [
+            hasDeveloped(current)
+              ? 'This session developed: the next task goes to a new session (one run per session); a run started here keeps the developing rules.'
+              : 'A new pipeline (the pipeline skill, Phase 0, or tasks with `add` naming another task) starts a new run.',
+          ]),
     ].join('\n')
   }
   const evidence = qcEvidence(current)
@@ -646,14 +653,16 @@ export const register: Register = on => {
       }
     }
 
-    if (isDev) await change($, r => (r.developed === true ? r : { ...r, developed: true }))
+    if (isDev) await change($, r => withDevelopedTask(r.developed === true ? r : { ...r, developed: true }))
     const ran = await next(e)
+    const isJudgeSpawn = tool === 'Agent' && input.subagent_type === JUDGE
+    if (isJudgeSpawn && (ran.deny !== undefined || ran.isError === true)) await change($, dropJudgeSpawn)
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
     if (path !== null && isCodeEdit(path) && !isDocPath(path)) {
       if (caller !== 'documenter') {
         await change($, r => {
-          const [next2, seq] = bump(r)
+          const [next2, seq] = bump(withDevelopedTask(r))
           return { ...next2, lastChange: seq }
         })
       }
@@ -694,7 +703,7 @@ export const register: Register = on => {
       if (!e.isAborted && (type === 'dev' || type === 'review')) {
         await change($, r => {
           const [next2, seq] = bump(r)
-          return type === 'dev' ? { ...next2, lastChange: seq } : { ...next2, lastReview: seq }
+          return type === 'dev' ? { ...withDevelopedTask(next2), lastChange: seq } : { ...next2, lastReview: seq }
         })
       }
     }

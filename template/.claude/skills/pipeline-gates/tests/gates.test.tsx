@@ -82,6 +82,13 @@ const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true
 const DEV = { tool: 'Agent', description: 'dev', prompt: 'build it', subagent_type: 'dev' } as const
 // the last line of a judge's answer when nothing it found blocks the QC pass
 const JUDGE_CLEAN = 'Cases run as written.\n\nJUDGE: 9 passed · 0 failed · 0 not run · 1 waiting · 0 disputed · from holdout 0 · blocking: none'
+// a judge spawn with the template prompt for the task the engine tests run on
+const JUDGE_SPAWN = {
+  tool: 'Agent',
+  description: 'judge',
+  subagent_type: 'judge',
+  prompt: ['Judge the acceptance of a pipeline run.', 'slug: proj-9-x', 'url: http://wt_proj_9_x_121426.localhost:2701/web', `tasks: ${TICKET_PREFIXES[0] ?? 'PROJ'}-9`, 'modules: acme_sale'].join('\n'),
+} as const
 
 // what the person answers in the grill dialog, and what the mod asked and pushed
 type Person = { answer?: string; isAway?: boolean; questions: string[]; pushes: string[] }
@@ -128,6 +135,8 @@ function engine(
       person.pushes.push(e.message)
       return { result: { message: e.message, pushSent: true } }
     }
+    // an agent the engine fails to start
+    if (e.tool === 'Agent' && e.description === 'fails to start') return { result: { error: 'no such agent' }, isError: true }
     if (e.tool === 'Bash' && String(e.command).includes('gh pr create')) {
       return { result: { stdout: `${PR_URL}\n`, stderr: '', interrupted: false } }
     }
@@ -329,13 +338,15 @@ describe('rules', () => {
     const back = enterPhase(run, 2, '', 10)
     if (typeof back === 'string') throw new Error(back)
     expect(back.fixRounds).toBe(1)
-    const next = enterPhase({ ...run, phase: 5 }, 2, `${K}-2`, 11)
+    const next = enterPhase({ ...run, phase: 5, qc: { isOpen: true, how: 'pass', at: 1 }, qcSeq: 10 }, 2, `${K}-2`, 11)
     if (typeof next === 'string') throw new Error(next)
     expect([next.fixRounds, isNewRound(next)]).toEqual([0, false])
-    // back through Phase 1 to Phase 2 the rounds stay counted
-    const reread = enterPhase({ ...run, phase: 1 }, 2, '', 12)
-    if (typeof reread === 'string') throw new Error(reread)
-    expect(reread.fixRounds).toBe(1)
+    // back through Phase 1, or Phases 4 and 5, to Phase 2 with no QC pass the rounds stay counted
+    for (const from of [1, 4, 5]) {
+      const back2 = enterPhase({ ...run, phase: from, qc: { isOpen: false, how: 'blocking', at: 1 }, qcSeq: 10 }, 2, '', 12)
+      if (typeof back2 === 'string') throw new Error(back2)
+      expect(back2.fixRounds).toBe(1)
+    }
   })
 
   test('a child takes only gates the person opened in a mother in progress or ended at the hand-off', () => {
@@ -653,23 +664,28 @@ describe('rules', () => {
   })
 
   test('the scenario-writer of a pending block task, a judge queue, and a session that developed', () => {
-    const block = addTasks({ ...newRun(`${K}-1`, 0), developed: true }, [`${K}-1`, `${K}-2`, `${K}-3`], 1)
+    const block = addTasks({ ...newRun(`${K}-1`, 0), developed: true, developedTasks: [`${K}-1`] }, [`${K}-1`, `${K}-2`, `${K}-3`], 1)
     const started = moveTasks(block, [`${K}-1`], 'active', 2)
     expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-2 ${K}-3. Bug run: no.`)).toBe('')
     expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-1 ${K}-2.`)).toContain('has developed')
     expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-9.`)).toContain('has developed')
-    // the run's own task, though the block still shows it pending
+    // a developed task, though the block still shows it pending; a later task read under its own key
     expect(writerSpawnProblem(block, `Write the holdout scenarios of: ${K}-1.`)).toContain('has developed')
+    expect(writerSpawnProblem({ ...moveTasks(block, [`${K}-2`], 'active', 3), task: `${K}-2` }, `Write the holdout scenarios of: ${K}-2.`)).toBe('')
+    expect(writerSpawnProblem(moveTasks(block, [`${K}-3`], 'done', 3), `Write the holdout scenarios of: ${K}-3.`)).toContain('has developed')
     // keys further down (the Alignment Summary) do not count
     expect(writerSpawnProblem(started, `Write the holdout scenarios of the block.\nSummary names ${K}-2.`)).toContain('has developed')
     // two judges at once: each finishing one is taken for the oldest spawn still open
     const line = 'JUDGE: 9 passed · blocking: none'
     const two = markJudgeSpawn({ ...markJudgeSpawn({ ...newRun(`${K}-1`, 0), seq: 4 }), seq: 6, lastChange: 6 })
     expect(two.judgeSpawns).toEqual([5, 7])
+    // the newest leaves the queue: whichever finishes first, the other still maps to the oldest
     const first = recordJudge(two, line)
-    expect([first.lastJudgeSpawn, first.judgeSpawns]).toEqual([5, [7]])
-    expect(recordJudge(first, line).lastJudgeSpawn).toBe(7)
-    expect(recordJudge(two, line, true).judgeSpawns).toEqual([7])
+    expect([first.lastJudgeSpawn, first.judgeSpawns]).toEqual([5, [5]])
+    expect(recordJudge(first, line).lastJudgeSpawn).toBe(5)
+    expect(recordJudge(two, line, true).judgeSpawns).toEqual([5])
+    // a verdict with no spawn seen counts for no code
+    expect(recordJudge({ ...newRun(`${K}-1`, 0), seq: 3, lastChange: 1 }, line).lastJudgeSpawn).toBe(0)
     expect(markJudgeSpawn({ ...two, judgeSpawns: [1, 2, 3] }).judgeSpawns).toEqual([2, 3, 8])
     // a session that developed keeps developing in its next run
     expect([carriesDevelopment(started), carriesDevelopment(newRun(`${K}-1`, 0)), carriesDevelopment(null)]).toEqual([true, false, false])
@@ -759,6 +775,7 @@ test('gh pr create waits for a QC pass that rests on a review, green tests and a
   await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
   const noJudge = await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'no judge yet' })
   expect(String(noJudge.result)).toContain('a judge agent that finished after the last code change')
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toBeUndefined()
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj', agentId: 'a-judge', reason: 'answer' })
   const pass = await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC gate: PASS' })
   expect(String(pass.result)).toContain('PR allowed: yes')
@@ -780,6 +797,7 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   const other = '/home/u/addons-wt/20.0-x/m/models/a.py'
 
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
@@ -789,6 +807,7 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   await $.tool.call({ tool: 'Edit', file_path: other, old_string: 'a', new_string: 'b' })
   expect((await $.tool.call(pr)).deny).toContain('QC gate passes')
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj2', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'cat /tmp/an-earlier-run.log' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
@@ -1409,6 +1428,7 @@ test("a judge's blocking verdict holds the pass until a clean judge after the la
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 3, task: `${K}-9` })
   const finished = async (agentId: string, answer: string) => {
+    if (agentId.startsWith('a-judge')) await $.tool.call(JUDGE_SPAWN)
     await $.turn.complete({ answer, durationMs: 1, isAborted: false, turnId: `t-${agentId}-${answer.length}`, agentId, reason: 'answer' })
   }
   const tests = { tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' } as const
@@ -1534,4 +1554,41 @@ test("a session that developed keeps the case rule in its next run, and the writ
   expect((await $.tool.call(reword)).deny).toContain('changes no existing case')
   const note = { tool: 'mcp__odoo__message_post', model: 'project.task', res_id: 7, body: '<p>scenario: edit twice</p>', agentId: 'a-writer' }
   expect((await $.tool.call(note)).deny).toContain('writes nothing in it but scenarios')
+})
+
+test('judges that finish out of order, a refused judge spawn, and a blocking gate passed through Phase 4', async ($, on) => {
+  engine(on, [
+    { id: 'a-review', type: 'review' },
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-judge-2', type: 'judge' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 3, task: `${K}-9` })
+  const gates = async () => String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)
+  const failing = 'JUDGE: 8 passed · 1 failed · blocking: 41'
+  // judge A spawned, then a code change, then judge B; B blocks first, A finishes clean: no verdict for the change
+  await $.tool.call({ ...JUDGE_SPAWN, run_in_background: true })
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
+  await $.tool.call({ ...JUDGE_SPAWN, run_in_background: true })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'tr', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
+  await $.turn.complete({ answer: failing, durationMs: 1, isAborted: false, turnId: 'tb', agentId: 'a-judge-2', reason: 'answer' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'ta', agentId: 'a-judge', reason: 'answer' })
+  expect(await gates()).toContain('judge no')
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'x' })).result)).toContain('the pass is refused')
+  // a judge spawn that fails to start leaves no spawn behind to taint the next verdict
+  expect((await $.tool.call({ ...JUDGE_SPAWN, description: 'fails to start' })).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'b', new_string: 'c' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tc', agentId: 'a-judge', reason: 'answer' })
+  expect(await gates()).toContain('judge yes')
+  // a blocking gate: Phase 4 then Phase 2 gives no fresh rounds
+  await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'blocking', summary: 'judge fails 41' })
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 4 })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2 })
+  expect(await gates()).toContain('fix rounds: 1 of 3')
 })

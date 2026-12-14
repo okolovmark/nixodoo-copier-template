@@ -606,7 +606,7 @@ export function handOffBar(run: Run): string {
     return 'pipeline-gates: the hand-off is refused: this run took its gates from another session, so it is a child, and a child carries its run on to its PR and Phase 7.'
   }
   if (run.phase > 2 || hasDeveloped(run)) {
-    return 'pipeline-gates: the hand-off is refused: this run has developed (a dev agent, a code change, or a phase past 2), so it carries on to its own PR and Phase 7.'
+    return 'pipeline-gates: the hand-off is refused: this run has developed (a dev agent, a code change, a phase past 2, or this session developed in an earlier run), so it carries on to its own PR and Phase 7.'
   }
   return ''
 }
@@ -625,9 +625,9 @@ export function enterPhase(run: Run, phase: number, task: string, now: number): 
   if (phase >= 2 && closedForDev(run).length > 0) return devRefusal(run, `Phase ${phase}`)
   if (phase === 6 && !qcHolds(run)) return prRefusal(run)
   if (phase === 7 && !qcHolds(run)) return closureRefusal(run)
-  // development entered anew after a task's QC gate (the next task of a block) counts its rounds afresh;
-  // back from QC, or through Phase 1 again, it does not
-  const isNewCycle = phase === 2 && run.phase >= 4
+  // development entered anew after a QC pass (the next task of a block) counts its rounds afresh; back
+  // from a blocking gate, through whatever phases, it does not
+  const isNewCycle = phase === 2 && isOpen(run.qc) && run.qcSeq > (run.roundSeq ?? 0)
   return {
     ...run,
     ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq, extraRounds: 0 } : {}),
@@ -635,6 +635,7 @@ export function enterPhase(run: Run, phase: number, task: string, now: number): 
     phase,
     phaseAt: run.phaseAt.map((at, i) => (i === phase && at === 0 ? now : at)),
     isDone: phase === PHASES.length - 1,
+    ...(phase === 3 ? { developedTasks: withDevelopedTask({ ...run, task: task !== '' ? task : run.task }).developedTasks } : {}),
   }
 }
 
@@ -1024,8 +1025,10 @@ export function isCleanJudgeLine(line: string): boolean {
   return /(?:^JUDGE:|[·|;,]|\s-)\s*blocking:\s*none\.?\s*$/i.test(line)
 }
 
-// Judges spawned and not finished yet, oldest first: a finishing judge is taken for the oldest, so
-// none counts as fresher than it may be; a few are kept, so one that never finishes ages out.
+// Judges spawned and not finished yet, oldest first. A finishing judge is taken for the oldest spawn
+// and the newest leaves the queue: whatever order they finish in, every judge still open maps to a
+// spawn no later than its own, so none counts as fresher than it is. A few are kept: one that never
+// finishes ages out.
 const JUDGE_SPAWNS_KEPT = 3
 
 // a judge spawned: its verdict counts only when no code change came after this
@@ -1038,27 +1041,41 @@ export function markJudgeSpawn(run: Run): Run {
 // between voids it, a blocking verdict after a pass voids that pass). A judge that stopped, or ended
 // with no JUDGE: line, gave no verdict: the last one stands.
 export function recordJudge(run: Run, answer: string, isAborted = false): Run {
-  const [spawn, ...pending] = run.judgeSpawns ?? []
+  const spawns = run.judgeSpawns ?? []
+  const pending = spawns.slice(0, -1)
   const line = isAborted ? '' : judgeLineOf(answer)
   if (line === '') return { ...run, judgeSpawns: pending }
   const [next, seq] = bump(run)
-  return { ...next, judgeSpawns: pending, lastJudge: seq, lastJudgeSpawn: spawn ?? seq, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
+  // a verdict with no spawn seen stands for none after any change
+  return { ...next, judgeSpawns: pending, lastJudge: seq, lastJudgeSpawn: spawns[0] ?? 0, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
+}
+
+// a judge spawn the engine refused or that failed to start leaves the queue
+export function dropJudgeSpawn(run: Run): Run {
+  return { ...run, judgeSpawns: (run.judgeSpawns ?? []).slice(0, -1) }
 }
 
 // The scenario-writer works in task reading: a spawn once the run has developed, or from a session
 // that handed its run off, is refused, and so is anything sent into one. In the store it reads and
 // creates scenarios; it changes and deletes none, and writes no result.
-// Once the run developed, a writer is still spawned for tasks of its block that are pending (added
-// later, not started yet; never the run's own task): the keys of its prompt's first line.
+// The tasks a run developed: the run's task when a dev agent was spawned or code changed, or when the
+// QC gate was entered for it.
+export function withDevelopedTask(run: Run): Run {
+  const key = run.task
+  return key === '' || (run.developedTasks ?? []).includes(key) ? run : { ...run, developedTasks: [...(run.developedTasks ?? []), key] }
+}
+
+// Once the run developed, a writer is still spawned for tasks of its block not developed yet (added
+// later, read in their own Phase 1): the keys of its prompt's first line, each such a task.
 export function writerSpawnProblem(run: Run | null, prompt = ''): string {
   if (isHandedOff(run)) return 'this session handed its run off'
   if (!isActive(run) || !hasDeveloped(run)) return ''
   const keys = taskKeysIn(prompt.trim().split(/\r?\n/)[0] ?? '')
-  // the run's own task developed first, whatever state the block shows it in
-  const pending = new Set(tasksOf(run).filter(task => task.state === 'pending' && task.key !== run.task).map(task => task.key))
-  return keys.length > 0 && keys.every(key => pending.has(key))
+  const developed = new Set(run.developedTasks ?? [])
+  const open = new Set(tasksOf(run).filter(task => task.state !== 'done' && !developed.has(task.key)).map(task => task.key))
+  return keys.length > 0 && keys.every(key => open.has(key))
     ? ''
-    : 'this run has developed; scenarios are written in task reading, before any code (a pending task of the block, named on the first line, still gets them)'
+    : 'this run has developed; scenarios are written in task reading, before any code (a block task not developed yet, named on the first line, still gets them)'
 }
 
 export function writerStoreProblem(tool: string, input: Record<string, unknown>): string {

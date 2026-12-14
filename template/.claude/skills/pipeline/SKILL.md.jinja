@@ -232,10 +232,11 @@ text:
   `verification_kind`, `comments`, `is_from_holdout`). In task reading the session creates, edits and
   deletes cases; once the run develops (its first `dev` agent, a code change, the QC gate, or a
   child's start), and whatever phase or run it starts after (the next task's reading goes to a new
-  session), the session and its agents only create new ones (and may set `test_reference`); a handed-off session and `scenario-writer` write none; the
+  session), the session and its agents only create new ones (and may set `test_reference`); a
+  handed-off session and `scenario-writer` write none; the
   judge never edits a case's text or deletes one. People in the Odoo UI are not gated.
 - **The scenario-writer** is spawned in task reading only: once the run develops, or from a
-  handed-off session, the spawn is refused (but for block tasks still pending, named on its
+  handed-off session, the spawn is refused (but for block tasks not developed yet, named on its
   prompt's first line), and so is a `SendMessage` into one. It reads Odoo and writes nothing in it
   but scenarios; its shell runs `kb search`, `kb show` and `kb adr check` only.
 - **The judge's prompt** is the template of Check 2, step 6, and nothing else: its slug an env of
@@ -536,8 +537,8 @@ Before spawning any subagent:
    five scenarios per task straight to the store, plus on a bug run one library scenario per
    touched module (the one that would have caught the bug). It returns its one
    `SCENARIOS: <n> task, <m> library` line and nothing else: no scenario reaches this session, the
-   brief, a note or kb. A task joining the block later (pending, `tasks` `add`) gets its own
-   writer, its key on the first line, before work on it starts. Report "Holdout scenarios: <n>
+   brief, a note or kb. A task joining the block later (`tasks` `add`) gets its own writer, its
+   key on the first line, before work on it starts. Report "Holdout scenarios: <n>
    task, <m> library". On a database without
    the store its line ends `; no store`: the judge then runs the visible cases only.
 

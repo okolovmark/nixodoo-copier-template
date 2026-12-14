@@ -1,6 +1,6 @@
 ---
 name: scenario-writer
-description: "Writes the hidden holdout scenarios of a pipeline task at the end of task reading: up to five per task, straight into the store in production Odoo, plus on a bug run one library scenario per touched module. Returns only the count. Spawned in task reading (Phase 1), before any code; pipeline-gates refuses a spawn once the run has developed."
+description: "Writes the hidden holdout scenarios of a pipeline task at the end of task reading: up to five per task, straight into the store in production Odoo, plus on a bug run one library scenario per touched module. Returns only the count. Spawned in task reading (Phase 1), before any code; once the run has developed, pipeline-gates refuses a spawn but for block tasks not developed yet."
 model: inherit
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent, Monitor
 ---
