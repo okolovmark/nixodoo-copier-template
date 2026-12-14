@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Corpus for deploy-checks/scripts/ui-edits-check.py, the read-only check the deploy runs
-before a module update: which records the update reloads that a person changed in the UI.
+before a module update: which records the update reloads that a person changed in the UI,
+and which it creates again because their xml id is gone.
 
 Run from anywhere: python3 tests/test_ui_edits_check.py (needs psycopg2 and lxml;
 CI: uv run --no-project --with psycopg2-binary --with lxml).
@@ -92,6 +93,11 @@ RECORDS = [
     ("ir.actions.act_window", "stock", "action_two_ids", 40, False, PERSON, "2026-01-01 00:00:00"),
     # both of its xml ids loaded only under noupdate: the update skips it
     ("ir.actions.act_window", "mrp", "twice_noupdate", 42, False, PERSON, "2026-01-01 00:00:00"),
+    # the crons of the _inherits parents above
+    ("ir.cron", "mrp", "noupdate_cron", 43, True, 1, "2026-01-01 00:00:00"),
+    ("ir.cron", "mrp", "other", 44, False, 1, "2026-01-01 00:00:00"),
+    # a noupdate record whose nested line lost its xml id
+    ("mrp.bom", "mrp", "bom_kept", 45, True, 1, "2026-01-01 00:00:00"),
 ]
 # More xml ids of records above: (model, module, name, res_id, noupdate)
 SECOND_XMLIDS = [
@@ -132,7 +138,9 @@ FILES = {
       </field></record>
       <record id="action_pooled" model="ir.actions.act_window"/>
       <record id="action_two_ids" model="ir.actions.act_window"/>
-      <data noupdate="1"><menuitem id="menu_moved" name="Moved"/></data>
+      <record id="action_gone" model="ir.actions.act_window"/>
+      <data noupdate="1"><menuitem id="menu_moved" name="Moved"/>
+        <record id="action_unforced_gone" model="ir.actions.act_window" forcecreate="False"/></data>
     </odoo>""" % {"arch": FILE_ARCH},
     "stock/views/broken.xml": "<odoo><record id=",
     "mrp/data/mrp_data.xml": """<odoo>
@@ -140,27 +148,51 @@ FILES = {
         <record id="noupdate_in_file" model="ir.actions.act_window"/>
         <record id="noupdate_cron" model="ir.cron"/>
         <record id="twice_noupdate" model="ir.actions.act_window"/>
+        <record id="bom_line_gone" model="mrp.bom.line"/>
+        <record id="bom_line_gone_unforced" model="mrp.bom.line" forcecreate="False"/>
+        <record id="bom_kept" model="mrp.bom"><field name="bom_line_ids">
+          <record id="bom_kept_line" model="mrp.bom.line"/></field></record>
+        <record id="bom_gone" model="mrp.bom"><field name="bom_line_ids">
+          <record id="bom_gone_line" model="mrp.bom.line"/></field></record>
       </data>
       <record id="other" model="ir.cron"/>
       <record id="noupdate_in_file_ir_actions_act_window" model="ir.actions.act_window"/>
+      <record id="routing_gone" model="mrp.routing.workcenter"/>
+      <record id="field_gone" model="ir.model.fields"/>
     </odoo>""",
     "custom/data/actions.csv": "id,name\npurchase.csv_loaded,Loaded from a CSV\n",
+    "custom/security/ir.model.access.csv": ("id,name,model_id:id\naccess_gone,access_gone,model_x\n"
+                                            "purchase.access_purchase_gone,access_purchase_gone,model_x\n"),
     "custom/data/overrides.xml": """<odoo>
       <record id="purchase.purchase_rfq" model="ir.actions.act_window"/>
+      <record id="purchase.purchase_gone" model="ir.actions.act_window"/>
+      <template id="purchase.report_gone"/>
+      <record id="stock.action_unforced_gone" model="ir.actions.act_window"/>
+      <menuitem id="purchase.menu_gone" name="Gone"/>
       <data noupdate="1">
         <record id="stock.action_pooled" model="ir.actions.act_window"/>
         <record id="purchase.purchase_form_action" model="ir.actions.act_window"/>
         <record id="action_two_ids_alias" model="ir.actions.act_window"/>
         <record id="twice_noupdate_alias" model="ir.actions.act_window"/>
+        <record id="stock.action_gone" model="ir.actions.act_window"/>
+        <record id="purchase.purchase_unforced_gone" model="ir.actions.act_window" forcecreate="off"/>
       </data>
     </odoo>""",
+    # a row read, then one over the csv module's field size limit
+    "half_read/data/res.partner.csv": "id,name\nrow_read,Read\nrow_huge,%s\n" % ("x" * 200000),
 }
 MANIFESTS = {
     "stock": {"data": ["views/stock_views.xml"]},
     "mrp": {"data": ["data/mrp_data.xml"]},
     "mrp_account": {"data": ["data/missing.xml"]},  # listed in the manifest, not on disk
-    "custom": {"data": ["data/overrides.xml", "data/actions.csv", "static/readme.txt"]},  # not a data file: not read
+    "custom": {"data": ["security/ir.model.access.csv", "data/overrides.xml", "data/actions.csv",
+                        "static/readme.txt"]},  # not a data file: not read
+    "half_read": {"data": ["data/res.partner.csv"]},  # not installed: read only when named
 }
+# DATA_RECREATE and DATA_MISSING xml ids of a stock update, sorted
+RECREATED = ["custom.access_gone", "mrp.bom_gone", "mrp.bom_gone_line", "mrp.bom_line_gone", "mrp.routing_gone",
+             "purchase.access_purchase_gone", "purchase.menu_gone", "stock.action_gone"]
+MISSING = ["purchase.purchase_gone", "purchase.report_gone", "stock.action_unforced_gone"]
 
 
 def case(fn):
@@ -263,6 +295,7 @@ def fixture_sql():
         "CREATE TABLE ir_module_module_dependency (id serial PRIMARY KEY, module_id int, name varchar)",
         "CREATE TABLE ir_model_data (id serial PRIMARY KEY, module varchar, name varchar,"
         " model varchar, res_id int, noupdate bool)",
+        "CREATE UNIQUE INDEX ir_model_data_module_name_uniq_index ON ir_model_data (module, name)",
         "CREATE TABLE res_partner (id int PRIMARY KEY, name varchar)",
         "CREATE TABLE res_users (id int PRIMARY KEY, login varchar, partner_id int)",
         f"INSERT INTO res_partner VALUES (1, 'OdooBot'), ({PERSON}, E'Pat\\n  Doe'), ({OTHER}, 'Sam Roe')",
@@ -290,13 +323,14 @@ def fixture_sql():
 
 class PgCursor:
     """What the script asks of `env.cr`, on a psycopg2 connection; `log` keeps each
-    statement and rollback in order."""
+    statement and rollback in order, `executed` each statement with its parameters."""
 
     def __init__(self, conn):
-        self.conn, self.cur, self.log = conn, conn.cursor(), []
+        self.conn, self.cur, self.log, self.executed = conn, conn.cursor(), [], []
 
     def execute(self, query, params=()):
         self.log.append(query)
+        self.executed.append((query, params))
         self.cur.execute(query, params or None)
 
     def fetchall(self):
@@ -319,6 +353,14 @@ def shell(modules):
 
 def listed(sh):
     return [line.split()[2] for line in sh.lines if line.startswith("UI_EDIT ")]
+
+
+def recreated(sh):
+    return [line for line in sh.lines if line.startswith("DATA_RECREATE ")]
+
+
+def missing(sh):
+    return [line for line in sh.lines if line.startswith("DATA_MISSING ")]
 
 
 def run(modules):
@@ -363,7 +405,7 @@ def a_hand_edited_record_is_listed_with_who_and_when():
                        "ir.ui.view stock.view_broken_file"):
         assert "UI_UNREADABLE " + unreadable in sh.lines, unreadable
     assert sh.lines[-1] == ("UI_EDITS_DONE modules=5 listed=17 unchanged_views=1 noupdate_in_file=3"
-                            " unreadable=3"), sh.lines
+                            " unreadable=3 recreated=8 missing=3"), sh.lines
 
 
 @case
@@ -425,7 +467,9 @@ def unreadable_views_are_named_by_xml_id_and_every_list_is_sorted():
                           "UI_UNREADABLE mrp_account/data/missing.xml"], unreadable
     edits = [line for line in sh.lines if line.startswith("UI_EDIT ")]
     assert edits == sorted(edits, key=lambda line: line.split()[2]) and edits, edits
-    assert sh.lines == edits + unreadable + sh.lines[-1:], sh.lines
+    assert [line.split()[2] for line in recreated(sh)] == RECREATED, recreated(sh)
+    assert [line.split()[2] for line in missing(sh)] == MISSING, missing(sh)
+    assert sh.lines == edits + recreated(sh) + missing(sh) + unreadable + sh.lines[-1:], sh.lines
 
 
 @case
@@ -445,10 +489,107 @@ def an_asset_the_update_regenerates_from_a_static_url_is_left_out():
 
 
 @case
+def a_noupdate_record_whose_xml_id_is_gone_is_listed_with_its_model_and_file():
+    lines = recreated(run("stock"))
+    assert "DATA_RECREATE mrp.bom.line mrp.bom_line_gone from mrp/data/mrp_data.xml" in lines, lines
+
+
+@case
+def a_noupdate_record_with_forcecreate_false_is_not_listed():
+    found = [line.split()[2] for line in recreated(run("stock"))]
+    assert "mrp.bom_line_gone" in found and "mrp.bom_line_gone_unforced" not in found, found
+
+
+@case
+def an_updatable_record_and_a_csv_row_whose_xml_id_is_gone_are_listed():
+    lines = recreated(run("stock"))
+    assert "DATA_RECREATE mrp.routing.workcenter mrp.routing_gone from mrp/data/mrp_data.xml" in lines, lines
+    assert "DATA_RECREATE ir.model.access custom.access_gone from custom/security/ir.model.access.csv" in lines
+
+
+@case
+def another_module_s_xml_id_a_record_or_template_loads_is_missing_and_names_that_file():
+    sh = run("stock")
+    assert missing(sh)[:2] == [
+        "DATA_MISSING ir.actions.act_window purchase.purchase_gone from custom/data/overrides.xml",
+        "DATA_MISSING ir.ui.view purchase.report_gone from custom/data/overrides.xml",
+    ], missing(sh)
+    assert "purchase.purchase_gone" not in [line.split()[2] for line in recreated(sh)], recreated(sh)
+    web = run("web")
+    assert recreated(web) == [] and missing(web) == [], "custom is not in a web update"
+
+
+@case
+def another_module_s_xml_id_a_csv_row_or_menuitem_loads_is_created_again():
+    lines = recreated(run("stock"))
+    assert ("DATA_RECREATE ir.model.access purchase.access_purchase_gone"
+            " from custom/security/ir.model.access.csv") in lines, lines
+    assert "DATA_RECREATE ir.ui.menu purchase.menu_gone from custom/data/overrides.xml" in lines, lines
+
+
+@case
+def another_module_s_xml_id_is_missing_when_its_own_module_s_file_does_not_create_it():
+    sh = run("stock")
+    assert ("DATA_MISSING ir.actions.act_window stock.action_unforced_gone"
+            " from custom/data/overrides.xml") in missing(sh), "stock loads it noupdate, forcecreate off"
+    assert ("DATA_RECREATE ir.actions.act_window stock.action_gone"
+            " from stock/views/stock_views.xml") in recreated(sh), "stock's own file creates it first"
+
+
+@case
+def another_module_s_xml_id_under_noupdate_with_forcecreate_off_is_not_listed():
+    sh = run("stock")
+    assert not [line for line in sh.lines if " purchase.purchase_unforced_gone " in line], sh.lines
+
+
+@case
+def an_xml_id_several_files_load_is_one_line_named_by_its_own_module_s_file():
+    lines = [line for line in recreated(run("stock")) if " stock.action_gone " in line]
+    assert lines == ["DATA_RECREATE ir.actions.act_window stock.action_gone from stock/views/stock_views.xml"], lines
+
+
+@case
+def a_record_nested_in_a_noupdate_one_is_listed_only_when_its_parent_is_created_again():
+    found = [line.split()[2] for line in recreated(run("stock"))]
+    assert "mrp.bom_kept_line" not in found, "the update finds bom_kept and skips what it holds"
+    assert "mrp.bom_gone" in found and "mrp.bom_gone_line" in found, found
+
+
+@case
+def only_gone_xml_ids_are_listed_registry_models_aside_and_counted():
+    sh = run("stock")
+    assert [line.split()[2] for line in recreated(sh)] == RECREATED, recreated(sh)  # mrp.field_gone not among them
+    assert sh.lines[-1].endswith(" unreadable=3 recreated=8 missing=3"), sh.lines[-1]
+
+
+@case
+def the_xml_id_lookup_finds_each_row_through_the_module_name_index():
+    sh = shell("stock")
+    assert sh.call("existing", ["mrp.bom_kept", "mrp.bom_gone", "stock.view_move_tree"]) \
+        == {"mrp.bom_kept", "stock.view_move_tree"}
+    query, params = sh.cr.executed[-1]
+    assert len([q for q, _p in sh.cr.executed if "ir_model_data" in q]) == 1, "one query"
+    cur = sh.cr.cur
+    cur.execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off")
+    cur.execute("EXPLAIN " + query, params)
+    plan = "\n".join(row[0] for row in cur.fetchall())
+    sh.cr.rollback()
+    assert "ir_model_data_module_name_uniq_index" in plan and "Index Cond" in plan, plan
+
+
+@case
+def a_data_file_the_check_cannot_read_adds_no_load_to_check():
+    sh = shell("half_read")
+    creates = []
+    assert sh.call("update_loads", ["half_read"], creates) == {} and creates == [], creates
+    assert sh.scope["UNREADABLE"] == ["half_read/data/res.partner.csv"], sh.scope["UNREADABLE"]
+
+
+@case
 def without_hand_edits_the_check_reports_none_and_reads_no_view():
     sh = run("lonely")
-    assert sh.lines == ["UI_EDITS_DONE modules=1 listed=0 unchanged_views=0 noupdate_in_file=0 unreadable=0"], \
-        sh.lines
+    assert sh.lines == ["UI_EDITS_DONE modules=1 listed=0 unchanged_views=0 noupdate_in_file=0 unreadable=0"
+                        " recreated=0 missing=0"], sh.lines
     assert sh.env["ir.ui.view"].browsed == [], "lonely's view was written by the loader"
 
 
@@ -505,6 +646,49 @@ def a_data_file_s_noupdate_scope_follows_convert_py():
     csv = b'"id","name","model_id:id","perm_read"\naccess_x,x,model_x,1\nother.access_y,y,model_y,1\n'
     assert loads("mod", "security/ir.model.access.csv", csv) == {"mod.access_x": {"update"},
                                                                   "other.access_y": {"update"}}
+
+
+@case
+def a_data_file_s_loads_that_create_a_missing_record_follow_convert_py():
+    loads = Shell().load(SCRIPT).scope["file_loads"]
+    xml = b"""<odoo>
+      <record id="a" model="m" forcecreate="False"/>
+      <record id="p" model="m"><field name="line_ids"><record id="p_line" model="m.line"/></field></record>
+      <data noupdate="1">
+        <record id="b" model="m"/>
+        <record id="c" model="m" forcecreate=" false "/>
+        <record id="other.d" model="m" forcecreate="0"/>
+        <record id="e" model="m" forcecreate="True"/>
+        <record id="g" model="m" forcecreate="no"/>
+        <record id="h" model="m" forcecreate=" Off "/>
+        <record id="n" model="m"><field name="line_ids">
+          <record id="n_line" model="m.line"><field name="sub_ids"><record id="n_sub" model="m.sub"/></field></record>
+          <record id="n_unforced" model="m.line" forcecreate="False"/>
+        </field></record>
+        <template id="t"/>
+        <template id="t_unforced" forcecreate="False"/>
+        <asset id="s" forcecreate="False"/>
+        <menuitem id="menu"><menuitem id="submenu"/></menuitem>
+        <report id="rep"/>
+        <act_window id="act"/>
+      </data>
+    </odoo>"""
+    creates = []
+    assert loads("mod", "data/x.xml", xml, creates) == loads("mod", "data/x.xml", xml), "same loads either way"
+    src = "mod/data/x.xml"
+    assert creates == [
+        ("mod.a", "m", src, None, True), ("mod.p", "m", src, None, True), ("mod.p_line", "m.line", src, None, True),
+        ("mod.b", "m", src, None, True), ("mod.e", "m", src, None, True), ("mod.g", "m", src, None, True),
+        ("mod.n", "m", src, None, True),
+        ("mod.n_line", "m.line", src, "mod.n", True), ("mod.n_sub", "m.sub", src, "mod.n_line", True),
+        ("mod.t", "ir.ui.view", src, None, True), ("mod.s", "ir.asset", src, None, True),
+        ("mod.menu", "ir.ui.menu", src, None, False), ("mod.submenu", "ir.ui.menu", src, None, False),
+        ("mod.rep", "ir.actions.report", src, None, False), ("mod.act", "ir.actions.act_window", src, None, False),
+    ], creates
+    creates = []
+    loads("mod", "data/res.partner-extra.csv", b'"id","name"\nrow_a,a\nother.row_b,b\n', creates)
+    assert creates == [("mod.row_a", "res.partner", "mod/data/res.partner-extra.csv", None, False),
+                       ("other.row_b", "res.partner", "mod/data/res.partner-extra.csv", None, False)], creates
 
 
 @case

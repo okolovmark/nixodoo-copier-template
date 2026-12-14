@@ -1,5 +1,5 @@
-# UI edits a module update would overwrite -- READ-ONLY. Pipe into odoo shell
-# BEFORE the update runs:
+# UI edits a module update would overwrite, and the data-file records it would
+# create again -- READ-ONLY. Pipe into odoo shell BEFORE the update runs:
 #
 #   UI_EDITS_MODULES=<the -u list, comma-separated, or all> \
 #     python odoo-bin shell -c <conf> -d <db> --no-http < ui-edits-check.py
@@ -26,32 +26,58 @@
 #            from the code or the database); models the registry keeps itself
 #            (ir.model*, modules); models without write_uid
 #
+# It also lists the records those data files load whose xml id has no
+# ir_model_data row, as when a person deleted the record (the row goes with it).
+# The update creates each again, noupdate or not, unless every file loads it
+# under noupdate as a <record> or <template> with forcecreate="False" (convert.py
+# reads every value but 0, false and off as on); where a record made by hand
+# holds the same unique key, the update fails part-way. A record nested in a
+# noupdate one counts only when that one is created again too. Another module's
+# xml id loaded by a <record>, <template> or <asset> stops the update instead
+# ("Cannot update missing record") when no file of its own module in the set
+# creates it. A record a file gained in code that was pulled without its update
+# shows here too, as one the update creates for the first time.
+#
 # Not seen: what the incoming code adds or moves out of noupdate (the data
 # files, manifests and dependencies are read as deployed, before the pull); an
 # edit a later superuser write covered (another module's load, a script, a
 # cron: only the last writer is kept); what <function> calls and .sql files
-# write; the _inherits parent of a record another module's file loads over.
+# write; the _inherits parent of a record another module's file loads over; an
+# ir_model_data row whose record was deleted under it (by SQL or a database
+# cascade).
 #
 # Contract: one line per record, sorted by xml id (a record with several names
 # the first, in sort order, that the update does not skip) --
 #   UI_EDIT <model> <xml id> on <write_date> by <user name> (uid <n>)
-# a deleted user as "by a deleted user (uid None)"; one line per data file or
-# view the check could not read, sorted (a view and a module's own records stay
-# listed; what an unreadable file loads over another module's xml id is not
-# checked), a view named by its xml id as UI_EDIT names it --
+# a deleted user as "by a deleted user (uid None)"; one line per xml id the
+# update creates again, sorted, named by the first file that loads it, its own
+# module's first, the model of a CSV row from the file name --
+#   DATA_RECREATE <model> <xml id> from <module/file>
+# one line per xml id whose load stops the update, sorted, named by the first
+# file of another module that loads it in a <record>, <template> or <asset> --
+#   DATA_MISSING <model> <xml id> from <module/file>
+# one line per data file or view the check could not read, sorted (a view and a
+# module's own records stay listed as UI edits; an unreadable file's loads are
+# checked neither over another module's xml id nor for a gone xml id), a view
+# named by its xml id as UI_EDIT names it --
 #   UI_UNREADABLE <module/file | ir.ui.view <xml id>>
-# then always, last --
-#   UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>
+# then always, last, on one line --
+#   UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n>
+#     unreadable=<n> recreated=<n> missing=<n>
 # No DONE line means the check did not finish: treat it as a stop, not a pass.
 import os
 
 SUPERUSER = 1  # odoo.SUPERUSER_ID: the uid the loader writes as
 TRUE = ("1", "true", "t", "y", "yes", "on")  # odoo.tools.str2bool's true values
+OFF = ("0", "false", "off")  # convert.py's str2bool: every other forcecreate value is on
 DATA_ROOTS = ("odoo", "openerp", "data")
 # Skipped under a file's noupdate="1" in an update (convert.py's _tag_record); the
 # other loading tags reload their record unless its row is noupdate.
 SKIPPABLE_TAGS = ("record", "template", "asset")
 RELOADED_TAGS = ("menuitem", "report", "act_window")
+# The model of the record convert.py turns each loading tag other than <record> into.
+TAG_MODELS = {"template": "ir.ui.view", "asset": "ir.asset", "menuitem": "ir.ui.menu",
+              "report": "ir.actions.report", "act_window": "ir.actions.act_window"}
 # Kept by the registry from the code itself, not loaded from data files.
 REGISTRY_MODELS = (
     "ir.model", "ir.model.fields", "ir.model.fields.selection", "ir.model.constraint",
@@ -92,21 +118,43 @@ def update_set(names):
     ))
 
 
-def file_loads(module, name, content):
+def file_loads(module, name, content, creates=None):
     """{xml id: {"update", "noupdate"}}: how a data file of `module` loads each record. A
     <record>, <template> or <asset>, and the records nested in it, takes the noupdate of
     its parent root or <data>, inherited from further out when that one sets none, as
     convert.py scopes it; a <menuitem>, <report> or <act_window> and a CSV row load as
-    "update" whatever the file says."""
+    "update" whatever the file says.
+
+    `creates`, a list, gets (xml id, model, module/file, parent xml id, by record) for
+    each load that creates its record when the xml id is gone: every one but a <record>
+    or <template> under noupdate with forcecreate off. Parent is the record holding a
+    record nested under noupdate, None for the others: convert.py skips what a noupdate
+    record holds when it finds that record. By record is whether convert.py loads it in
+    _tag_record (a <record>, <template> or <asset>, and the records nested in one), which
+    refuses to create another module's xml id."""
     loads = {}
+    source = "%s/%s" % (module, name)
+    creates = [] if creates is None else creates
+
+    def qualified(xmlid):
+        return xmlid if "." in xmlid else "%s.%s" % (module, xmlid)
 
     def add(xmlid, scope):
-        loads.setdefault(xmlid if "." in xmlid else "%s.%s" % (module, xmlid), set()).add(scope)
+        loads.setdefault(qualified(xmlid), set()).add(scope)
+
+    def collect(xmlid, model, parent=None, by_record=False):
+        creates.append((qualified(xmlid), model, source, parent and qualified(parent), by_record))
+
+    def forced(node, noupdate):
+        flag = (node.get("forcecreate") or "").strip().lower()
+        # convert.py passes forcecreate on from a <template>, not from an <asset>
+        return node.tag == "asset" or not (noupdate and flag in OFF)
 
     if name.endswith(".csv"):
         import csv
         import io
 
+        model = os.path.splitext(os.path.basename(name))[0].split("-")[0]  # convert_csv_import's
         rows = csv.reader(io.StringIO(content.decode("utf-8")))
         header = next(rows, [])
         if "id" in header:
@@ -114,6 +162,7 @@ def file_loads(module, name, content):
             for row in rows:
                 if len(row) > column and row[column].strip():
                     add(row[column].strip(), "update")
+                    collect(row[column].strip(), model)
         return loads
 
     from lxml import etree
@@ -130,20 +179,28 @@ def file_loads(module, name, content):
             elif node.tag in SKIPPABLE_TAGS and node.get("id"):
                 scope = "noupdate" if noupdate else "update"
                 add(node.get("id"), scope)
+                if forced(node, noupdate):
+                    collect(node.get("id"), TAG_MODELS.get(node.tag, node.get("model")), by_record=True)
                 for nested in node.iterfind(".//record[@id]"):
                     add(nested.get("id"), scope)
+                    if node.tag == "record" and forced(nested, noupdate):
+                        holder = next(a for a in nested.iterancestors("record") if a.get("id"))
+                        collect(nested.get("id"), nested.get("model"), holder.get("id") if noupdate else None,
+                                by_record=True)
             elif node.tag in RELOADED_TAGS:
                 for loaded in node.iter(node.tag):  # menus nest
                     if loaded.get("id"):
                         add(loaded.get("id"), "update")
+                        collect(loaded.get("id"), TAG_MODELS[node.tag])
 
     walk(etree.fromstring(content), False)
     return loads
 
 
-def update_loads(modules):
-    """file_loads() over the data files of `modules` as deployed, merged per xml id. A file
-    that cannot be read goes to UNREADABLE: its own records stay listed."""
+def update_loads(modules, creates=None):
+    """file_loads() over the data files of `modules` as deployed, merged per xml id, their
+    `creates` added to `creates` in reading order. A file that cannot be read goes to
+    UNREADABLE and adds nothing: its module's own records stay listed as UI edits."""
     from odoo.modules.module import get_manifest
     from odoo.tools.misc import file_path
 
@@ -152,15 +209,61 @@ def update_loads(modules):
         for name in get_manifest(module).get("data", ()):  # the files an update loads
             if not name.endswith((".xml", ".csv")):
                 continue
+            file_creates = []
             try:
                 with open(file_path("%s/%s" % (module, name)), "rb") as data_file:
-                    found = file_loads(module, name, data_file.read())
+                    found = file_loads(module, name, data_file.read(), file_creates)
             except Exception:
                 UNREADABLE.append("%s/%s" % (module, name))
                 continue
             for xmlid, scopes in found.items():
                 loads.setdefault(xmlid, set()).update(scopes)
+            if creates is not None:
+                creates += file_creates
     return loads
+
+
+def existing(xmlids):
+    """The xml ids among `xmlids` that have an ir_model_data row, in one query that finds
+    each through the unique (module, name) index."""
+    pairs = [xmlid.split(".", 1) for xmlid in sorted(set(xmlids))]
+    return {row[0] for row in sql(
+        "SELECT d.module || '.' || d.name FROM ir_model_data d"
+        " JOIN unnest(%s::varchar[], %s::varchar[]) AS wanted(module, name)"
+        " ON d.module = wanted.module AND d.name = wanted.name",
+        ([pair[0] for pair in pairs], [pair[1] for pair in pairs]),
+    )}
+
+
+def recreated(creates):
+    """{xml id: (model, module/file, stops)} of the loads in `creates` (file_loads') whose
+    xml id has no ir_model_data row, registry models aside: the update creates those
+    records again, a nested one only when its parent comes back too. Named by the first
+    file that loads it, its own module's first. Stops when no file of its own module
+    creates it and a file of another module loads it in _tag_record: the update fails
+    there ("Cannot update missing record"), named by that file."""
+    creates = [load for load in creates if load[1] not in REGISTRY_MODELS]
+    present = existing(load[0] for load in creates)
+    by_xmlid = {}
+    for xmlid, model, source, parent, by_record in creates:
+        by_xmlid.setdefault(xmlid, []).append((model, source, parent, by_record))
+
+    def creating(xmlid):
+        if xmlid in present:
+            return []
+        return [(model, source, by_record) for model, source, parent, by_record in by_xmlid.get(xmlid, ())
+                if parent is None or creating(parent)]
+
+    found = {}
+    for xmlid in by_xmlid:
+        loads = creating(xmlid)
+        if not loads:
+            continue
+        own = [load for load in loads if load[1].split("/", 1)[0] == xmlid.split(".", 1)[0]]
+        refused = [load for load in loads if load[2]] if not own else []
+        model, source, _by_record = (own or refused or loads)[0]
+        found[xmlid] = (model, source, bool(refused))
+    return found
 
 
 def xmlids(modules, loaded):
@@ -279,7 +382,9 @@ def report_ui_edits(names):
         return
     read_only()
     modules = update_set(names)
-    loads = update_loads(modules)
+    creates = []
+    loads = update_loads(modules, creates)
+    recreate = recreated(creates)
     foreign = [xmlid for xmlid, scopes in loads.items()
                if "update" in scopes and xmlid.split(".", 1)[0] not in modules]
     kept = []  # (xml id, model, write_uid, write_date) of each record the update rewrites
@@ -301,11 +406,16 @@ def report_ui_edits(names):
     for xmlid, model, write_uid, write_date in sorted(kept):
         who = "a deleted user" if write_uid is None else names_by_uid.get(write_uid, "?")
         print("UI_EDIT %s %s on %s by %s (uid %s)" % (model, xmlid, str(write_date)[:19], who, write_uid))
+    missing = {xmlid for xmlid, (_model, _source, stops) in recreate.items() if stops}
+    for prefix, lines in (("DATA_RECREATE", recreate.keys() - missing), ("DATA_MISSING", missing)):
+        for xmlid in sorted(lines):
+            print("%s %s %s from %s" % (prefix, recreate[xmlid][0], xmlid, recreate[xmlid][1]))
     unreadable = sorted(set(UNREADABLE))
     for name in unreadable:
         print("UI_UNREADABLE %s" % name)
-    print("UI_EDITS_DONE modules=%d listed=%d unchanged_views=%d noupdate_in_file=%d unreadable=%d" % (
-        len(modules), len(kept), len(same), skipped, len(unreadable)))
+    print("UI_EDITS_DONE modules=%d listed=%d unchanged_views=%d noupdate_in_file=%d unreadable=%d recreated=%d"
+          " missing=%d" % (len(modules), len(kept), len(same), skipped, len(unreadable),
+                           len(recreate) - len(missing), len(missing)))
 
 
 report_ui_edits(MODULES)
