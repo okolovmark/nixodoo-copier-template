@@ -20,6 +20,7 @@ import {
   changedCodeFiles,
   codeState,
   commandDirs,
+  enteredDirs,
   blockLine,
   bump,
   carriesDevelopment,
@@ -47,6 +48,7 @@ import {
   isCodeEdit,
   isCodeRepo,
   isReadOnlyCommand,
+  isWorktreeCode,
   isDocPath,
   isHandedOff,
   isKbKey,
@@ -156,7 +158,9 @@ async function baseOf($: EngineInterface, top: string): Promise<string | null> {
 
 // a repository's code state now against its base, null when git cannot tell
 async function codeStateOf($: EngineInterface, top: string, base: string): Promise<string | null> {
-  const diff = await $.process.run([...GIT, top, 'diff', '--no-renames', '--name-status', '-z', base], { timeoutMs: 10_000 })
+  const diff = await $.process.run([...GIT, top, 'diff', '--no-renames', '--ignore-submodules=all', '--name-status', '-z', base], {
+    timeoutMs: 10_000,
+  })
   const others = await $.process.run([...GIT, top, 'ls-files', '-z', '--others', '--exclude-standard'], { timeoutMs: 10_000 })
   if (diff.exitCode !== 0 || others.exitCode !== 0) return null
   const files = changedCodeFiles(top, diff.stdout, others.stdout)
@@ -735,7 +739,7 @@ export const register: Register = on => {
           return withCodeChange({ ...seen, codeStates: states }, at)
         })
         current = await read($, run)
-        if (moved) $.ui.toast('pipeline-gates: code changed in the background')
+        if (moved) $.ui.toast('pipeline-gates: code changed since the gates last looked')
         // a parallel call saw a repository first: its base is the one kept
         for (const top of Object.keys(bases)) {
           const kept = current?.codeBases?.[top]
@@ -805,13 +809,18 @@ export const register: Register = on => {
       // a state git could not take on either side tells nothing
       const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
       const at = await $.clock.now()
-      // a command left running in the background writes after this look: its repositories become the
-      // run's, so the next call compares them
-      const isBackground = tool === 'Monitor' || input.run_in_background === true
+      // a command left running in the background writes after this look: the session worktrees it names
+      // and the folders it enters become the run's, so the next call compares them
+      const entered =
+        tool === 'Monitor' || input.run_in_background === true
+          ? await Promise.all(enteredDirs(shell, start).map(dir => codeRepoOf($, dir)))
+          : []
+      const kept = new Set([...entered, ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
+      const isBackground = (top: string) => (tool === 'Monitor' || input.run_in_background === true) && kept.has(top)
       await change($, r => {
         const states = { ...(r.codeStates ?? {}) }
         for (const top of Object.keys(after)) {
-          if (top in before && (top in states || isBackground || changedTops.includes(top))) states[top] = after[top] ?? ''
+          if (top in before && (top in states || isBackground(top) || changedTops.includes(top))) states[top] = after[top] ?? ''
         }
         const seen = { ...r, codeStates: states }
         // the documenter's own docstrings change no code the gates weigh

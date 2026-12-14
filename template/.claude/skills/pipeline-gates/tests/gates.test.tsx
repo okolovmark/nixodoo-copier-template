@@ -79,11 +79,13 @@ let gitBroken = new Set<string>()
 let gitWrites = 0
 const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
 const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
-function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string } {
+let gitCalls: string[] = []
+function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; stderr?: string } {
   if (argv[0] === 'printenv') return { exitCode: 0, stdout: '/home/u\n' }
   if (argv[0] !== 'git' || argv[1] !== '--no-optional-locks' || argv[2] !== '-C') return { exitCode: 1, stdout: '' }
+  gitCalls.push(`${argv[4]} ${argv[3]}`)
   const top = repoOf(argv[3] ?? '')
-  if (top === undefined) return { exitCode: 128, stdout: '' }
+  if (top === undefined) return { exitCode: 128, stdout: '', stderr: `fatal: not a git repository: ${argv[3]}` }
   const verb = argv[4]
   if (verb === 'rev-parse') return { exitCode: 0, stdout: argv[5] === 'HEAD' ? `${top}@${gitHeads[top] ?? 0}\n` : `${top}\n` }
   if (gitBroken.has(top)) return { exitCode: 128, stdout: '' }
@@ -160,11 +162,12 @@ function engine(
   sessionCwd = '/p'
   on('session.cwd', () => ({ value: sessionCwd }))
   gitFiles = {}
+  gitCalls = []
   gitHeads = {}
   gitBroken = new Set()
   on('process.run', (_$, e) => {
-    const { exitCode, stdout } = fakeGit(e.argv.map(String))
-    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const { exitCode, stdout, stderr = '' } = fakeGit(e.argv.map(String))
+    return { value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.read', (_$, e) => {
     const path = String(e.path)
@@ -356,7 +359,14 @@ describe('rules', () => {
     ])
     expect(codeState(files, ['h1', 'h2'])).toBe('m/b.py:h1\nm/models/a.py:h2\nm/views/v.xml:gone')
     // what only reads: the effect check skips the repositories it names
-    for (const command of [`grep -rn x ${WT}/m | head`, `git -C ${WT} diff --name-only`, `sed -n 1,5p ${WT}/a.py`, 'cat a.py > /dev/null']) {
+    for (const command of [
+      `grep -rn x ${WT}/m | head`,
+      `git -C ${WT} diff --name-only`,
+      `sed -n 1,5p ${WT}/a.py`,
+      'cat a.py > /dev/null',
+      'grep -o x a.py',
+      'git ls-files -o',
+    ]) {
       expect(isReadOnlyCommand(command)).toBe(true)
     }
     for (const command of [
@@ -368,7 +378,11 @@ describe('rules', () => {
       `sort -o ${WT}/a.py b`,
       'uniq a.txt b.py',
       "sed -n 'w out.py' a.py",
-      's() { :; }; sed s/a/b/w\\ out.py a.py',
+      "sed 's/a/b/w out.py' a.py",
+      'sed -n wout.py a.py',
+      "sed -n '1w out.py' a.py",
+      "sed 's/a/b/e' a.py",
+      'sort -uo out.py in.py',
       'git diff --output=x.py',
       'git config --file x.cfg a.b c',
       'rg --pre cat x',
@@ -1161,9 +1175,17 @@ test("a command left in the background makes the repositories it names the run's
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  // one that runs from the project and enters nothing leaves the project's repository another's
+  await $.tool.call({ tool: 'Bash', command: 'bash .claude/skills/worktree-env/scripts/wt-test.sh x --test-enable', run_in_background: true })
+  gitWrite('/p/docs/e2e/lib.py')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
   await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff format m', run_in_background: true })
   gitWrite('/home/u/addons-wt/20.0-x/m/fmt.py')
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+  // a folder outside any repository is asked once
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/a.py' })
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/b.py' })
+  expect(gitCalls.filter(call => call === 'rev-parse /tmp/s')).toHaveLength(1)
 })
 
 test('code the shell changes while the gates are closed is kept as a block', async ($, on) => {

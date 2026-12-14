@@ -517,13 +517,31 @@ export function commandDirs(command: string, start: string): string[] {
   return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 16)
 }
 
+// The folders a command explicitly enters or targets: its cd and -C folders.
+export function enteredDirs(command: string, start: string): string[] {
+  const dirs = new Set<string>()
+  let dir = start
+  for (const { words } of scanShell(command).commands) {
+    const [program = '', ...rest] = programOf(words)
+    if (program === 'cd') {
+      dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, new Map())
+      dirs.add(dir)
+    } else rest.forEach((arg, i) => rest[i - 1] === '-C' && dirs.add(pathOf(arg, dir, new Map())))
+  }
+  return [...dirs].filter(folder => !folder.startsWith('$'))
+}
+
 // programs that read only, as a command line runs them (an awk or a find can write, so neither is one)
 const READERS = new Set(['cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ls', 'wc', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'file', 'stat', 'readlink', 'realpath', 'basename', 'dirname', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'which', 'jq', 'sha1sum', 'sha256sum', 'md5sum', 'du', 'df', 'tree', 'cd'])
 const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'ls-files', 'grep', 'blame', 'cat-file', 'rev-list', 'describe', 'shortlog', 'reflog', 'fetch', 'remote', 'branch', 'tag', 'merge-base', 'name-rev', 'for-each-ref', 'show-ref', 'ls-tree', 'whatchanged'])
-// the options that make a reader write: an output file, a command it runs
-const WRITING_OPTION = /^(?:-o|--output(?:=|$)|-O|--open-files-in-pager|--pre(?:=|$)|--pre-glob)/
-// a sed script's w command, which writes a file
-const SED_WRITE = /(?:^|[;{}\n])\s*w\s|\/[gpIiMme0-9]*w\s/
+// the options that make a reader write a file or run a command, per reader
+const WRITING_OPTIONS: Record<string, RegExp> = {
+  sort: /^-[A-Za-z]*o|^--output/,
+  tree: /^-o$/,
+  less: /^-[A-Za-z]*[oO]/,
+  rg: /^--pre/,
+  git: /^--output|^-O|^--open-files-in-pager/,
+}
 
 // A command line that only reads: every program a reader, sed without -i, git only reading, and no
 // file written by the shell. The effect check skips the repositories such a line names.
@@ -533,8 +551,13 @@ export function isReadOnlyCommand(command: string): boolean {
     const [program = '', ...rest] = programOf(words)
     const name = program.slice(program.lastIndexOf('/') + 1)
     if (name === '' && heredocs.length === 0) return true
-    if (rest.some(arg => WRITING_OPTION.test(arg))) return false
-    if (name === 'sed') return !rest.some(arg => IN_PLACE.test(arg) || SED_WRITE.test(arg))
+    if (rest.some(arg => WRITING_OPTIONS[name]?.test(arg) === true)) return false
+    // a sed script with a w, W or e command writes or runs: any of those letters in a script counts
+    if (name === 'sed') {
+      const scripts = rest.filter((arg, i) => /^-[A-Za-z]*e$/.test(rest[i - 1] ?? '') || /^--expression=/.test(arg))
+      const script = scripts.length > 0 ? scripts : rest.filter(arg => !arg.startsWith('-')).slice(0, 1)
+      return !rest.some(arg => IN_PLACE.test(arg)) && !script.some(arg => /[wWe]/.test(arg))
+    }
     // uniq IN OUT writes OUT
     if (name === 'uniq') return rest.filter(arg => !arg.startsWith('-')).length < 2
     if (name === 'git') {
@@ -551,8 +574,9 @@ export function isCodeRepo(top: string): boolean {
   return isWorktreeCode(`${top}/`) || !TOOLING_PATH.test(`${top}/`)
 }
 
-// The code files a repository changed since its base (`git diff --name-status -z <base>`, untracked from
-// `git ls-files -z --others`), each with whether it still exists; no doc, tooling file or nested repository.
+// The code files a repository changed since its base (`git diff --no-renames --name-status -z <base>`, two
+// fields an entry; untracked from `git ls-files -z --others`), each with whether it still exists; no doc,
+// tooling file or nested repository.
 export function changedCodeFiles(top: string, nameStatus: string, untracked: string): { path: string; exists: boolean }[] {
   const fields = nameStatus.split('\0')
   const entries: { path: string; exists: boolean }[] = []
