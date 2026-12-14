@@ -448,7 +448,7 @@ function shellWrites(command: string, start: string, outer: ReadonlyMap<string, 
       if (GIT_WRITES.has(verb) && !readsOnly) {
         // the files named; a patch holds its own, which the effect check sees
         const dash = after.indexOf('--')
-        const files = verb === 'apply' || verb === 'am' ? [] : dash === -1 ? named.filter(arg => /\.\w+$/.test(arg)) : after.slice(dash + 1)
+        const files = verb === 'apply' || verb === 'am' ? [] : dash === -1 ? named.filter(arg => SOURCE_FILE.test(arg)) : after.slice(dash + 1)
         written.push(...files.map(file => pathOf(file, repo, vars)))
       }
     } else if (INTERPRETER.test(name)) {
@@ -499,17 +499,42 @@ export function commandDirs(command: string, start: string): string[] {
       if (assigned !== null && args.length === 0) vars.set(assigned[1] ?? '', assigned[2] ?? '')
     }
     const [program = '', ...rest] = args
+    const targets = words.filter((_, i) => words[i - 1] === REDIRECT)
     if (program === 'cd') dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
-    else rest.forEach((arg, i) => {
-      if (rest[i - 1] === '-C') dirs.add(pathOf(arg, dir, vars))
-      else if (arg.includes('/') && !arg.includes('://') && !/^-/.test(arg)) {
-        const path = pathOf(arg, dir, vars)
-        if (!path.startsWith('$')) dirs.add(path.slice(0, path.lastIndexOf('/')) || '/')
-      }
-    })
+    else
+      [...rest, ...targets].forEach((arg, i) => {
+        if (rest[i - 1] === '-C') dirs.add(pathOf(arg, dir, vars))
+        else if (arg.includes('/') && !arg.includes('://') && !/^-/.test(arg)) {
+          // the path itself, a folder perhaps, and the folder it is in
+          const path = pathOf(arg, dir, vars).replace(/\/$/, '')
+          if (!path.startsWith('$')) dirs.add(path).add(path.slice(0, path.lastIndexOf('/')) || '/')
+        }
+      })
     dirs.add(dir)
   }
-  return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 12)
+  return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 16)
+}
+
+// programs that read only, as a command line runs them (an awk or a find can write, so neither is one)
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ls', 'wc', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'file', 'stat', 'readlink', 'realpath', 'basename', 'dirname', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'which', 'jq', 'sha1sum', 'sha256sum', 'md5sum', 'du', 'df', 'tree', 'cd'])
+const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'ls-files', 'grep', 'blame', 'cat-file', 'rev-list', 'describe', 'shortlog', 'reflog', 'fetch', 'remote', 'config', 'branch', 'tag', 'merge-base', 'name-rev', 'for-each-ref', 'show-ref', 'ls-tree', 'whatchanged'])
+
+// A command line that only reads: every program a reader, sed without -i, git only reading, and no
+// file written by the shell. The effect check skips the repositories such a line names.
+export function isReadOnlyCommand(command: string): boolean {
+  return scanShell(command).commands.every(({ words, heredocs }) => {
+    if (words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word))) return false
+    const [program = '', ...rest] = programOf(words)
+    const name = program.slice(program.lastIndexOf('/') + 1)
+    if (name === '' && heredocs.length === 0) return true
+    if (name === 'sed') return !rest.some(arg => IN_PLACE.test(arg))
+    if (name === 'git') {
+      let i = 0
+      while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+      return GIT_READS.has(rest[i] ?? '')
+    }
+    return READERS.has(name)
+  })
 }
 
 // a repository whose code the gates watch: not the tooling's
@@ -517,22 +542,19 @@ export function isCodeRepo(top: string): boolean {
   return isWorktreeCode(`${top}/`) || !TOOLING_PATH.test(`${top}/`)
 }
 
-// The code files `git status --porcelain=v1 -z` lists as changed in a repository: their paths from its
-// top, whether each still exists; docs and the tooling's own files left out.
-export function changedCodeFiles(top: string, status: string): { path: string; exists: boolean }[] {
-  const fields = status.split('\0')
-  const files: { path: string; exists: boolean }[] = []
-  for (let i = 0; i < fields.length; i++) {
-    const field = fields[i] ?? ''
-    if (field.length < 4) continue
-    const code = field.slice(0, 2)
-    const path = field.slice(3)
-    // a rename's source follows it
-    if (code.startsWith('R') || code.startsWith('C')) i++
-    const full = `${top}/${path}`
-    if (isCodeEdit(full) && !isDocPath(full)) files.push({ path, exists: !code.includes('D') })
+// The code files a repository changed since its base, from `git diff --no-renames --name-status -z
+// <base>` and `git ls-files -z --others --exclude-standard`: their paths from its top, whether each still
+// exists; docs and the tooling's own files left out.
+export function changedCodeFiles(top: string, nameStatus: string, untracked: string): { path: string; exists: boolean }[] {
+  const fields = nameStatus.split('\0')
+  const entries: { path: string; exists: boolean }[] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    entries.push({ path: fields[i + 1] ?? '', exists: (fields[i] ?? '') !== 'D' })
   }
-  return files.sort((a, b) => a.path.localeCompare(b.path))
+  for (const path of untracked.split('\0')) if (path !== '') entries.push({ path, exists: true })
+  return entries
+    .filter(entry => entry.path !== '' && isCodeEdit(`${top}/${entry.path}`) && !isDocPath(`${top}/${entry.path}`))
+    .sort((a, b) => a.path.localeCompare(b.path))
 }
 
 // a repository's code state: each changed code file with the hash of what it holds now

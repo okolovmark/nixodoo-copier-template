@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import type { BlockTask, Run } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  isReadOnlyCommand,
   changedCodeFiles,
   codeState,
   commandDirs,
@@ -68,23 +69,41 @@ const PR_URL = 'https://github.com/acme/addons/pull/77'
 const WT = '/p/.worktrees/proj-9-x'
 // where the session's shell stands: a test moves it, as a cd of the session does
 let sessionCwd = '/p'
-// A fake git for the effect check: the changed files of each repository, path → content. A command's
-// `# changes <path>` comment, and an edit, change a file, as running them would.
-let gitFiles: Record<string, string> = {}
+// A fake git for the effect check: each file a test or a command changed, with the commit that took it in
+// (null while uncommitted), and each repository's HEAD as a count. A command's `# changes <path>` and an
+// edit change a file, `# commits <repo>` commits a repository's changes, `# breaks <repo>` and
+// `# mends <repo>` make git fail there and work again, as running them would.
+let gitFiles: Record<string, { content: number; commit: number | null }> = {}
+let gitHeads: Record<string, number> = {}
+let gitBroken = new Set<string>()
 let gitWrites = 0
 const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
+const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
 function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string } {
-  const dir = argv[2] ?? ''
-  const top = REPOS.find(repo => dir === repo || dir.startsWith(`${repo}/`))
-  if (argv[0] !== 'git' || argv[1] !== '-C' || top === undefined) return { exitCode: 128, stdout: '' }
-  if (argv[3] === 'rev-parse') return { exitCode: 0, stdout: `${top}\n` }
-  const files = Object.keys(gitFiles).filter(file => REPOS.find(repo => file.startsWith(`${repo}/`)) === top)
-  if (argv[3] === 'status') return { exitCode: 0, stdout: files.map(file => `?? ${file.slice(top.length + 1)}\0`).join('') }
-  if (argv[3] === 'hash-object') return { exitCode: 0, stdout: argv.slice(5).map(rel => `h${gitFiles[`${top}/${rel}`] ?? ''}`).join('\n') }
+  if (argv[0] === 'printenv') return { exitCode: 0, stdout: '/home/u\n' }
+  if (argv[0] !== 'git' || argv[1] !== '--no-optional-locks' || argv[2] !== '-C') return { exitCode: 1, stdout: '' }
+  const top = repoOf(argv[3] ?? '')
+  if (top === undefined) return { exitCode: 128, stdout: '' }
+  const verb = argv[4]
+  if (verb === 'rev-parse') return { exitCode: 0, stdout: argv[5] === 'HEAD' ? `${top}@${gitHeads[top] ?? 0}\n` : `${top}\n` }
+  if (gitBroken.has(top)) return { exitCode: 128, stdout: '' }
+  const files = Object.entries(gitFiles).filter(([file]) => repoOf(file) === top)
+  if (verb === 'diff') {
+    const base = Number((argv[argv.length - 1] ?? '').split('@')[1] ?? 0)
+    const changed = files.filter(([, file]) => file.commit === null || file.commit > base)
+    return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') }
+  }
+  if (verb === 'ls-files') return { exitCode: 0, stdout: '' }
+  if (verb === 'hash-object') return { exitCode: 0, stdout: argv.slice(6).map(rel => `h${gitFiles[`${top}/${rel}`]?.content ?? ''}`).join('\n') }
   return { exitCode: 1, stdout: '' }
 }
 function gitWrite(path: string): void {
-  gitFiles[path] = String(++gitWrites)
+  gitFiles[path] = { content: ++gitWrites, commit: null }
+}
+function gitCommit(top: string): void {
+  const head = (gitHeads[top] ?? 0) + 1
+  gitHeads[top] = head
+  for (const [path, file] of Object.entries(gitFiles)) if (repoOf(path) === top && file.commit === null) file.commit = head
 }
 const GREEN = 'INFO odoo.tests.result: 0 failed, 0 error(s) of 14 tests when loading database'
 const PANE = {
@@ -135,6 +154,8 @@ function engine(
   sessionCwd = '/p'
   on('session.cwd', () => ({ value: sessionCwd }))
   gitFiles = {}
+  gitHeads = {}
+  gitBroken = new Set()
   on('process.run', (_$, e) => {
     const { exitCode, stdout } = fakeGit(e.argv.map(String))
     return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -161,7 +182,12 @@ function engine(
   on('prompt.submit', (_$, e) => ({ text: e.text }))
   on('tool.call', (_$, e) => {
     if ((e.tool === 'Edit' || e.tool === 'Write') && typeof e.file_path === 'string') gitWrite(e.file_path)
-    if (typeof e.command === 'string') for (const match of e.command.matchAll(/# changes (\S+)/g)) gitWrite(match[1] ?? '')
+    if (typeof e.command === 'string') {
+      for (const match of e.command.matchAll(/# changes (\S+)/g)) gitWrite(match[1] ?? '')
+      for (const match of e.command.matchAll(/# commits (\S+)/g)) gitCommit(match[1] ?? '')
+      for (const match of e.command.matchAll(/# breaks (\S+)/g)) gitBroken.add(match[1] ?? '')
+      for (const match of e.command.matchAll(/# mends (\S+)/g)) gitBroken.delete(match[1] ?? '')
+    }
     if (typeof e.command === 'string' && e.command.includes('# fails')) return { result: { stdout: '', stderr: 'boom' }, isError: true }
     if (e.tool === 'AskUserQuestion' && person !== undefined) {
       const question = e.questions[0]?.question ?? ''
@@ -300,23 +326,34 @@ describe('rules', () => {
   })
 
   test("the effect check: the folders a command works in, a repository's changed code files and their state", () => {
-    expect(commandDirs(`cd ${WT} && ruff format m/a.py; git -C /home/u/addons-wt/20.0-x status; cat $X/y.py`, '/p')).toEqual([
+    expect(commandDirs(`cd ${WT} && ruff format m/a.py; git -C /home/u/addons-wt/20.0-x status; cat $X/y.py > ${WT}/n/z.py`, '/p')).toEqual([
       '/p',
       WT,
+      `${WT}/m/a.py`,
       `${WT}/m`,
       '/home/u/addons-wt/20.0-x',
+      `${WT}/n/z.py`,
+      `${WT}/n`,
     ])
     expect(isCodeRepo(WT)).toBe(true)
     expect(isCodeRepo('/home/u/addons-wt/20.0-x')).toBe(true)
     expect(isCodeRepo('/p/.claude/worktrees/t')).toBe(false)
     expect(isCodeRepo('/tmp/claude-1/s')).toBe(false)
-    const status = ' M m/models/a.py\0?? m/readme/USAGE.rst\0 D m/views/v.xml\0R  m/b.py\0m/old.py\0?? notes.txt\0'
-    expect(changedCodeFiles('/home/u/addons-wt/20.0-x', status)).toEqual([
+    const nameStatus = 'M\0m/models/a.py\0A\0m/readme/USAGE.rst\0D\0m/views/v.xml\0'
+    const files = changedCodeFiles('/home/u/addons-wt/20.0-x', nameStatus, 'm/b.py\0notes.txt\0')
+    expect(files).toEqual([
       { path: 'm/b.py', exists: true },
       { path: 'm/models/a.py', exists: true },
       { path: 'm/views/v.xml', exists: false },
     ])
-    expect(codeState(changedCodeFiles('/home/u/addons-wt/20.0-x', status), ['h1', 'h2'])).toBe('m/b.py:h1\nm/models/a.py:h2\nm/views/v.xml:gone')
+    expect(codeState(files, ['h1', 'h2'])).toBe('m/b.py:h1\nm/models/a.py:h2\nm/views/v.xml:gone')
+    // what only reads: the effect check skips the repositories it names
+    for (const command of [`grep -rn x ${WT}/m | head`, `git -C ${WT} diff --name-only`, `sed -n 1,5p ${WT}/a.py`, 'cat a.py > /dev/null']) {
+      expect(isReadOnlyCommand(command)).toBe(true)
+    }
+    for (const command of [`sed -i s/a/b/ ${WT}/a.py`, `git -C ${WT} commit -m x`, `echo x > ${WT}/a.py`, 'ruff check m', 'awk 1 a.py']) {
+      expect(isReadOnlyCommand(command)).toBe(false)
+    }
   })
 
   test('a test run: the command enables the tests, or prints the result line without only reading a log', () => {
@@ -1044,6 +1081,38 @@ test("code a shell command changes voids the pass, whatever its text says; reads
   await pass()
   await $.tool.call({ tool: 'Bash', command: `cat ${WT}/m/c.py` })
   expect(await prRefusal()).toBeUndefined()
+  // a commit of the reviewed code changes nothing; a change committed with it does
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && git add -A && git commit -m x # commits ${WT}` })
+  expect(await prRefusal()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && sed -i s/a/b/ "$F" && git commit -am y # changes ${WT}/m/f.py # commits ${WT}` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a change someone makes in a repository the run only read is not the run's
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff check m' })
+  gitWrite('/home/u/addons-wt/20.0-x/m/z.py')
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/probe.py' })
+  expect(await prRefusal()).toBeUndefined()
+  // a state git cannot take tells nothing; the next one it takes counts the change
+  await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" # changes ${WT}/m/g.py # breaks ${WT}` })
+  expect(await prRefusal()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: `true # mends ${WT}` })
+  expect(await prRefusal()).toContain('QC gate passes')
+})
+
+test('a write in the background counts before the next call is decided, gh pr create included', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  gitWrite(`${WT}/m/late.py`)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
 })
 
 test('code the shell changes while the gates are closed is kept as a block', async ($, on) => {

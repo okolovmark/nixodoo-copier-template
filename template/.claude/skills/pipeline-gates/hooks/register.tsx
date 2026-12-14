@@ -46,6 +46,7 @@ import {
   isChildArgs,
   isCodeEdit,
   isCodeRepo,
+  isReadOnlyCommand,
   isDocPath,
   isHandedOff,
   isKbKey,
@@ -119,38 +120,72 @@ async function projectDir($: EngineInterface): Promise<string> {
   return (project = root)
 }
 
-// The code repositories the gates watch: their tops, per folder asked (null where the folder is none's
-// or the tooling's)
-const tops = new Map<string, string | null>()
-async function codeRepoOf($: EngineInterface, dir: string): Promise<string | null> {
-  if (tops.has(dir)) return tops.get(dir) ?? null
-  const run = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 5000 })
-  const top = run.exitCode === 0 ? run.stdout.trim() : ''
-  const repo = top !== '' && isCodeRepo(top) ? top : null
-  tops.set(dir, repo)
-  return repo
+// git without the optional index lock, which a parallel git write in the same repository would hit
+const GIT = ['git', '--no-optional-locks', '-C']
+let home: string | null = null
+
+// The code repository a folder is in, its top; null where the folder is none's or the tooling's. A
+// folder no repository holds yet is asked again next time: it may be made.
+const tops = new Map<string, string>()
+async function codeRepoOf($: EngineInterface, folder: string): Promise<string | null> {
+  if (folder.startsWith('~')) {
+    home ??= (await $.process.run(['printenv', 'HOME'], { timeoutMs: 5000 })).stdout.trim()
+    folder = `${home}${folder.slice(1)}`
+  }
+  const known = tops.get(folder)
+  if (known !== undefined) return known === '' ? null : known
+  const run = await $.process.run([...GIT, folder, 'rev-parse', '--show-toplevel'], { timeoutMs: 5000 })
+  if (run.exitCode !== 0) return null
+  const top = run.stdout.trim()
+  tops.set(folder, isCodeRepo(top) ? top : '')
+  return isCodeRepo(top) ? top : null
 }
 
-// a repository's code state now, null when git cannot tell
-async function codeStateOf($: EngineInterface, top: string): Promise<string | null> {
-  const status = await $.process.run(['git', '-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
-    timeoutMs: 10_000,
-  })
-  if (status.exitCode !== 0) return null
-  const files = changedCodeFiles(top, status.stdout)
+// the commit a repository's code state is measured from: its HEAD when the gates first saw it, so a
+// commit of the code changes nothing
+async function baseOf($: EngineInterface, top: string): Promise<string | null> {
+  const head = await $.process.run([...GIT, top, 'rev-parse', 'HEAD'], { timeoutMs: 5000 })
+  // a repository with no commit yet: the empty tree
+  return head.exitCode === 0 ? head.stdout.trim() : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+}
+
+// a repository's code state now against its base, null when git cannot tell
+async function codeStateOf($: EngineInterface, top: string, base: string): Promise<string | null> {
+  const diff = await $.process.run([...GIT, top, 'diff', '--no-renames', '--name-status', '-z', base], { timeoutMs: 10_000 })
+  const others = await $.process.run([...GIT, top, 'ls-files', '-z', '--others', '--exclude-standard'], { timeoutMs: 10_000 })
+  if (diff.exitCode !== 0 || others.exitCode !== 0) return null
+  const files = changedCodeFiles(top, diff.stdout, others.stdout)
   const present = files.filter(file => file.exists).map(file => file.path)
   if (present.length === 0) return codeState(files, [])
-  const hashes = await $.process.run(['git', '-C', top, 'hash-object', '--', ...present], { timeoutMs: 10_000 })
+  const hashes = await $.process.run([...GIT, top, 'hash-object', '--', ...present], { timeoutMs: 10_000 })
   return hashes.exitCode === 0 ? codeState(files, hashes.stdout.split('\n')) : null
 }
 
-async function codeStatesOf($: EngineInterface, tops: readonly string[]): Promise<Record<string, string>> {
+async function codeStatesOf($: EngineInterface, bases: Record<string, string>): Promise<Record<string, string>> {
   const states: Record<string, string> = {}
-  for (const top of tops) {
-    const state = await codeStateOf($, top)
+  for (const [top, base] of Object.entries(bases)) {
+    const state = await codeStateOf($, top, base)
     if (state !== null) states[top] = state
   }
   return states
+}
+
+// The bases of the repositories given, those the run has kept and the new ones from their HEAD now.
+async function basesOf($: EngineInterface, current: Run, repos: readonly string[]): Promise<Record<string, string>> {
+  const bases: Record<string, string> = {}
+  for (const top of repos) {
+    const base = current.codeBases?.[top] ?? (await baseOf($, top))
+    if (base !== null) bases[top] = base
+  }
+  return bases
+}
+
+// A code change seen in the repositories' state: it voids the QC pass, as an edit does, and one made
+// while the dev gates are closed is kept as a block.
+function withCodeChange(run: Run, at: number): Run {
+  const [next, seq] = bump(withDevelopedTask(run))
+  const changed = { ...next, lastChange: seq }
+  return closedForDev(run).length > 0 ? withBlock(changed, 'code changed through the shell while the gates were closed', at) : changed
 }
 
 // A judge prompt that is the template names an env of this project, that env's own URL (as wt-start
@@ -197,9 +232,14 @@ async function save($: EngineInterface, next: Run | null): Promise<void> {
   await $.store.set(`run:${await $.session.id()}`, next)
 }
 
+// applied to the run as it is when the change lands: two calls at once lose neither
 async function change($: EngineInterface, apply: (current: Run) => Run): Promise<void> {
-  const current = await read($, run)
-  if (isActive(current)) await save($, apply(current))
+  let changed: Run | null = null
+  await update($, run, current => {
+    changed = isActive(current) ? apply(current) : current
+    return changed
+  })
+  if (isActive(changed)) await $.store.set(`run:${await $.session.id()}`, changed)
 }
 
 // A run for another task is a new run with its gates closed again: an earlier run left open (stopped
@@ -599,7 +639,7 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     if (tool === 'Skill' && input.skill === 'pipeline') await startPipeline($, String(input.args ?? ''))
 
-    const current = await read($, run)
+    let current = await read($, run)
     let judgeSpawn = 0
     let judgeRun = 0
     const agentId = (e as { agentId?: string }).agentId
@@ -665,13 +705,32 @@ export const register: Register = on => {
     const shell = (tool === 'Bash' || tool === 'Monitor') && typeof input.command === 'string' ? input.command : ''
     const start = shell === '' ? '' : agentId === undefined ? await $.session.cwd() : await $.session.root()
     const bashWrites = shell === '' ? [] : bashCodeWrites(shell, start)
-    // what the shell changes in code, seen in the watched repositories' state before and after it runs
-    const watched: string[] = []
+    // What the shell changes in code, seen in the repositories' state: the run's own (those it changed)
+    // and the ones a command that writes names, before and after it runs.
+    let bases: Record<string, string> = {}
+    let before: Record<string, string> = {}
     if (shell !== '' && isActive(current)) {
-      const named = await Promise.all(commandDirs(shell, start).map(dir => codeRepoOf($, dir)))
-      watched.push(...new Set([...Object.keys(current.codeStates ?? {}), ...named.filter((top): top is string => top !== null)]))
+      const own = Object.keys(current.codeStates ?? {})
+      const named = isReadOnlyCommand(shell) ? [] : await Promise.all(commandDirs(shell, start).map(dir => codeRepoOf($, dir)))
+      bases = await basesOf($, current, [...new Set([...own, ...named.filter((top): top is string => top !== null)])])
+      before = await codeStatesOf($, bases)
+      // a change to the run's own code since the gates last looked (a write in the background) counts
+      // before the gates decide on this call
+      const known = current.codeStates ?? {}
+      const moved = own.filter(top => before[top] !== undefined && known[top] !== before[top])
+      const at = await $.clock.now()
+      await change($, r => {
+        const seen = { ...r, codeBases: { ...bases, ...(r.codeBases ?? {}) } }
+        if (moved.length === 0) return seen
+        const states = { ...(seen.codeStates ?? {}) }
+        for (const top of moved) states[top] = before[top] ?? ''
+        return withCodeChange({ ...seen, codeStates: states }, at)
+      })
+      if (moved.length > 0) {
+        $.ui.toast('pipeline-gates: code changed in the background')
+        current = await read($, run)
+      }
     }
-    const before = await codeStatesOf($, watched)
     const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
     const isWorktreeEdit = editedPath !== null
     const editing = path !== null && isCodeEdit(path) ? `editing ${path}` : `editing ${editedPath} through Bash`
@@ -724,31 +783,34 @@ export const register: Register = on => {
       await change($, r => (r.startedAt === judgeRun ? bindJudgeSpawn(r, agentId, judgeSpawn) : r))
     }
     // a command that failed may have written too; one refused ran nothing
-    if (watched.length > 0 && ran.deny === undefined && isActive(await read($, run))) {
-      const after = await codeStatesOf($, watched)
-      const known = (await read($, run))?.codeStates ?? {}
-      // a change since the gates last looked (a write in the background) or by this command
-      const isChanged = watched.some(
-        top => (known[top] !== undefined && before[top] !== undefined && known[top] !== before[top]) || before[top] !== after[top],
-      )
+    if (Object.keys(before).length > 0 && ran.deny === undefined && isActive(await read($, run))) {
+      const after = await codeStatesOf($, bases)
+      // a state git could not take on either side tells nothing
+      const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
       const at = await $.clock.now()
       await change($, r => {
-        const seen = { ...r, codeStates: { ...(r.codeStates ?? {}), ...after } }
-        if (!isChanged || caller === 'documenter') return seen
-        const [next2, seq] = bump(withDevelopedTask(seen))
-        const marked = { ...next2, lastChange: seq }
-        return closedForDev(r).length > 0 ? withBlock(marked, 'code changed through the shell while the gates were closed', at) : marked
+        const states = { ...(r.codeStates ?? {}) }
+        for (const top of Object.keys(after)) if (top in states || changedTops.includes(top)) states[top] = after[top] ?? ''
+        const seen = { ...r, codeStates: states }
+        // the documenter's own docstrings change no code the gates weigh
+        return changedTops.length === 0 || caller === 'documenter' ? seen : withCodeChange(seen, at)
       })
-      if (isChanged && caller !== 'documenter') $.ui.toast('pipeline-gates: code changed through the shell')
+      if (changedTops.length > 0 && caller !== 'documenter') $.ui.toast('pipeline-gates: code changed through the shell')
     }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
     // an edit's repository: its new state is the one the gates know
     if (path !== null && isCodeEdit(path)) {
       const top = await codeRepoOf($, path.slice(0, path.lastIndexOf('/')) || '/')
-      if (top !== null) {
-        const states = await codeStatesOf($, [top])
-        await change($, r => ({ ...r, codeStates: { ...(r.codeStates ?? {}), ...states } }))
+      const latest = await read($, run)
+      if (top !== null && isActive(latest)) {
+        const edited = await basesOf($, latest, [top])
+        const states = await codeStatesOf($, edited)
+        await change($, r => ({
+          ...r,
+          codeBases: { ...edited, ...(r.codeBases ?? {}) },
+          codeStates: { ...(r.codeStates ?? {}), ...states },
+        }))
       }
     }
     const changed = (path === null ? [] : [path]).filter(file => isCodeEdit(file) && !isDocPath(file))
