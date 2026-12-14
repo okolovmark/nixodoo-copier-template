@@ -584,7 +584,8 @@ export function takeGates(run: Run, mother: Run, motherId: string, now: number):
   const source = runName(mother, motherId)
   const taken = (own: Gate | null, given: Gate | null): Gate | null =>
     isOpen(own) || given === null ? own : { isOpen: true, how: `${given.how}, taken from ${source}`, at: now, from: motherId }
-  return { ...run, status: taken(run.status, mother.status), grill: taken(run.grill, mother.grill), mother: motherId }
+  const developedTasks = [...new Set([run.task, ...tasksOf(run).map(task => task.key)].filter(key => key !== ''))]
+  return { ...run, status: taken(run.status, mother.status), grill: taken(run.grill, mother.grill), mother: motherId, developedTasks }
 }
 
 // A mother's run ended at the hand-off: its children take its gates, and its own session develops
@@ -627,7 +628,7 @@ export function enterPhase(run: Run, phase: number, task: string, now: number): 
   if (phase === 7 && !qcHolds(run)) return closureRefusal(run)
   // development entered anew after a QC pass (the next task of a block) counts its rounds afresh; back
   // from a blocking gate, through whatever phases, it does not
-  const isNewCycle = phase === 2 && isOpen(run.qc) && run.qcSeq > (run.roundSeq ?? 0)
+  const isNewCycle = phase === 2 && qcHolds(run) && run.qcSeq > (run.roundSeq ?? 0)
   return {
     ...run,
     ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq, extraRounds: 0 } : {}),
@@ -1025,44 +1026,52 @@ export function isCleanJudgeLine(line: string): boolean {
   return /(?:^JUDGE:|[·|;,]|\s-)\s*blocking:\s*none\.?\s*$/i.test(line)
 }
 
-// Judges spawned and not finished yet, oldest first. A finishing judge is taken for the oldest spawn
-// and the newest leaves the queue: whatever order they finish in, every judge still open maps to a
-// spawn no later than its own, so none counts as fresher than it is. A few are kept: one that never
-// finishes ages out.
-const JUDGE_SPAWNS_KEPT = 3
+// A judge's verdict counts from its own spawn. The spawn and the agent it starts are joined by the
+// agent's id, which the Agent call's result names: the join takes either order, a judge running in
+// the background (its call returns first) or in the foreground (it finishes first). A verdict no
+// spawn of this run joins counts for none.
+export function markJudgeSpawn(run: Run): [Run, number] {
+  return bump(run)
+}
 
-// a judge spawned: its verdict counts only when no code change came after this
-export function markJudgeSpawn(run: Run): Run {
+// the agent an Agent call started, as its result names it
+export function agentIdIn(output: string): string {
+  return /agentId:\s*([A-Za-z0-9_-]+)/.exec(output)?.[1] ?? ''
+}
+
+type JudgeVerdict = { line: string; isAborted: boolean }
+
+function applyVerdict(run: Run, verdict: JudgeVerdict, spawn: number): Run {
+  if (verdict.isAborted || verdict.line === '') return run
   const [next, seq] = bump(run)
-  return { ...next, judgeSpawns: [...(run.judgeSpawns ?? []), seq].slice(-JUDGE_SPAWNS_KEPT) }
+  return { ...next, lastJudge: seq, lastJudgeSpawn: spawn, isJudgeClean: isCleanJudgeLine(verdict.line), judgeLine: verdict.line }
 }
 
-// A judge's verdict, when it finished: when it was spawned and when it finished (a code change in
-// between voids it, a blocking verdict after a pass voids that pass). A judge that stopped, or ended
-// with no JUDGE: line, gave no verdict: the last one stands.
-export function recordJudge(run: Run, answer: string, isAborted = false): Run {
-  const spawns = run.judgeSpawns ?? []
-  const pending = spawns.slice(0, -1)
-  const line = isAborted ? '' : judgeLineOf(answer)
-  if (line === '') return { ...run, judgeSpawns: pending }
-  const [next, seq] = bump(run)
-  // a verdict with no spawn seen stands for none after any change
-  return { ...next, judgeSpawns: pending, lastJudge: seq, lastJudgeSpawn: spawns[0] ?? 0, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
+// the Agent call returned: its spawn seq goes with the agent it names, and a verdict that agent gave
+// already (it ran in the foreground) is recorded now
+export function bindJudgeSpawn(run: Run, agentId: string, spawn: number): Run {
+  if (agentId === '') return run
+  const { [agentId]: waiting, ...pending } = run.judgePending ?? {}
+  const bound = { ...run, judgeSpawnOf: { ...(run.judgeSpawnOf ?? {}), [agentId]: spawn }, judgePending: pending }
+  return waiting === undefined ? bound : applyVerdict(bound, waiting, spawn)
 }
 
-// a judge spawn the engine refused or that failed to start leaves the queue
-export function dropJudgeSpawn(run: Run): Run {
-  return { ...run, judgeSpawns: (run.judgeSpawns ?? []).slice(0, -1) }
+// A judge finished: recorded from its spawn when the two are joined, else kept until its Agent call
+// returns. One that stopped, or ended with no JUDGE: line, gives no verdict: the last one stands.
+export function recordJudge(run: Run, agentId: string, answer: string, isAborted = false): Run {
+  const verdict = { line: isAborted ? '' : judgeLineOf(answer), isAborted }
+  const spawn = (run.judgeSpawnOf ?? {})[agentId]
+  if (spawn !== undefined) return applyVerdict(run, verdict, spawn)
+  return { ...run, judgePending: { ...(run.judgePending ?? {}), [agentId]: verdict } }
 }
 
-// The scenario-writer works in task reading: a spawn once the run has developed, or from a session
-// that handed its run off, is refused, and so is anything sent into one. In the store it reads and
-// creates scenarios; it changes and deletes none, and writes no result.
-// The tasks a run developed: the run's task when a dev agent was spawned or code changed, or when the
-// QC gate was entered for it.
+// The tasks a run developed: the run's task and the block's tasks in work when a dev agent was
+// spawned or code changed, or when the QC gate was entered.
 export function withDevelopedTask(run: Run): Run {
-  const key = run.task
-  return key === '' || (run.developedTasks ?? []).includes(key) ? run : { ...run, developedTasks: [...(run.developedTasks ?? []), key] }
+  const keys = [run.task, ...tasksOf(run).filter(task => task.state === 'active').map(task => task.key)].filter(key => key !== '')
+  const known = run.developedTasks ?? []
+  const added = keys.filter((key, i) => !known.includes(key) && keys.indexOf(key) === i)
+  return added.length === 0 ? run : { ...run, developedTasks: [...known, ...added] }
 }
 
 // Once the run developed, a writer is still spawned for tasks of its block not developed yet (added
@@ -1071,7 +1080,9 @@ export function writerSpawnProblem(run: Run | null, prompt = ''): string {
   if (isHandedOff(run)) return 'this session handed its run off'
   if (!isActive(run) || !hasDeveloped(run)) return ''
   const keys = taskKeysIn(prompt.trim().split(/\r?\n/)[0] ?? '')
-  const developed = new Set(run.developedTasks ?? [])
+  // a run that developed with no task recorded (a child before its first dev agent, a run carried
+  // over, one saved before tasks were recorded) has developed its own
+  const developed = new Set(run.developedTasks ?? [run.task])
   const open = new Set(tasksOf(run).filter(task => task.state !== 'done' && !developed.has(task.key)).map(task => task.key))
   return keys.length > 0 && keys.every(key => open.has(key))
     ? ''

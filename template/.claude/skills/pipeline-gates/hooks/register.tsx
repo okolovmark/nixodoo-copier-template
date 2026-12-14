@@ -24,8 +24,9 @@ import {
   caseRole,
   closedForDev,
   connectorModel,
+  agentIdIn,
+  bindJudgeSpawn,
   devRefusal,
-  dropJudgeSpawn,
   enterPhase,
   filePathOf,
   grantRounds,
@@ -430,7 +431,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'hand_off',
       description:
-        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a dev agent, a code change, or a phase past 2): that run carries on to its own PR and Phase 7.",
+        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a dev agent, a code change, a phase past 2, or this session developed in an earlier run): that run carries on to its own PR and Phase 7.",
       inputSchema: { type: 'object', properties: {} },
     })
     await $.tool.register({
@@ -560,6 +561,7 @@ export const register: Register = on => {
     if (tool === 'Skill' && input.skill === 'pipeline') await startPipeline($, String(input.args ?? ''))
 
     const current = await read($, run)
+    let judgeSpawn = 0
     const agentId = (e as { agentId?: string }).agentId
     const caller = agentId === undefined ? '' : await agentType($, agentId)
     const refuse = async (what: string, deny: string) => {
@@ -598,7 +600,12 @@ export const register: Register = on => {
       const prompt = typeof input.prompt === 'string' ? input.prompt : ''
       const problem = judgePromptProblem(prompt, current) || (await judgeEnvProblem($, prompt))
       if (problem !== '') return refuse('a judge spawn off the template', judgePromptRefusal(problem))
-      await change($, markJudgeSpawn)
+      const latest = await read($, run)
+      if (isActive(latest)) {
+        const [marked, seq] = markJudgeSpawn(latest)
+        await save($, marked)
+        judgeSpawn = seq
+      }
     }
     if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
       const problem = writerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
@@ -655,8 +662,11 @@ export const register: Register = on => {
 
     if (isDev) await change($, r => withDevelopedTask(r.developed === true ? r : { ...r, developed: true }))
     const ran = await next(e)
-    const isJudgeSpawn = tool === 'Agent' && input.subagent_type === JUDGE
-    if (isJudgeSpawn && (ran.deny !== undefined || ran.isError === true)) await change($, dropJudgeSpawn)
+    // the judge's agent id joins its spawn; a spawn refused or failed starts none
+    if (judgeSpawn !== 0 && ran.deny === undefined && ran.isError !== true) {
+      const agentId = agentIdIn(`${JSON.stringify(ran.result ?? '')}\n${ran.text ?? ''}`)
+      await change($, r => bindJudgeSpawn(r, agentId, judgeSpawn))
+    }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
     if (path !== null && isCodeEdit(path) && !isDocPath(path)) {
@@ -698,7 +708,7 @@ export const register: Register = on => {
       // a judge that stopped gives no verdict, but its spawn is done with
       if (type === JUDGE) {
         const answer = typeof (e as { answer?: unknown }).answer === 'string' ? String((e as { answer?: unknown }).answer) : ''
-        await change($, r => recordJudge(r, answer, e.isAborted))
+        await change($, r => recordJudge(r, e.agentId ?? '', answer, e.isAborted))
       }
       if (!e.isAborted && (type === 'dev' || type === 'review')) {
         await change($, r => {
