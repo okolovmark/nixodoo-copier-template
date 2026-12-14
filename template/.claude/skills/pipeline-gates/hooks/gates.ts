@@ -561,12 +561,13 @@ export function isReadOnlyCommand(command: string): boolean {
     // a sed script with a w, W or e command writes or runs: any of those letters in a script counts; a
     // script file is unknown
     if (name === 'sed') {
-      if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f|^--file/.test(arg))) return false
+      if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f|^--fi/.test(arg))) return false
       // a script after -e or --expression, as its own word or attached
       const scripts = rest.flatMap((arg, i) =>
-        /^(?:-[A-Za-z]*e|--expression)$/.test(rest[i - 1] ?? '')
+        // a long option by any prefix of its name, as getopt takes it; a short cluster ends at its first e
+        /^(?:-[A-Za-z]*?e|--e[a-z]*)$/.test(rest[i - 1] ?? '')
           ? [arg]
-          : (/^--expression=(.*)$|^-[A-Za-z]*e(.+)$/.exec(arg) ?? []).slice(1).filter((part): part is string => part !== undefined),
+          : (/^--e[a-z]*=(.*)$|^-[A-Za-z]*?e(.+)$/.exec(arg) ?? []).slice(1).filter((part): part is string => part !== undefined),
       )
       const operands = rest.filter((arg, i) => !arg.startsWith('-') && !/^(?:-l|--line-length)$/.test(rest[i - 1] ?? ''))
       return !(scripts.length > 0 ? scripts : operands.slice(0, 1)).some(arg => /[wWe]/.test(arg))
