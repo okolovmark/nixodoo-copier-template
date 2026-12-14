@@ -47,8 +47,8 @@ CAST_DOMAIN = "demo.invalid"
 # What the data may not set on a cast member: it is what makes the member fictional.
 RESERVED_USER = {"login", "email", "name", "password", "active", "groups_id", "group_ids", "partner_id"}
 RESERVED_EMPLOYEE = {"name", "user_id", "work_email", "active", "work_contact_id", "address_home_id"}
-STATES = {"passed", "failed", "not_run", "waiting", "not_applicable"}
-KINDS = {"manual", "automated", "demo"}
+STATES = {"passed", "failed", "not_run", "waiting", "disputed", "not_applicable"}
+KINDS = {"judge", "manual", "automated", "demo"}
 MAX_USERS = 3
 
 # A frame and its panes, by who is on screen: (users, mailbox) -> (frame, [(kind, x, y, w, h,
@@ -120,6 +120,10 @@ def not_covered_line(case):
         return "Not tested yet", ""
     if state == "failed":
         return "Failed in testing (the task says why)", ""
+    if state == "disputed":
+        return "Set aside: it contradicts a decision (the task says which)", ""
+    if kind == "judge":
+        return "Checked by the acceptance judge, not shown in this video", ""
     return "Tested by hand, not shown in this video", ""
 
 

@@ -42,6 +42,24 @@ export type Run = {
   mother?: string
   // a mother's run: when it ended at the hand-off to its children, who take its gates (absent elsewhere)
   handedOffAt?: number
+  // the last judge agent that finished: when (a seq), whether its JUDGE: closing line said
+  // "blocking: none", and that line (absent until a judge finished)
+  lastJudge?: number
+  isJudgeClean?: boolean
+  judgeLine?: string
+  // each judge's spawn seq by its agent id; verdicts of judges whose Agent call has not returned yet;
+  // the spawn behind the verdict that last finished
+  judgeSpawnOf?: Record<string, number>
+  judgePending?: Record<string, { line: string; isAborted: boolean }>
+  lastJudgeSpawn?: number
+  // a dev agent was spawned in this run: it develops from then on, whatever phase it calls; and the
+  // tasks of the block it developed (absent until the first)
+  developed?: boolean
+  developedTasks?: string[]
+  // connector calls that named the holdout scenario store and were refused: the latest few, and
+  // how many in all (absent until the first)
+  holdoutRefusals?: { what: string; at: number }[]
+  holdoutRefusalCount?: number
   // Phase 7 ends a run, and so do the hand-off and the person's /pipeline-gate end; the run stays, to
   // say how it ended
   isDone: boolean
