@@ -332,6 +332,10 @@ describe('rules', () => {
     const next = enterPhase({ ...run, phase: 5 }, 2, `${K}-2`, 11)
     if (typeof next === 'string') throw new Error(next)
     expect([next.fixRounds, isNewRound(next)]).toEqual([0, false])
+    // back through Phase 1 to Phase 2 the rounds stay counted
+    const reread = enterPhase({ ...run, phase: 1 }, 2, '', 12)
+    if (typeof reread === 'string') throw new Error(reread)
+    expect(reread.fixRounds).toBe(1)
   })
 
   test('a child takes only gates the person opened in a mother in progress or ended at the hand-off', () => {

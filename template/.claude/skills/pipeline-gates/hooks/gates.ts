@@ -625,8 +625,9 @@ export function enterPhase(run: Run, phase: number, task: string, now: number): 
   if (phase >= 2 && closedForDev(run).length > 0) return devRefusal(run, `Phase ${phase}`)
   if (phase === 6 && !qcHolds(run)) return prRefusal(run)
   if (phase === 7 && !qcHolds(run)) return closureRefusal(run)
-  // development entered anew (the next task of a block) counts its rounds afresh; back from QC it does not
-  const isNewCycle = phase === 2 && run.phase !== 2 && run.phase !== 3
+  // development entered anew after a task's QC gate (the next task of a block) counts its rounds afresh;
+  // back from QC, or through Phase 1 again, it does not
+  const isNewCycle = phase === 2 && run.phase >= 4
   return {
     ...run,
     ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq, extraRounds: 0 } : {}),
