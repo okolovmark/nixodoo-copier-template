@@ -810,13 +810,12 @@ export const register: Register = on => {
       const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
       const at = await $.clock.now()
       // a command left running in the background writes after this look: the session worktrees it names
-      // and the folders it enters become the run's, so the next call compares them
-      const entered =
-        tool === 'Monitor' || input.run_in_background === true
-          ? await Promise.all(enteredDirs(shell, start).map(dir => codeRepoOf($, dir)))
-          : []
-      const kept = new Set([...entered, ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
-      const isBackground = (top: string) => (tool === 'Monitor' || input.run_in_background === true) && kept.has(top)
+      // and the folders it enters (not the one it starts in) become the run's, so the next call compares them
+      const isLeftRunning = tool === 'Monitor' || input.run_in_background === true
+      const home = isLeftRunning ? await codeRepoOf($, start) : null
+      const entered = isLeftRunning ? await Promise.all(enteredDirs(shell, start).map(dir => codeRepoOf($, dir))) : []
+      const kept = new Set([...entered.filter(top => top !== home), ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
+      const isBackground = (top: string) => isLeftRunning && kept.has(top)
       await change($, r => {
         const states = { ...(r.codeStates ?? {}) }
         for (const top of Object.keys(after)) {

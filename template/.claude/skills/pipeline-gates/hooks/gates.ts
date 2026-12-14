@@ -521,12 +521,18 @@ export function commandDirs(command: string, start: string): string[] {
 export function enteredDirs(command: string, start: string): string[] {
   const dirs = new Set<string>()
   let dir = start
+  const vars = new Map<string, string>()
   for (const { words } of scanShell(command).commands) {
-    const [program = '', ...rest] = programOf(words)
+    const args = programOf(words)
+    for (const word of args.length === 0 ? words : []) {
+      const assigned = /^([A-Za-z_]\w*)=(\/.*)$/.exec(word)
+      if (assigned !== null) vars.set(assigned[1] ?? '', assigned[2] ?? '')
+    }
+    const [program = '', ...rest] = args
     if (program === 'cd') {
-      dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, new Map())
+      dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
       dirs.add(dir)
-    } else rest.forEach((arg, i) => rest[i - 1] === '-C' && dirs.add(pathOf(arg, dir, new Map())))
+    } else rest.forEach((arg, i) => rest[i - 1] === '-C' && dirs.add(pathOf(arg, dir, vars)))
   }
   return [...dirs].filter(folder => !folder.startsWith('$'))
 }
@@ -552,11 +558,13 @@ export function isReadOnlyCommand(command: string): boolean {
     const name = program.slice(program.lastIndexOf('/') + 1)
     if (name === '' && heredocs.length === 0) return true
     if (rest.some(arg => WRITING_OPTIONS[name]?.test(arg) === true)) return false
-    // a sed script with a w, W or e command writes or runs: any of those letters in a script counts
+    // a sed script with a w, W or e command writes or runs: any of those letters in a script counts; a
+    // script file is unknown
     if (name === 'sed') {
-      const scripts = rest.filter((arg, i) => /^-[A-Za-z]*e$/.test(rest[i - 1] ?? '') || /^--expression=/.test(arg))
-      const script = scripts.length > 0 ? scripts : rest.filter(arg => !arg.startsWith('-')).slice(0, 1)
-      return !rest.some(arg => IN_PLACE.test(arg)) && !script.some(arg => /[wWe]/.test(arg))
+      if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f$|^--file/.test(arg))) return false
+      const scripts = rest.filter((arg, i) => /^(?:-[A-Za-z]*e|--expression)$/.test(rest[i - 1] ?? '') || /^--expression=/.test(arg))
+      const operands = rest.filter((arg, i) => !arg.startsWith('-') && !/^(?:-l|--line-length)$/.test(rest[i - 1] ?? ''))
+      return !(scripts.length > 0 ? scripts : operands.slice(0, 1)).some(arg => /[wWe]/.test(arg))
     }
     // uniq IN OUT writes OUT
     if (name === 'uniq') return rest.filter(arg => !arg.startsWith('-')).length < 2
@@ -574,9 +582,9 @@ export function isCodeRepo(top: string): boolean {
   return isWorktreeCode(`${top}/`) || !TOOLING_PATH.test(`${top}/`)
 }
 
-// The code files a repository changed since its base (`git diff --no-renames --name-status -z <base>`, two
-// fields an entry; untracked from `git ls-files -z --others`), each with whether it still exists; no doc,
-// tooling file or nested repository.
+// The code files a repository changed since its base (`git diff --no-renames --ignore-submodules=all
+// --name-status -z <base>`, two fields an entry; untracked from `git ls-files -z --others`), each with
+// whether it still exists; no doc, tooling file or nested repository.
 export function changedCodeFiles(top: string, nameStatus: string, untracked: string): { path: string; exists: boolean }[] {
   const fields = nameStatus.split('\0')
   const entries: { path: string; exists: boolean }[] = []

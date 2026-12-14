@@ -5,6 +5,7 @@ import type { On } from 'claude-code'
 import type { BlockTask, Run } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  enteredDirs,
   isReadOnlyCommand,
   changedCodeFiles,
   codeState,
@@ -76,6 +77,7 @@ let sessionCwd = '/p'
 let gitFiles: Record<string, { content: number; commit: number | null; isTracked: boolean }> = {}
 let gitHeads: Record<string, number> = {}
 let gitBroken = new Set<string>()
+let gitNested = new Set<string>()
 let gitWrites = 0
 const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
 const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
@@ -94,9 +96,12 @@ function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; s
   if (verb === 'diff') {
     const base = Number((argv[argv.length - 1] ?? '').split('@')[1] ?? 0)
     const changed = files.filter(([, file]) => file.isTracked && (file.commit === null || file.commit > base))
-    return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') }
+    // a staged nested repository, which only the flag leaves out
+    const nested = gitNested.has(top) && !argv.includes('--ignore-submodules=all') ? 'A\0nest\0' : ''
+    return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') + nested }
   }
   if (verb === 'ls-files') return { exitCode: 0, stdout: files.filter(([, file]) => !file.isTracked).map(([file]) => `${file.slice(top.length + 1)}\0`).join('') }
+  if (verb === 'hash-object' && argv.includes('nest')) return { exitCode: 128, stdout: '', stderr: 'fatal: Unable to hash nest' }
   if (verb === 'hash-object') return { exitCode: 0, stdout: argv.slice(6).map(rel => `h${gitFiles[`${top}/${rel}`]?.content ?? ''}`).join('\n') }
   return { exitCode: 1, stdout: '' }
 }
@@ -165,6 +170,7 @@ function engine(
   gitCalls = []
   gitHeads = {}
   gitBroken = new Set()
+  gitNested = new Set()
   on('process.run', (_$, e) => {
     const { exitCode, stdout, stderr = '' } = fakeGit(e.argv.map(String))
     return { value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }
@@ -196,6 +202,7 @@ function engine(
       for (const match of e.command.matchAll(/# commits (\S+)/g)) gitCommit(match[1] ?? '')
       for (const match of e.command.matchAll(/# breaks (\S+)/g)) gitBroken.add(match[1] ?? '')
       for (const match of e.command.matchAll(/# mends (\S+)/g)) gitBroken.delete(match[1] ?? '')
+      for (const match of e.command.matchAll(/# nests (\S+)/g)) gitNested.add(match[1] ?? '')
     }
     if (typeof e.command === 'string' && e.command.includes('# fails')) return { result: { stdout: '', stderr: 'boom' }, isError: true }
     if (e.tool === 'AskUserQuestion' && person !== undefined) {
@@ -345,6 +352,10 @@ describe('rules', () => {
       `${WT}/n/z.py`,
       `${WT}/n`,
     ])
+    expect(enteredDirs(`D=/home/u/addons-wt/20.0-x; cd $D && ruff format m; git -C ${WT} status`, '/p')).toEqual([
+      '/home/u/addons-wt/20.0-x',
+      WT,
+    ])
     expect(isCodeRepo(WT)).toBe(true)
     expect(isCodeRepo('/home/u/addons-wt/20.0-x')).toBe(true)
     expect(isCodeRepo('/p/.claude/worktrees/t')).toBe(false)
@@ -382,6 +393,9 @@ describe('rules', () => {
       'sed -n wout.py a.py',
       "sed -n '1w out.py' a.py",
       "sed 's/a/b/e' a.py",
+      "sed --expression 's/a/b/' --expression '1w w.py' in.txt",
+      'sed -f fix.sed a.py',
+      "sed -l 80 's/a/b/w out.py' a.py",
       'sort -uo out.py in.py',
       'git diff --output=x.py',
       'git config --file x.cfg a.b c',
@@ -1164,8 +1178,12 @@ test('a write in the background counts before the next call is decided, gh pr cr
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
 })
 
-test("a command left in the background makes the repositories it names the run's: its later writes count", async ($, on) => {
-  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+test("a command left in the background makes the session worktrees it names and the folders it enters the run's", async ($, on) => {
+  engine(on, [
+    { id: 'a-review', type: 'review' },
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-judge-2', type: 'judge' },
+  ])
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
@@ -1175,17 +1193,42 @@ test("a command left in the background makes the repositories it names the run's
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
-  // one that runs from the project and enters nothing leaves the project's repository another's
-  await $.tool.call({ tool: 'Bash', command: 'bash .claude/skills/worktree-env/scripts/wt-test.sh x --test-enable', run_in_background: true })
-  gitWrite('/p/docs/e2e/lib.py')
-  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+  // one that runs from the project, entering nothing or only it, leaves the project's repository another's
+  for (const command of ['bash .claude/skills/worktree-env/scripts/wt-test.sh x --test-enable', 'cd /p && bash wt-test.sh x --test-enable']) {
+    await $.tool.call({ tool: 'Bash', command, run_in_background: true })
+    gitWrite('/p/docs/e2e/lib.py')
+    expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+  }
   await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff format m', run_in_background: true })
   gitWrite('/home/u/addons-wt/20.0-x/m/fmt.py')
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
-  // a folder outside any repository is asked once
+  // a session worktree it names
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r2', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ ...JUDGE_SPAWN, description: 'a-judge-2' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j2', agentId: 'a-judge-2', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  await $.tool.call({ tool: 'Bash', command: `ruff format ${WT}/m`, run_in_background: true })
+  gitWrite(`${WT}/m/fmt.py`)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test('a folder outside any repository is asked once, and a staged nested repository leaves the code state readable', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/a.py' })
   await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/b.py' })
   expect(gitCalls.filter(call => call === 'rev-parse /tmp/s')).toHaveLength(1)
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && git add -A # nests ${WT}` })
+  gitCalls = []
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && ruff format m` })
+  expect(gitCalls.filter(call => call.startsWith('hash-object'))).not.toHaveLength(0)
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await pane.unmount()
 })
 
 test('code the shell changes while the gates are closed is kept as a block', async ($, on) => {
