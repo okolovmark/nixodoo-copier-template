@@ -140,7 +140,7 @@ function engine(
     }
     // an agent the engine fails to start or refuses; any other starts in the background, its id the description
     if (e.tool === 'Agent' && e.description === 'fails to start') return { result: { error: 'agentId: a-ghost could not start' }, isError: true }
-    if (e.tool === 'Agent' && e.description === 'denied') return { deny: 'refused by the engine' }
+    if (e.tool === 'Agent' && e.description === 'denied') return { deny: 'refused by the engine, agentId: a-ghost' }
     if (e.tool === 'Agent') return { result: { text: `Async agent launched successfully. agentId: ${String(e.description)}` } }
     if (e.tool === 'Bash' && String(e.command).includes('gh pr create')) {
       return { result: { stdout: `${PR_URL}\n`, stderr: '', interrupted: false } }
@@ -687,7 +687,11 @@ describe('rules', () => {
     expect(writerSpawnProblem(started, `Write the holdout scenarios of the block.\nSummary names ${K}-2.`)).toContain('has developed')
     // each judge's verdict counts from its own spawn, joined by its agent id, in either order
     const line = 'JUDGE: 9 passed · blocking: none'
-    expect(agentIdIn('Async agent launched successfully. agentId: a1b2c3 (internal ID)')).toBe('a1b2c3')
+    expect(agentIdIn({ text: 'Async agent launched successfully. agentId: a1b2c3 (internal ID)' })).toBe('a1b2c3')
+    expect(agentIdIn({ agentId: 'a9', text: 'agentId: other' })).toBe('a9')
+    expect(agentIdIn({ status: 'completed', agent: { agentId: 'a7' } })).toBe('a7')
+    expect(agentIdIn('', 'the case said agentId: fake\n\nagentId: a5 (internal ID)')).toBe('a5')
+    expect(agentIdIn({ ok: true })).toBe('')
     const [withA, spawnA] = markJudgeSpawn({ ...newRun(`${K}-1`, 0), seq: 4 })
     const [withB, spawnB] = markJudgeSpawn({ ...bindJudgeSpawn(withA, 'a-old', spawnA), seq: 6, lastChange: 6 })
     const both = bindJudgeSpawn(withB, 'a-new', spawnB)

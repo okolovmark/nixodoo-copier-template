@@ -562,6 +562,7 @@ export const register: Register = on => {
 
     const current = await read($, run)
     let judgeSpawn = 0
+    let judgeRun = 0
     const agentId = (e as { agentId?: string }).agentId
     const caller = agentId === undefined ? '' : await agentType($, agentId)
     const refuse = async (what: string, deny: string) => {
@@ -605,6 +606,7 @@ export const register: Register = on => {
         const [marked, seq] = markJudgeSpawn(latest)
         await save($, marked)
         judgeSpawn = seq
+        judgeRun = latest.startedAt
       }
     }
     if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
@@ -664,8 +666,9 @@ export const register: Register = on => {
     const ran = await next(e)
     // the judge's agent id joins its spawn; a spawn refused or failed starts none
     if (judgeSpawn !== 0 && ran.deny === undefined && ran.isError !== true) {
-      const agentId = agentIdIn(`${JSON.stringify(ran.result ?? '')}\n${ran.text ?? ''}`)
-      await change($, r => bindJudgeSpawn(r, agentId, judgeSpawn))
+      const agentId = agentIdIn(ran.result, ran.text ?? '')
+      // into the run the spawn was marked in only: another run started meanwhile joins none of it
+      await change($, r => (r.startedAt === judgeRun ? bindJudgeSpawn(r, agentId, judgeSpawn) : r))
     }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 

@@ -1034,9 +1034,13 @@ export function markJudgeSpawn(run: Run): [Run, number] {
   return bump(run)
 }
 
-// the agent an Agent call started, as its result names it
-export function agentIdIn(output: string): string {
-  return /agentId:\s*([A-Za-z0-9_-]+)/.exec(output)?.[1] ?? ''
+// The agent an Agent call started: its result's agentId field, else the last "agentId: <id>" of its
+// text (a foreground judge's answer comes before the trailer that names it).
+export function agentIdIn(result: unknown, text = ''): string {
+  const field = (result as { agentId?: unknown } | null)?.agentId
+  if (typeof field === 'string' && field !== '') return field
+  const found = [...`${JSON.stringify(result ?? '')}\n${text}`.matchAll(/agentId\\?["']?\s*[:=]\s*\\?["']?([A-Za-z0-9_-]+)/g)]
+  return found[found.length - 1]?.[1] ?? ''
 }
 
 type JudgeVerdict = { line: string; isAborted: boolean }
