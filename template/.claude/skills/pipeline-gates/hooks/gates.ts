@@ -359,12 +359,6 @@ const INTERPRETER = /^(?:python[\d.]*|node|perl|ruby|php|deno|bun)$/
 // a script that writes the file it opens: its target, a literal or a name the script assigned one
 const WRITE_CALL =
   /\bopen\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?['"][wax]|\b(?:write|append)File(?:Sync)?\(\s*([^,()]+?)\s*,|\bPath\(\s*([^()]+?)\s*\)\.(?:write_text|write_bytes|touch|unlink)\(/g
-// a write whose target the script does not spell out
-const OTHER_WRITE =
-  /\bshutil\.(?:copy\w*|move|rmtree)\(|\bos\.(?:replace|rename|remove|unlink)\(|\b(?:rename|unlink|copyFile|rm)Sync\(|(?<=\w)\.(?:write_text|write_bytes|unlink|rename|touch)\(|\bFile\.write\b|\bopen\(\s*(?:my\s+)?\$?\w+\s*,\s*['"][>+]/
-// a path a script names: an addons source file, or a file of a session worktree; no glob
-const CODE_TOKEN =
-  /[^\s'"`;|&<>(),=[\]{}*?]{0,400}(?:\/\.worktrees\/[^\s'"`;|&<>(),[\]{}*?]{1,400}|\.(?:py|js|xml|csv|scss|css|sql|po)(?!\w))/g
 // a script file of the tooling writes no code; a scratch script is judged by what it is given
 const TOOLING_SCRIPT = /\/\.claude\/|\/\.kb\/|\/\.worktrees\/_env\//
 
@@ -377,9 +371,8 @@ function pathOf(word: string, dir: string, vars: ReadonlyMap<string, string>): s
   return /^[/~$]/.test(expanded) ? expanded : `${dir}/${expanded.replace(/^\.\//, '')}`
 }
 
-// The files an inline script writes: the targets of its writes where it spells them out; every code
-// file it names where one is not; none where it writes nothing.
-function scriptWrites(script: string, args: string): string[] {
+// The files an inline script writes, where it spells them out.
+function scriptWrites(script: string): string[] {
   // the literals an expression stands for: itself quoted, or every value a name is assigned; null when
   // one is not a literal, or the name is a parameter, whose values come from the calls
   const literals = (expression: string): string[] | null => {
@@ -393,10 +386,8 @@ function scriptWrites(script: string, args: string): string[] {
     )
     return isParameter || values.length === 0 || values.includes(null) ? null : (values as string[])
   }
-  const targets = [...script.matchAll(WRITE_CALL)].map(match => literals(match[1] ?? match[2] ?? match[3] ?? ''))
-  const isOtherWrite = OTHER_WRITE.test(script)
-  if (!isOtherWrite && targets.every(target => target !== null)) return targets.flat() as string[]
-  return [script, args].flatMap(text => [...text.matchAll(CODE_TOKEN)].map(match => match[0]))
+  // a target the script does not spell out is left to the effect check
+  return [...script.matchAll(WRITE_CALL)].flatMap(match => literals(match[1] ?? match[2] ?? match[3] ?? '') ?? [])
 }
 
 // The code files a Bash command writes, as far as its text tells: what Edit and Write would have done.
@@ -438,8 +429,7 @@ function shellWrites(command: string, start: string, outer: ReadonlyMap<string, 
       if (name === 'mv') written.push(...sources.map(at))
     } else if (name in FORMATTERS) {
       const writes = FORMATTERS[name]?.(rest) === true && !rest.some(arg => ['--check', '--diff', '--version'].includes(arg))
-      const paths = operands.filter(arg => !['format', 'check', 'run'].includes(arg))
-      if (writes) written.push(...(paths.length > 0 ? paths.map(at) : [`${dir}/*.py`]))
+      if (writes) written.push(...operands.filter(arg => !['format', 'check', 'run'].includes(arg)).map(at))
     } else if (name === 'git') {
       let repo = dir
       let i = 0
@@ -456,20 +446,11 @@ function shellWrites(command: string, start: string, outer: ReadonlyMap<string, 
         (verb === 'clean' && after.some(arg => arg === '-n' || arg === '--dry-run')) ||
         ((verb === 'checkout' || verb === 'switch') && after.some(arg => /^-[bBc]$/.test(arg)) && named.length <= 1)
       if (GIT_WRITES.has(verb) && !readsOnly) {
-        // a patch applied changes the files it holds, not the patch
+        // the files named; a patch holds its own, which the effect check sees
         const dash = after.indexOf('--')
         const files = verb === 'apply' || verb === 'am' ? [] : dash === -1 ? named.filter(arg => /\.\w+$/.test(arg)) : after.slice(dash + 1)
-        written.push(...(files.length > 0 ? files.map(file => pathOf(file, repo, vars)) : [`${repo}/*.py`]))
+        written.push(...files.map(file => pathOf(file, repo, vars)))
       }
-    } else if (name === 'find') {
-      const deletes = rest.includes('-delete') || rest.some((arg, i) => /^-exec(?:dir)?$/.test(arg) && /^(?:sed|perl|rm|ruff|black)$/.test(rest[i + 1] ?? ''))
-      if (deletes) written.push(...operands.slice(0, 1).map(folder => `${at(folder)}/*.py`))
-    } else if (name === 'xargs' || name === 'parallel') {
-      // the files come in on stdin: the folder they are likely in
-      const inner = operands[0] ?? ''
-      const before = written.length
-      run(inner, rest.slice(rest.indexOf(inner) + 1), [])
-      if (written.length === before && (IN_PLACE_EDITORS.has(inner) || FILE_WRITERS.has(inner) || inner in FORMATTERS)) written.push(`${dir}/*.py`)
     } else if (INTERPRETER.test(name)) {
       if (rest[0] === '-m') {
         run(rest[1] ?? '', rest.slice(2), heredocs)
@@ -480,7 +461,7 @@ function shellWrites(command: string, start: string, outer: ReadonlyMap<string, 
       const file = inline === -1 && heredocs.length === 0 ? (operands[0] ?? '') : ''
       if (file !== '') {
         if (!TOOLING_SCRIPT.test(at(file))) written.push(...operands.slice(1).map(at))
-      } else written.push(...scriptWrites(script, rest.join(' ')).map(at))
+      } else written.push(...scriptWrites(script).map(at))
     } else if ((SHELLS.has(name) || name === 'eval') && depth < 3) {
       const flag = rest.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
       const inner = name === 'eval' ? rest.join(' ') : flag !== -1 ? (rest[flag + 1] ?? '') : heredocs.join('\n')
@@ -503,6 +484,61 @@ function shellWrites(command: string, start: string, outer: ReadonlyMap<string, 
     run(program.slice(program.lastIndexOf('/') + 1), rest, heredocs)
   }
   return written
+}
+
+// The folders a shell command works in, for the effect check: where it starts, every folder it moves to
+// or names with -C, and the folder of every path it names.
+export function commandDirs(command: string, start: string): string[] {
+  const dirs = new Set([start])
+  let dir = start
+  const vars = new Map<string, string>()
+  for (const { words } of scanShell(command).commands) {
+    const args = programOf(words)
+    for (const word of words) {
+      const assigned = /^([A-Za-z_]\w*)=(\/.*)$/.exec(word)
+      if (assigned !== null && args.length === 0) vars.set(assigned[1] ?? '', assigned[2] ?? '')
+    }
+    const [program = '', ...rest] = args
+    if (program === 'cd') dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
+    else rest.forEach((arg, i) => {
+      if (rest[i - 1] === '-C') dirs.add(pathOf(arg, dir, vars))
+      else if (arg.includes('/') && !arg.includes('://') && !/^-/.test(arg)) {
+        const path = pathOf(arg, dir, vars)
+        if (!path.startsWith('$')) dirs.add(path.slice(0, path.lastIndexOf('/')) || '/')
+      }
+    })
+    dirs.add(dir)
+  }
+  return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 12)
+}
+
+// a repository whose code the gates watch: not the tooling's
+export function isCodeRepo(top: string): boolean {
+  return isWorktreeCode(`${top}/`) || !TOOLING_PATH.test(`${top}/`)
+}
+
+// The code files `git status --porcelain=v1 -z` lists as changed in a repository: their paths from its
+// top, whether each still exists; docs and the tooling's own files left out.
+export function changedCodeFiles(top: string, status: string): { path: string; exists: boolean }[] {
+  const fields = status.split('\0')
+  const files: { path: string; exists: boolean }[] = []
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i] ?? ''
+    if (field.length < 4) continue
+    const code = field.slice(0, 2)
+    const path = field.slice(3)
+    // a rename's source follows it
+    if (code.startsWith('R') || code.startsWith('C')) i++
+    const full = `${top}/${path}`
+    if (isCodeEdit(full) && !isDocPath(full)) files.push({ path, exists: !code.includes('D') })
+  }
+  return files.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+// a repository's code state: each changed code file with the hash of what it holds now
+export function codeState(files: readonly { path: string; exists: boolean }[], hashes: readonly string[]): string {
+  let next = 0
+  return files.map(file => `${file.path}:${file.exists ? (hashes[next++] ?? '') : 'gone'}`).join('\n')
 }
 
 // the pull request a gh pr create printed, '' when none

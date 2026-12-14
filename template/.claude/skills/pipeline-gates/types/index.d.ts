@@ -22,6 +22,8 @@ export type Run = {
   qcSeq: number
   seq: number
   lastChange: number
+  // each watched code repository's state when the gates last looked: its changed code files and their hashes
+  codeStates?: Record<string, string>
   lastReview: number
   lastGreen: number
   lastTests: string

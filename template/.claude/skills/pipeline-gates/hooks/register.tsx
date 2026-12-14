@@ -17,6 +17,9 @@ import {
   addressOf,
   askedNote,
   bashCodeWrites,
+  changedCodeFiles,
+  codeState,
+  commandDirs,
   blockLine,
   bump,
   carriesDevelopment,
@@ -42,6 +45,7 @@ import {
   isAwayGrillAnswer,
   isChildArgs,
   isCodeEdit,
+  isCodeRepo,
   isDocPath,
   isHandedOff,
   isKbKey,
@@ -113,6 +117,40 @@ async function projectDir($: EngineInterface): Promise<string> {
     if (await $.fs.exists(`${dir}/${ANSWERS_FILE}`)) return (project = dir)
   }
   return (project = root)
+}
+
+// The code repositories the gates watch: their tops, per folder asked (null where the folder is none's
+// or the tooling's)
+const tops = new Map<string, string | null>()
+async function codeRepoOf($: EngineInterface, dir: string): Promise<string | null> {
+  if (tops.has(dir)) return tops.get(dir) ?? null
+  const run = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel'], { timeoutMs: 5000 })
+  const top = run.exitCode === 0 ? run.stdout.trim() : ''
+  const repo = top !== '' && isCodeRepo(top) ? top : null
+  tops.set(dir, repo)
+  return repo
+}
+
+// a repository's code state now, null when git cannot tell
+async function codeStateOf($: EngineInterface, top: string): Promise<string | null> {
+  const status = await $.process.run(['git', '-C', top, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], {
+    timeoutMs: 10_000,
+  })
+  if (status.exitCode !== 0) return null
+  const files = changedCodeFiles(top, status.stdout)
+  const present = files.filter(file => file.exists).map(file => file.path)
+  if (present.length === 0) return codeState(files, [])
+  const hashes = await $.process.run(['git', '-C', top, 'hash-object', '--', ...present], { timeoutMs: 10_000 })
+  return hashes.exitCode === 0 ? codeState(files, hashes.stdout.split('\n')) : null
+}
+
+async function codeStatesOf($: EngineInterface, tops: readonly string[]): Promise<Record<string, string>> {
+  const states: Record<string, string> = {}
+  for (const top of tops) {
+    const state = await codeStateOf($, top)
+    if (state !== null) states[top] = state
+  }
+  return states
 }
 
 // A judge prompt that is the template names an env of this project, that env's own URL (as wt-start
@@ -627,6 +665,13 @@ export const register: Register = on => {
     const shell = (tool === 'Bash' || tool === 'Monitor') && typeof input.command === 'string' ? input.command : ''
     const start = shell === '' ? '' : agentId === undefined ? await $.session.cwd() : await $.session.root()
     const bashWrites = shell === '' ? [] : bashCodeWrites(shell, start)
+    // what the shell changes in code, seen in the watched repositories' state before and after it runs
+    const watched: string[] = []
+    if (shell !== '' && isActive(current)) {
+      const named = await Promise.all(commandDirs(shell, start).map(dir => codeRepoOf($, dir)))
+      watched.push(...new Set([...Object.keys(current.codeStates ?? {}), ...named.filter((top): top is string => top !== null)]))
+    }
+    const before = await codeStatesOf($, watched)
     const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
     const isWorktreeEdit = editedPath !== null
     const editing = path !== null && isCodeEdit(path) ? `editing ${path}` : `editing ${editedPath} through Bash`
@@ -678,9 +723,35 @@ export const register: Register = on => {
       // into the run the spawn was marked in only: another run started meanwhile joins none of it
       await change($, r => (r.startedAt === judgeRun ? bindJudgeSpawn(r, agentId, judgeSpawn) : r))
     }
+    // a command that failed may have written too; one refused ran nothing
+    if (watched.length > 0 && ran.deny === undefined && isActive(await read($, run))) {
+      const after = await codeStatesOf($, watched)
+      const known = (await read($, run))?.codeStates ?? {}
+      // a change since the gates last looked (a write in the background) or by this command
+      const isChanged = watched.some(
+        top => (known[top] !== undefined && before[top] !== undefined && known[top] !== before[top]) || before[top] !== after[top],
+      )
+      const at = await $.clock.now()
+      await change($, r => {
+        const seen = { ...r, codeStates: { ...(r.codeStates ?? {}), ...after } }
+        if (!isChanged || caller === 'documenter') return seen
+        const [next2, seq] = bump(withDevelopedTask(seen))
+        const marked = { ...next2, lastChange: seq }
+        return closedForDev(r).length > 0 ? withBlock(marked, 'code changed through the shell while the gates were closed', at) : marked
+      })
+      if (isChanged && caller !== 'documenter') $.ui.toast('pipeline-gates: code changed through the shell')
+    }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
-    const changed = [...(path === null ? [] : [path]), ...bashWrites].filter(file => isCodeEdit(file) && !isDocPath(file))
+    // an edit's repository: its new state is the one the gates know
+    if (path !== null && isCodeEdit(path)) {
+      const top = await codeRepoOf($, path.slice(0, path.lastIndexOf('/')) || '/')
+      if (top !== null) {
+        const states = await codeStatesOf($, [top])
+        await change($, r => ({ ...r, codeStates: { ...(r.codeStates ?? {}), ...states } }))
+      }
+    }
+    const changed = (path === null ? [] : [path]).filter(file => isCodeEdit(file) && !isDocPath(file))
     if (changed.length > 0) {
       if (caller !== 'documenter') {
         await change($, r => {

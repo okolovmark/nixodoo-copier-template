@@ -5,6 +5,10 @@ import type { On } from 'claude-code'
 import type { BlockTask, Run } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  changedCodeFiles,
+  codeState,
+  commandDirs,
+  isCodeRepo,
   JUDGE_PROMPT_HEAD,
   addTasks,
   bashCodeWrites,
@@ -64,6 +68,24 @@ const PR_URL = 'https://github.com/acme/addons/pull/77'
 const WT = '/p/.worktrees/proj-9-x'
 // where the session's shell stands: a test moves it, as a cd of the session does
 let sessionCwd = '/p'
+// A fake git for the effect check: the changed files of each repository, path → content. A command's
+// `# changes <path>` comment, and an edit, change a file, as running them would.
+let gitFiles: Record<string, string> = {}
+let gitWrites = 0
+const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
+function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string } {
+  const dir = argv[2] ?? ''
+  const top = REPOS.find(repo => dir === repo || dir.startsWith(`${repo}/`))
+  if (argv[0] !== 'git' || argv[1] !== '-C' || top === undefined) return { exitCode: 128, stdout: '' }
+  if (argv[3] === 'rev-parse') return { exitCode: 0, stdout: `${top}\n` }
+  const files = Object.keys(gitFiles).filter(file => REPOS.find(repo => file.startsWith(`${repo}/`)) === top)
+  if (argv[3] === 'status') return { exitCode: 0, stdout: files.map(file => `?? ${file.slice(top.length + 1)}\0`).join('') }
+  if (argv[3] === 'hash-object') return { exitCode: 0, stdout: argv.slice(5).map(rel => `h${gitFiles[`${top}/${rel}`] ?? ''}`).join('\n') }
+  return { exitCode: 1, stdout: '' }
+}
+function gitWrite(path: string): void {
+  gitFiles[path] = String(++gitWrites)
+}
 const GREEN = 'INFO odoo.tests.result: 0 failed, 0 error(s) of 14 tests when loading database'
 const PANE = {
   plugin: 'pipeline-gates',
@@ -112,6 +134,11 @@ function engine(
   on('session.root', () => ({ value: '/p' }))
   sessionCwd = '/p'
   on('session.cwd', () => ({ value: sessionCwd }))
+  gitFiles = {}
+  on('process.run', (_$, e) => {
+    const { exitCode, stdout } = fakeGit(e.argv.map(String))
+    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('fs.read', (_$, e) => {
     const path = String(e.path)
     return { value: path.endsWith('/db') ? 'wt_proj_9_x_121426\n' : path.endsWith('/port') ? '2701\n' : '' }
@@ -133,6 +160,9 @@ function engine(
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_$, e) => ({ text: e.text }))
   on('tool.call', (_$, e) => {
+    if ((e.tool === 'Edit' || e.tool === 'Write') && typeof e.file_path === 'string') gitWrite(e.file_path)
+    if (typeof e.command === 'string') for (const match of e.command.matchAll(/# changes (\S+)/g)) gitWrite(match[1] ?? '')
+    if (typeof e.command === 'string' && e.command.includes('# fails')) return { result: { stdout: '', stderr: 'boom' }, isError: true }
     if (e.tool === 'AskUserQuestion' && person !== undefined) {
       const question = e.questions[0]?.question ?? ''
       person.questions.push(question)
@@ -201,9 +231,6 @@ describe('rules', () => {
     const addons = '/home/u/addons-wt/20.0-x'
     // a script after a cd, its paths relative to the folder; a variable the line set
     expect(writes(`cd ${addons} && python3 - <<'EOF'\np = 'm/models/a.py'\nopen(p, 'w').write(s)\nEOF`)).toEqual([`${addons}/m/models/a.py`])
-    expect(writes(`W=${WT}; python3 - "$W/models/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF`)).toEqual([
-      `${WT}/models/a.py`,
-    ])
     expect(writes(`node -e "require('fs').writeFileSync('${WT}/static/a.js', s)"`)).toEqual([`${WT}/static/a.js`])
     // the shell writes, in place, copies and moves
     expect(writes(`echo x > ${WT}/a.xml 2>&1`)).toEqual([`${WT}/a.xml`])
@@ -216,27 +243,24 @@ describe('rules', () => {
     expect(writes(`rm ${addons}/m/a.py`)).toEqual([`${addons}/m/a.py`])
     // formatters, git putting files back, a shell's script
     expect(writes(`cd ${addons} && ruff format m/a.py`)).toEqual([`${addons}/m/a.py`])
-    expect(writes(`cd ${addons} && ruff check --fix`)).toEqual([`${addons}/*.py`])
     expect(writes(`git -C ${addons} checkout -- m/a.py`)).toEqual([`${addons}/m/a.py`])
     expect(writes(`bash -c "sed -i s/a/b/ ${WT}/a.py"`)).toEqual([`${WT}/a.py`])
     // a scratch script given the code, a patch applied, a launcher, find and xargs
     expect(writes(`python3 /tmp/s/patch.py ${WT}/m/models/a.py`)).toEqual([`${WT}/m/models/a.py`])
-    expect(writes(`git -C ${addons} apply --recount /tmp/s/fix.diff`)).toEqual([`${addons}/*.py`])
     expect(writes(`uvx ruff format ${WT}/a.py; uv run black ${addons}/m/a.py; python3 -m isort ${WT}/b.py`)).toEqual([
       `${WT}/a.py`,
       `${addons}/m/a.py`,
       `${WT}/b.py`,
     ])
-    expect(writes(`find ${WT} -name '*.pyc' -delete`)).toEqual([`${WT}/*.py`])
-    expect(writes(`cd ${addons} && grep -l x m | xargs sed -i s/a/b/`)).toEqual([`${addons}/*.py`])
     expect(writes(`cat <> ${WT}/m/x.py`)).toEqual([`${WT}/m/x.py`])
     // the targets a script writes: every value of a name it reassigns, the literals a function is given
     expect(
       writes(`cd ${addons} && python3 - <<'EOF'\np='m/a.py'\nopen(p,'w').write(s)\np='m/b.py'\nopen(p,'w').write(s)\nEOF`),
     ).toEqual([`${addons}/m/a.py`, `${addons}/m/b.py`])
+    // a parameter's values come from the calls: the effect check's
     expect(
       writes(`cd ${addons} && python3 - <<'EOF'\ndef edit(p, pairs):\n    open(p,'w').write(s)\nedit('m/a.py', [])\np='m/b.py'\nopen(p,'w').write(s)\nEOF`),
-    ).toEqual([`${addons}/m/a.py`, `${addons}/m/b.py`])
+    ).toEqual([])
     expect(writes(`cd ${WT} && sed -i 's/Foo/Bar/' m/readme/DESCRIPTION.rst`)).toEqual([`${WT}/m/readme/DESCRIPTION.rst`])
     // reads, checks, logs and the tooling write no code
     for (const command of [
@@ -263,6 +287,36 @@ describe('rules', () => {
     ]) {
       expect(writes(command)).toEqual([])
     }
+    // a write whose file the text does not give is the effect check's: no guess
+    for (const command of [
+      `W=${WT}; python3 - "$W/models/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF`,
+      `cd ${addons} && ruff check --fix`,
+      `git -C ${addons} apply --recount /tmp/s/fix.diff`,
+      `find ${WT} -name '*.pyc' -delete; cd ${addons} && grep -l x m | xargs sed -i s/a/b/`,
+      `git -C ${WT} diff --name-only | xargs ruff format --check`,
+    ]) {
+      expect(writes(command)).toEqual([])
+    }
+  })
+
+  test("the effect check: the folders a command works in, a repository's changed code files and their state", () => {
+    expect(commandDirs(`cd ${WT} && ruff format m/a.py; git -C /home/u/addons-wt/20.0-x status; cat $X/y.py`, '/p')).toEqual([
+      '/p',
+      WT,
+      `${WT}/m`,
+      '/home/u/addons-wt/20.0-x',
+    ])
+    expect(isCodeRepo(WT)).toBe(true)
+    expect(isCodeRepo('/home/u/addons-wt/20.0-x')).toBe(true)
+    expect(isCodeRepo('/p/.claude/worktrees/t')).toBe(false)
+    expect(isCodeRepo('/tmp/claude-1/s')).toBe(false)
+    const status = ' M m/models/a.py\0?? m/readme/USAGE.rst\0 D m/views/v.xml\0R  m/b.py\0m/old.py\0?? notes.txt\0'
+    expect(changedCodeFiles('/home/u/addons-wt/20.0-x', status)).toEqual([
+      { path: 'm/b.py', exists: true },
+      { path: 'm/models/a.py', exists: true },
+      { path: 'm/views/v.xml', exists: false },
+    ])
+    expect(codeState(changedCodeFiles('/home/u/addons-wt/20.0-x', status), ['h1', 'h2'])).toBe('m/b.py:h1\nm/models/a.py:h2\nm/views/v.xml:gone')
   })
 
   test('a test run: the command enables the tests, or prints the result line without only reading a log', () => {
@@ -927,7 +981,7 @@ test('code a Bash command writes waits for the gates and voids the pass, as an e
   engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
-  const script = `cd ${WT} && python3 - <<'EOF'\nopen('models/a.py', 'w').write('x')\nEOF`
+  const script = `cd ${WT} && python3 - <<'EOF'\nopen('models/a.py', 'w').write('x')\nEOF\n# changes ${WT}/models/a.py`
   expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toContain(`editing ${WT}/models/a.py through Bash`)
   expect((await $.tool.call({ tool: 'Bash', command: `grep -n x ${WT}/models/a.py` })).deny).toBeUndefined()
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
@@ -945,6 +999,61 @@ test('code a Bash command writes waits for the gates and voids the pass, as an e
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
   expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toBeUndefined()
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test("code a shell command changes voids the pass, whatever its text says; reads, docs and the tooling's repos do not", async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }, { id: 'a-doc', type: 'documenter' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  let turn = 0
+  const pass = async () => {
+    await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call(JUDGE_SPAWN)
+    await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+    expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  }
+  const prRefusal = async () => (await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WT} status` })
+  await pass()
+  // a lint over the changed files reads them
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WT} diff --name-only | xargs ruff format --check` })
+  expect(await prRefusal()).toBeUndefined()
+  // a script whose target its text does not give
+  await $.tool.call({ tool: 'Bash', command: `python3 - "${WT}/m/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF\n# changes ${WT}/m/a.py` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a command that fails after it wrote
+  await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" && false # changes ${WT}/m/e.py # fails` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a write in the background shows at the next command
+  gitWrite(`${WT}/m/b.py`)
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a doc, a file of the tooling's own repository, and the documenter's change leave the pass
+  await $.tool.call({ tool: 'Bash', command: `true # changes ${WT}/m/readme/USAGE.rst` })
+  await $.tool.call({ tool: 'Bash', command: 'cd /p/.claude/worktrees/t && true # changes /p/.claude/worktrees/t/hooks/a.py' })
+  await $.tool.call({ tool: 'Bash', command: `true # changes ${WT}/m/d.py`, agentId: 'a-doc' })
+  expect(await prRefusal()).toBeUndefined()
+  // an edit counts once: the review after it stands
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/c.py`, old_string: 'a', new_string: 'b' })
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: `cat ${WT}/m/c.py` })
+  expect(await prRefusal()).toBeUndefined()
+})
+
+test('code the shell changes while the gates are closed is kept as a block', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  expect((await $.tool.call({ tool: 'Bash', command: `cd ${WT} && python3 fix_all.py # changes ${WT}/m/a.py` })).deny).toBeUndefined()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: 'code changed through the shell while the gates were closed' })).toBeDefined()
+  await pane.unmount()
 })
 
 test('a session that handed its run off writes no code through Bash either', async ($, on) => {
