@@ -803,6 +803,12 @@ export function caseOps(tool: string, input: Record<string, unknown>): CaseOp[] 
 // or it took its gates from a mother (a child develops from its start). It stays so, whatever phase
 // it calls next: the grill press enters Phase 2 in the middle of task reading, and a step back to
 // Phase 1 gives nothing back.
+// a session that developed keeps developing: its next run (another task) starts so, and its task
+// reading goes to a new session (one run per session)
+export function carriesDevelopment(previous: Run | null): boolean {
+  return previous !== null && hasDeveloped(previous)
+}
+
 export function hasDeveloped(run: Run): boolean {
   return run.developed === true || run.lastChange > 0 || run.mother !== undefined || run.phaseAt.slice(3).some(at => at > 0)
 }
@@ -1017,34 +1023,49 @@ export function isCleanJudgeLine(line: string): boolean {
   return /(?:^JUDGE:|[·|;,]|\s-)\s*blocking:\s*none\.?\s*$/i.test(line)
 }
 
+// Judges spawned and not finished yet, oldest first: a finishing judge is taken for the oldest, so
+// none counts as fresher than it may be; a few are kept, so one that never finishes ages out.
+const JUDGE_SPAWNS_KEPT = 3
+
 // a judge spawned: its verdict counts only when no code change came after this
 export function markJudgeSpawn(run: Run): Run {
   const [next, seq] = bump(run)
-  return { ...next, judgeSpawnSeq: seq }
+  return { ...next, judgeSpawns: [...(run.judgeSpawns ?? []), seq].slice(-JUDGE_SPAWNS_KEPT) }
 }
 
 // A judge's verdict, when it finished: when it was spawned and when it finished (a code change in
-// between voids it, a blocking verdict after a pass voids that pass). A judge that ended with no
-// JUDGE: line gave no verdict: the last one stands.
-export function recordJudge(run: Run, answer: string): Run {
-  const line = judgeLineOf(answer)
-  if (line === '') return run
+// between voids it, a blocking verdict after a pass voids that pass). A judge that stopped, or ended
+// with no JUDGE: line, gave no verdict: the last one stands.
+export function recordJudge(run: Run, answer: string, isAborted = false): Run {
+  const [spawn, ...pending] = run.judgeSpawns ?? []
+  const line = isAborted ? '' : judgeLineOf(answer)
+  if (line === '') return { ...run, judgeSpawns: pending }
   const [next, seq] = bump(run)
-  return { ...next, lastJudge: seq, lastJudgeSpawn: run.judgeSpawnSeq ?? seq, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
+  return { ...next, judgeSpawns: pending, lastJudge: seq, lastJudgeSpawn: spawn ?? seq, isJudgeClean: isCleanJudgeLine(line), judgeLine: line }
 }
 
 // The scenario-writer works in task reading: a spawn once the run has developed, or from a session
 // that handed its run off, is refused, and so is anything sent into one. In the store it reads and
 // creates scenarios; it changes and deletes none, and writes no result.
-export function writerSpawnProblem(run: Run | null): string {
+// Once the run developed, a writer is still spawned for tasks of its block that are pending (added
+// later, not started yet; never the run's own task): the keys of its prompt's first line.
+export function writerSpawnProblem(run: Run | null, prompt = ''): string {
   if (isHandedOff(run)) return 'this session handed its run off'
-  return isActive(run) && hasDeveloped(run) ? 'this run has developed; scenarios are written in task reading, before any code' : ''
+  if (!isActive(run) || !hasDeveloped(run)) return ''
+  const keys = taskKeysIn(prompt.trim().split(/\r?\n/)[0] ?? '')
+  // the run's own task developed first, whatever state the block shows it in
+  const pending = new Set(tasksOf(run).filter(task => task.state === 'pending' && task.key !== run.task).map(task => task.key))
+  return keys.length > 0 && keys.every(key => pending.has(key))
+    ? ''
+    : 'this run has developed; scenarios are written in task reading, before any code (a pending task of the block, named on the first line, still gets them)'
 }
 
 export function writerStoreProblem(tool: string, input: Record<string, unknown>): string {
   const ops = modelOps(tool.slice(tool.lastIndexOf('__') + 2), input)
   if (ops === null || (ops.kind === 'create' && connectorModel(tool, input) === 'project.holdout.scenario')) return ''
-  return 'the scenario-writer reads the store and creates scenarios; it changes and deletes none, and writes no result'
+  return namesHoldout(tool, input)
+    ? 'the scenario-writer reads the store and creates scenarios; it changes and deletes none, and writes no result'
+    : 'the scenario-writer reads Odoo and writes nothing in it but scenarios: no note, no task, no test case'
 }
 
 // the writer's shell is for decision records only: kb search, kb show, kb adr check

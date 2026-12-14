@@ -19,7 +19,9 @@ import {
   judgePromptProblem,
   judgeToolProblem,
   namesHoldout,
+  carriesDevelopment,
   markJudgeSpawn,
+  moveTasks,
   recordJudge,
   writerSpawnProblem,
   writerStoreProblem,
@@ -36,7 +38,6 @@ import {
   isPrCreate,
   isTestRun,
   isWorktreeCode,
-  moveTasks,
   newRun,
   openGate,
   qcHolds,
@@ -645,6 +646,33 @@ describe('rules', () => {
     expect(writerToolProblem('Write', { file_path: '/tmp/s.md', content: 'x' })).toContain('edits no file')
     expect(writerToolProblem('Monitor', { command: 'kb add "x"', description: 'watch' })).toContain('kb search, kb show and kb adr check only')
     expect(writerToolProblem('mcp__o__search_read', { model: 'project.task', domain: '[]' })).toBe('')
+  })
+
+  test('the scenario-writer of a pending block task, a judge queue, and a session that developed', () => {
+    const block = addTasks({ ...newRun(`${K}-1`, 0), developed: true }, [`${K}-1`, `${K}-2`, `${K}-3`], 1)
+    const started = moveTasks(block, [`${K}-1`], 'active', 2)
+    expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-2 ${K}-3. Bug run: no.`)).toBe('')
+    expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-1 ${K}-2.`)).toContain('has developed')
+    expect(writerSpawnProblem(started, `Write the holdout scenarios of: ${K}-9.`)).toContain('has developed')
+    // the run's own task, though the block still shows it pending
+    expect(writerSpawnProblem(block, `Write the holdout scenarios of: ${K}-1.`)).toContain('has developed')
+    // keys further down (the Alignment Summary) do not count
+    expect(writerSpawnProblem(started, `Write the holdout scenarios of the block.\nSummary names ${K}-2.`)).toContain('has developed')
+    // two judges at once: each finishing one is taken for the oldest spawn still open
+    const line = 'JUDGE: 9 passed · blocking: none'
+    const two = markJudgeSpawn({ ...markJudgeSpawn({ ...newRun(`${K}-1`, 0), seq: 4 }), seq: 6, lastChange: 6 })
+    expect(two.judgeSpawns).toEqual([5, 7])
+    const first = recordJudge(two, line)
+    expect([first.lastJudgeSpawn, first.judgeSpawns]).toEqual([5, [7]])
+    expect(recordJudge(first, line).lastJudgeSpawn).toBe(7)
+    expect(recordJudge(two, line, true).judgeSpawns).toEqual([7])
+    expect(markJudgeSpawn({ ...two, judgeSpawns: [1, 2, 3] }).judgeSpawns).toEqual([2, 3, 8])
+    // a session that developed keeps developing in its next run
+    expect([carriesDevelopment(started), carriesDevelopment(newRun(`${K}-1`, 0)), carriesDevelopment(null)]).toEqual([true, false, false])
+    // the writer reads Odoo and writes nothing in it but scenarios
+    expect(writerStoreProblem('mcp__o__search_read', { model: 'project.task', domain: '[]' })).toBe('')
+    expect(writerStoreProblem('mcp__o__message_post', { model: 'project.task', res_id: 7, body: 'scenario: edit twice' })).toContain('writes nothing in it but scenarios')
+    expect(writerStoreProblem('mcp__o__create', { model: 'project.task.testcase', values: '{"name": "x"}' })).toContain('writes nothing in it but scenarios')
   })
 
   test('the scenario-writer: in task reading only, and in the store it reads and creates scenarios', () => {
@@ -1483,4 +1511,23 @@ test('a holdout attempt is kept on a run that ended or was handed off; a judge t
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)).toContain('was handed off to its child sessions')
   expect((await $.tool.call({ tool: 'mcp__odoo__search_read', model: 'project.holdout.scenario', domain: '[]' })).deny).toContain('holdout scenario store')
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('calls naming the holdout store refused: 1')
+})
+
+test("a session that developed keeps the case rule in its next run, and the writer writes no note", async ($, on) => {
+  engine(on, [
+    { id: 'a-dev', type: 'dev' },
+    { id: 'a-writer', type: 'scenario-writer' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  expect((await $.tool.call(DEV)).deny).toBeUndefined()
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 0, task: `${K}-10` })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain(`pipeline ${K}-10`)
+  const reword = { tool: 'mcp__odoo__write', model: 'project.task.testcase', ids: '[5]', values: '{"name": "Verify the stage"}' }
+  expect((await $.tool.call(reword)).deny).toContain('changes no existing case')
+  const note = { tool: 'mcp__odoo__message_post', model: 'project.task', res_id: 7, body: '<p>scenario: edit twice</p>', agentId: 'a-writer' }
+  expect((await $.tool.call(note)).deny).toContain('writes nothing in it but scenarios')
 })

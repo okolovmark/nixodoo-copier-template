@@ -47,8 +47,9 @@ export type Run = {
   lastJudge?: number
   isJudgeClean?: boolean
   judgeLine?: string
-  // the seq of the last judge spawn, and of the spawn behind the verdict that last finished
-  judgeSpawnSeq?: number
+  // the seqs of judges spawned and not finished yet, oldest first, and of the spawn behind the
+  // verdict that last finished
+  judgeSpawns?: number[]
   lastJudgeSpawn?: number
   // a dev agent was spawned in this run: it develops from then on, whatever phase it calls
   developed?: boolean

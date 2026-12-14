@@ -18,10 +18,12 @@ import {
   askedNote,
   blockLine,
   bump,
+  carriesDevelopment,
   caseOps,
   caseRefusal,
   caseRole,
   closedForDev,
+  connectorModel,
   devRefusal,
   enterPhase,
   filePathOf,
@@ -171,7 +173,8 @@ async function start($: EngineInterface, task: string, block: readonly string[] 
     if (joined !== current) await save($, joined)
     return
   }
-  await save($, addTasks(newRun(task, now, HAS_STATUS_GATE), block, now, ODOO_WEB_URL))
+  const fresh = newRun(task, now, HAS_STATUS_GATE)
+  await save($, addTasks(carriesDevelopment(current) ? { ...fresh, developed: true } : fresh, block, now, ODOO_WEB_URL))
   void $.ui.open({ id: PANE, title: 'pipeline' })
 }
 
@@ -569,7 +572,7 @@ export const register: Register = on => {
       return { deny: holdoutRefusal(tool) }
     }
     if (caller === SCENARIO_WRITER) {
-      const problem = namesHoldout(tool, input) ? writerStoreProblem(tool, input) : writerToolProblem(tool, input)
+      const problem = connectorModel(tool, input) !== null ? writerStoreProblem(tool, input) : writerToolProblem(tool, input)
       if (problem !== '') return refuse(`${tool} by the scenario-writer`, writerRefusal(problem))
     }
     // the judge judges the running env as a black box: no source, no diff, no file edit
@@ -591,7 +594,7 @@ export const register: Register = on => {
       await change($, markJudgeSpawn)
     }
     if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
-      const problem = writerSpawnProblem(current)
+      const problem = writerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
       if (problem !== '') return refuse('a scenario-writer spawn', writerRefusal(`spawning the scenario-writer: ${problem}`))
     }
     const addressee = tool === 'SendMessage' ? await addresseeType($, input.to) : ''
@@ -681,13 +684,14 @@ export const register: Register = on => {
   // judge's closing line as its verdict
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (e.agentId !== undefined && !e.isAborted && isActive(await read($, run))) {
+    if (e.agentId !== undefined && isActive(await read($, run))) {
       const type = await agentType($, e.agentId)
+      // a judge that stopped gives no verdict, but its spawn is done with
       if (type === JUDGE) {
         const answer = typeof (e as { answer?: unknown }).answer === 'string' ? String((e as { answer?: unknown }).answer) : ''
-        await change($, r => recordJudge(r, answer))
+        await change($, r => recordJudge(r, answer, e.isAborted))
       }
-      if (type === 'dev' || type === 'review') {
+      if (!e.isAborted && (type === 'dev' || type === 'review')) {
         await change($, r => {
           const [next2, seq] = bump(r)
           return type === 'dev' ? { ...next2, lastChange: seq } : { ...next2, lastReview: seq }
