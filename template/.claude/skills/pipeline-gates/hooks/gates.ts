@@ -1069,13 +1069,11 @@ export function recordJudge(run: Run, agentId: string, answer: string, isAborted
   return { ...run, judgePending: { ...(run.judgePending ?? {}), [agentId]: verdict } }
 }
 
-// The tasks a run developed: the run's task and the block's tasks in work when a dev agent was
-// spawned or code changed, or when the QC gate was entered.
+// The tasks a run developed: the run's task when a dev agent was spawned or code changed, or when the
+// QC gate was entered (a task of the block is named on the phase call that starts it).
 export function withDevelopedTask(run: Run): Run {
-  const keys = [run.task, ...tasksOf(run).filter(task => task.state === 'active').map(task => task.key)].filter(key => key !== '')
-  const known = run.developedTasks ?? []
-  const added = keys.filter((key, i) => !known.includes(key) && keys.indexOf(key) === i)
-  return added.length === 0 ? run : { ...run, developedTasks: [...known, ...added] }
+  const key = run.task
+  return key === '' || (run.developedTasks ?? []).includes(key) ? run : { ...run, developedTasks: [...(run.developedTasks ?? []), key] }
 }
 
 // Once the run developed, a writer is still spawned for tasks of its block not developed yet (added

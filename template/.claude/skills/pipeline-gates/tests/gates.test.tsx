@@ -710,8 +710,8 @@ describe('rules', () => {
     // developed with no task recorded (a child before its dev agent, a carried run, an older run): its own task is developed
     expect(writerSpawnProblem({ ...addTasks(newRun(`${K}-1`, 0), [`${K}-1`], 1), developed: true }, `Write the holdout scenarios of: ${K}-1.`)).toContain('has developed')
     expect(takeGates(addTasks(newRun(`${K}-9`, 0), [`${K}-9`, `${K}-10`], 1), openGate(newRun(`${K}-9`, 0), 'grill', 'x', 1), 'sid-m', 2).developedTasks).toEqual([`${K}-9`, `${K}-10`])
-    // a dev agent or a code change marks the run's task and the block's tasks in work
-    expect(withDevelopedTask({ ...moveTasks(block, [`${K}-3`], 'active', 3), developedTasks: [] }).developedTasks).toEqual([`${K}-1`, `${K}-3`])
+    // a dev agent or a code change marks the run's task, not a task merely in work
+    expect(withDevelopedTask({ ...moveTasks(block, [`${K}-3`], 'active', 3), developedTasks: [] }).developedTasks).toEqual([`${K}-1`])
     // a session that developed keeps developing in its next run
     expect([carriesDevelopment(started), carriesDevelopment(newRun(`${K}-1`, 0)), carriesDevelopment(null)]).toEqual([true, false, false])
     // the writer reads Odoo and writes nothing in it but scenarios
@@ -1637,12 +1637,14 @@ test('the tasks a run developed: a code change, a dev agent finishing and the QC
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
   const writer = (key: string) => ({ tool: 'Agent', description: 'writer', subagent_type: 'scenario-writer', prompt: `Write the holdout scenarios of: ${key}.` }) as const
-  // a code change marks the tasks in work
-  await $.tool.call({ tool: 'mcp__pipeline-gates__tasks', active: [`${K}-10`] })
+  // a code change marks the run's task, named on the phase call; a task only in work stays open
+  await $.tool.call({ tool: 'mcp__pipeline-gates__tasks', active: [`${K}-11`] })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-10` })
   await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
   expect((await $.tool.call(writer(`${K}-10`))).deny).toContain('has developed')
-  // a dev agent finishing marks them too
-  await $.tool.call({ tool: 'mcp__pipeline-gates__tasks', done: [`${K}-10`], active: [`${K}-11`] })
+  expect((await $.tool.call(writer(`${K}-11`))).deny).toBeUndefined()
+  // a dev agent finishing marks the run's task too
+  await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-11` })
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 'td', agentId: 'a-dev', reason: 'answer' })
   expect((await $.tool.call(writer(`${K}-11`))).deny).toContain('has developed')
   // the QC gate marks the task it is entered for; a task not developed yet still gets its writer
