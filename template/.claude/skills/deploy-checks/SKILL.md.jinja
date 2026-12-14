@@ -1,6 +1,6 @@
 ---
 name: deploy-checks
-description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + what its module update would run under an exclusive lock (service up or stopped) + pre-update list of the records a module update would overwrite that someone changed in the UI + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk, decide whether the service must stop for it and list the UI edits it would overwrite, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
+description: "Deploy risk tooling: blast-radius classification of an addons change set (high/medium/low risk to business documents) + what its module update would run under an exclusive lock (service up or stopped) + pre-update list of the records a module update would overwrite that someone changed in the UI, and of those it would create again (or fail on) after someone deleted them + post-deploy invariant check (read-only SQL via {{ odoo_cmd }} shell: unbalanced postings, failed queue jobs, stuck crons, negative stock). Use before a deploy to tag its risk, decide whether the service must stop for it and list the UI edits it would overwrite and the deleted records it would create again, after a deploy to verify invariants (T+0 and again ~T+60), or on demand to health-check a database."
 argument-hint: "[blast-radius <git-range> | lock-risk <git-range> [modules] | ui-edits <modules|all> | invariants [since-timestamp]]"
 ---
 
@@ -10,7 +10,8 @@ Four standalone scripts under `${{ project_dir_var }}/.claude/skills/deploy-chec
 Wire them into your deploy procedure: blast radius decides how much post-deploy
 checking a change earns; the lock-risk check decides whether the update can run
 next to the live service; the UI-edits check lists what the update would
-overwrite before it runs; the invariant check is the post-deploy checking.
+overwrite, and the deleted records it would create again or fail on, before it
+runs; the invariant check is the post-deploy checking.
 
 ## Blast radius — tag a change set before deploying
 
@@ -96,11 +97,13 @@ the check did not run, never a pass.
 
 The `deploy` skill's Step 1 runs it; `STEP_2B=yes` is its stopped-service Step 2b.
 
-## UI edits — what an update would overwrite, before it runs
+## UI edits — what an update would overwrite, create again or fail on, before it runs
 
 `-u` reloads every record its modules load from data files without `noupdate`
 and drops what a person changed on it in the UI (a view's arch, an action's
-context, a stage's sequence, a language's date format), silently. Read-only,
+context, a stage's sequence, a language's date format), silently, and a record
+a person deleted comes back, `noupdate` or not, or fails the update where only
+another module's file loads it. Read-only,
 inside `{{ odoo_cmd }} shell`, on the database the update will run on, before the pull:
 
 ```bash
@@ -144,12 +147,49 @@ on the remote side, the script on stdin).
   leaves it as it is, the edit with it. Confirm it at the commit being deployed:
   the xml id's `<record>` sits under an `<odoo>` or `<data>` tag carrying
   `noupdate="1"`.
-- Ends with `UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n>`;
+- **Created again**: the records the set's data files load whose xml id has no
+  `ir_model_data` row, as when a person deleted the record (the row goes with
+  it), one line per xml id, sorted, named by the first file that loads it, its
+  own module's first: `DATA_RECREATE <model> <xml id> from <module/file>`. The
+  update creates each again, `noupdate` or not, unless every file loads it under
+  `noupdate` as a `<record>` or `<template>` with `forcecreate="False"` (read as
+  convert.py reads it: every value but `0`, `false` and `off` is on); where a
+  record made by hand holds the same unique key, the update fails part-way. A
+  record nested in a `noupdate` one counts only when that one is created again
+  too. A record a file gained in code that was pulled without its update shows
+  here too, as one the update creates for the first time, and fails the same
+  way on a unique key a record already holds. The line does not say which of
+  the two it is (neither has an `ir_model_data` row){% if prod_ssh_host %}: the
+  deploy skill's Step 1 tells them apart, for a file in
+  `src/{{ custom_repo_name }}`, by the dates in git against the module's last
+  update{% endif %}. Not seen: an `ir_model_data` row whose record was deleted
+  under it (by SQL or a database cascade); the models the registry keeps
+  itself.
+- **Stops the update**: another module's xml id with no `ir_model_data` row that
+  a `<record>`, `<template>` or `<asset>` of the set loads while no file of its
+  own module there creates it. The update fails on it ("Cannot update missing
+  record") instead of creating it, one line per xml id, sorted, named by the
+  first such file: `DATA_MISSING <model> <xml id> from <module/file>`.
+- **`forcecreate="False"` fits a `<record>` or `<template>` only**: convert.py
+  does not read it on a `<menuitem>`, `<report>`, `<act_window>`, `<asset>` or a
+  CSV row, which has to become a `<record>` first.
+- **Listed although the update neither creates nor fails on it**: a
+  `DATA_RECREATE` or `DATA_MISSING` line whose xml id the incoming code loads
+  only under `noupdate` with `forcecreate="False"`, or no longer loads, since
+  the files are read before the pull. The update then skips the xml id: it
+  creates no record and fails on none. Confirm it at the commit being deployed:
+  every load of the xml id there is a `<record>` or `<template>` carrying
+  `forcecreate="False"` under an `<odoo>` or `<data>` tag carrying
+  `noupdate="1"`, or none is left.
+- Ends with `UI_EDITS_DONE modules=<n> listed=<n> unchanged_views=<n> noupdate_in_file=<n> unreadable=<n> recreated=<n> missing=<n>`;
   without it the check did not finish. The transaction is read-only: a write fails.
+  The lines come in this order: `UI_EDIT`, `DATA_RECREATE`, `DATA_MISSING`,
+  `UI_UNREADABLE`, the `UI_EDITS_DONE` line.
 - A `UI_UNREADABLE <module/file | ir.ui.view <xml id>>` line names each data file
   or view the check could not read, sorted, a view by the xml id its `UI_EDIT`
   line carries. The view and the module's own records stay listed; what the
-  file loads over another module's xml id is not checked.
+  file loads is checked neither over another module's xml id nor for a gone
+  xml id.
 - A `res.groups` line is often members added on the group's form. Group data
   files link users and unlink none, so those members stay; a renamed group or
   changed implied groups may not.
