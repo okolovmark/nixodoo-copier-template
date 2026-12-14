@@ -5,8 +5,15 @@ import type { On } from 'claude-code'
 import type { BlockTask, Run } from '../types'
 import { HAS_STATUS_GATE, ODOO_WEB_URL, RELEASE_NOTES_DIR, TASK_URL_BASE, TICKET_PREFIXES } from '../hooks/config'
 import {
+  enteredDirs,
+  isReadOnlyCommand,
+  changedCodeFiles,
+  codeState,
+  commandDirs,
+  isCodeRepo,
   JUDGE_PROMPT_HEAD,
   addTasks,
+  bashCodeWrites,
   blockLine,
   caseOps,
   caseRefusal,
@@ -61,6 +68,56 @@ const K = TICKET_PREFIXES[0] ?? 'PROJ'
 const HAS_PREFIX = TICKET_PREFIXES.length > 0
 const PR_URL = 'https://github.com/acme/addons/pull/77'
 const WT = '/p/.worktrees/proj-9-x'
+// where the session's shell stands: a test moves it, as a cd of the session does
+let sessionCwd = '/p'
+// A fake git for the effect check: each file a test or a command changed, with the commit that took it in
+// (null while uncommitted), and each repository's HEAD as a count. A command's `# changes <path>` and an
+// edit change a file, `# commits <repo>` commits a repository's changes, `# breaks <repo>` and
+// `# mends <repo>` make git fail there and work again, as running them would.
+let gitFiles: Record<string, { content: number; commit: number | null; isTracked: boolean }> = {}
+let gitHeads: Record<string, number> = {}
+let gitBroken = new Set<string>()
+let gitNested = new Set<string>()
+let gitWrites = 0
+const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
+const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
+let gitCalls: string[] = []
+function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; stderr?: string } {
+  if (argv[0] === 'printenv') return { exitCode: 0, stdout: '/home/u\n' }
+  if (argv[0] !== 'git' || argv[1] !== '--no-optional-locks' || argv[2] !== '-C') return { exitCode: 1, stdout: '' }
+  gitCalls.push(`${argv[4]} ${argv[3]}`)
+  const top = repoOf(argv[3] ?? '')
+  if (top === undefined) return { exitCode: 128, stdout: '', stderr: `fatal: not a git repository: ${argv[3]}` }
+  const verb = argv[4]
+  if (verb === 'rev-parse') return { exitCode: 0, stdout: argv[5] === 'HEAD' ? `${top}@${gitHeads[top] ?? 0}\n` : `${top}\n` }
+  if (gitBroken.has(top)) return { exitCode: 128, stdout: '' }
+  const files = Object.entries(gitFiles).filter(([file]) => repoOf(file) === top)
+  // as real git: a tracked file changed since the base in the diff, a file never committed untracked
+  if (verb === 'diff') {
+    const base = Number((argv[argv.length - 1] ?? '').split('@')[1] ?? 0)
+    const changed = files.filter(([, file]) => file.isTracked && (file.commit === null || file.commit > base))
+    // a staged nested repository, which only the flag leaves out
+    const nested = gitNested.has(top) && !argv.includes('--ignore-submodules=all') ? 'A\0nest\0' : ''
+    return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') + nested }
+  }
+  if (verb === 'ls-files') return { exitCode: 0, stdout: files.filter(([, file]) => !file.isTracked).map(([file]) => `${file.slice(top.length + 1)}\0`).join('') }
+  if (verb === 'hash-object' && argv.includes('nest')) return { exitCode: 128, stdout: '', stderr: 'fatal: Unable to hash nest' }
+  if (verb === 'hash-object') return { exitCode: 0, stdout: argv.slice(6).map(rel => `h${gitFiles[`${top}/${rel}`]?.content ?? ''}`).join('\n') }
+  return { exitCode: 1, stdout: '' }
+}
+function gitWrite(path: string): void {
+  gitFiles[path] = { content: ++gitWrites, commit: null, isTracked: gitFiles[path]?.isTracked === true }
+}
+function gitCommit(top: string): void {
+  const head = (gitHeads[top] ?? 0) + 1
+  gitHeads[top] = head
+  for (const [path, file] of Object.entries(gitFiles)) {
+    if (repoOf(path) === top && file.commit === null) {
+      file.commit = head
+      file.isTracked = true
+    }
+  }
+}
 const GREEN = 'INFO odoo.tests.result: 0 failed, 0 error(s) of 14 tests when loading database'
 const PANE = {
   plugin: 'pipeline-gates',
@@ -107,6 +164,17 @@ function engine(
   // the project at /p: every env but one named gone exists, and their farms hold acme_sale and acme_stock;
   // wt-start recorded each env's database and port
   on('session.root', () => ({ value: '/p' }))
+  sessionCwd = '/p'
+  on('session.cwd', () => ({ value: sessionCwd }))
+  gitFiles = {}
+  gitCalls = []
+  gitHeads = {}
+  gitBroken = new Set()
+  gitNested = new Set()
+  on('process.run', (_$, e) => {
+    const { exitCode, stdout, stderr = '' } = fakeGit(e.argv.map(String))
+    return { value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('fs.read', (_$, e) => {
     const path = String(e.path)
     return { value: path.endsWith('/db') ? 'wt_proj_9_x_121426\n' : path.endsWith('/port') ? '2701\n' : '' }
@@ -128,6 +196,15 @@ function engine(
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_$, e) => ({ text: e.text }))
   on('tool.call', (_$, e) => {
+    if ((e.tool === 'Edit' || e.tool === 'Write') && typeof e.file_path === 'string') gitWrite(e.file_path)
+    if (typeof e.command === 'string') {
+      for (const match of e.command.matchAll(/# changes (\S+)/g)) gitWrite(match[1] ?? '')
+      for (const match of e.command.matchAll(/# commits (\S+)/g)) gitCommit(match[1] ?? '')
+      for (const match of e.command.matchAll(/# breaks (\S+)/g)) gitBroken.add(match[1] ?? '')
+      for (const match of e.command.matchAll(/# mends (\S+)/g)) gitBroken.delete(match[1] ?? '')
+      for (const match of e.command.matchAll(/# nests (\S+)/g)) gitNested.add(match[1] ?? '')
+    }
+    if (typeof e.command === 'string' && e.command.includes('# fails')) return { result: { stdout: '', stderr: 'boom' }, isError: true }
     if (e.tool === 'AskUserQuestion' && person !== undefined) {
       const question = e.questions[0]?.question ?? ''
       person.questions.push(question)
@@ -188,6 +265,150 @@ describe('rules', () => {
       '/home/u/addons-wt/20.0-x/m/notes.txt',
     ]) {
       expect(isCodeEdit(path)).toBe(false)
+    }
+  })
+
+  test('a Bash command edits the code it writes: shell, in place, copies, formatters, git, scripts', () => {
+    const writes = (command: string) => bashCodeWrites(command, '/p')
+    const addons = '/home/u/addons-wt/20.0-x'
+    // a script after a cd, its paths relative to the folder; a variable the line set
+    expect(writes(`cd ${addons} && python3 - <<'EOF'\np = 'm/models/a.py'\nopen(p, 'w').write(s)\nEOF`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`node -e "require('fs').writeFileSync('${WT}/static/a.js', s)"`)).toEqual([`${WT}/static/a.js`])
+    // the shell writes, in place, copies and moves
+    expect(writes(`echo x > ${WT}/a.xml 2>&1`)).toEqual([`${WT}/a.xml`])
+    expect(writes(`sed -i 's/a/b/' ${addons}/m/views/v.xml`)).toEqual([`${addons}/m/views/v.xml`])
+    expect(writes(`perl -pi -e 's/a/b/' ${addons}/m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`cat x | tee ${WT}/a.py`)).toEqual([`${WT}/a.py`])
+    expect(writes(`S=/tmp/s; cp $S/a.py ${addons}/m/models/a.py`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`cp /tmp/s/a.py ${addons}/m/models/`)).toEqual([`${addons}/m/models/a.py`])
+    expect(writes(`mv ${WT}/a.py ${WT}/b.py`)).toEqual([`${WT}/b.py`, `${WT}/a.py`])
+    expect(writes(`rm ${addons}/m/a.py`)).toEqual([`${addons}/m/a.py`])
+    // formatters, git putting files back, a shell's script
+    expect(writes(`cd ${addons} && ruff format m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`git -C ${addons} checkout -- m/a.py`)).toEqual([`${addons}/m/a.py`])
+    expect(writes(`bash -c "sed -i s/a/b/ ${WT}/a.py"`)).toEqual([`${WT}/a.py`])
+    // a scratch script given the code, a patch applied, a launcher, find and xargs
+    expect(writes(`python3 /tmp/s/patch.py ${WT}/m/models/a.py`)).toEqual([`${WT}/m/models/a.py`])
+    expect(writes(`uvx ruff format ${WT}/a.py; uv run black ${addons}/m/a.py; python3 -m isort ${WT}/b.py`)).toEqual([
+      `${WT}/a.py`,
+      `${addons}/m/a.py`,
+      `${WT}/b.py`,
+    ])
+    expect(writes(`cat <> ${WT}/m/x.py`)).toEqual([`${WT}/m/x.py`])
+    // the targets a script writes: every value of a name it reassigns, the literals a function is given
+    expect(
+      writes(`cd ${addons} && python3 - <<'EOF'\np='m/a.py'\nopen(p,'w').write(s)\np='m/b.py'\nopen(p,'w').write(s)\nEOF`),
+    ).toEqual([`${addons}/m/a.py`, `${addons}/m/b.py`])
+    // a parameter's values come from the calls: the effect check's
+    expect(
+      writes(`cd ${addons} && python3 - <<'EOF'\ndef edit(p, pairs):\n    open(p,'w').write(s)\nedit('m/a.py', [])\np='m/b.py'\nopen(p,'w').write(s)\nEOF`),
+    ).toEqual([])
+    expect(writes(`cd ${WT} && sed -i 's/Foo/Bar/' m/readme/DESCRIPTION.rst`)).toEqual([`${WT}/m/readme/DESCRIPTION.rst`])
+    // reads, checks, logs and the tooling write no code
+    for (const command of [
+      `grep -n x ${WT}/a.py; cat ${addons}/m/a.py | head`,
+      `sed -n 1,9p ${addons}/m/a.py`,
+      `python3 - <<'EOF'\nprint(open('${WT}/a.py').read())\nEOF`,
+      `python3 .claude/skills/find-code/lsp.py who x ${addons}/m/a.py`,
+      `S=/tmp/s; cp ${addons}/m/models/a.py $S/a.py`,
+      `cd ${addons} && ruff check m/a.py && ruff format --check m/a.py`,
+      `git -C ${addons} diff -- m/a.py; git -C ${addons} add -A && git -C ${addons} commit -m x`,
+      `L=/p/.worktrees/_env/proj-9-x/test.log; bash wt-test.sh proj-9-x -u m > $L 2>&1 < /dev/null`,
+      `wc -l < ${WT}/a.py`,
+      `python3 - <<'EOF'\nopen('/tmp/s/body.md', 'w').write(s)\nEOF`,
+      `echo x > /dev/null; cp ${addons}/m/a.py /tmp/x.py`,
+      // a script that reads code and writes elsewhere, or only prints
+      `python3 - <<'EOF'\nimport sys\nsys.stdout.write(open('${WT}/m/models/a.py').read()[:2000])\nEOF`,
+      `python3 - <<'EOF'\nimport shutil\nprint(shutil.which('ruff'), open('${WT}/m/a.py').read())\nEOF`,
+      `python3 - <<'EOF'\nsrc = open('${WT}/m/a.py').read()\nopen('/tmp/s/copy.txt', 'w').write(src)\nEOF`,
+      `python3 - <<'EOF'\nimport json, glob\njson.dump(glob.glob('${WT}/**/*.py'), open('/tmp/s/f.json', 'w'))\nEOF`,
+      // git, formatters and tools that change nothing
+      `git -C ${addons} stash list; git -C ${addons} checkout -b x; git -C ${addons} reset --soft HEAD~1`,
+      `black --version; isort -c ${WT}/a.py; autopep8 ${WT}/a.py; pre-commit install; python3 -m pytest ${WT}/a.py`,
+      `perl -Mstrict -e 'print 1' ${WT}/a.py; python3 -Wignore -c "print(open('${WT}/a.py').read())"`,
+    ]) {
+      expect(writes(command)).toEqual([])
+    }
+    // a write whose file the text does not give is the effect check's: no guess
+    for (const command of [
+      `W=${WT}; python3 - "$W/models/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF`,
+      `cd ${addons} && ruff check --fix`,
+      `git -C ${addons} apply --recount /tmp/s/fix.diff`,
+      `find ${WT} -name '*.pyc' -delete; cd ${addons} && grep -l x m | xargs sed -i s/a/b/`,
+      `git -C ${WT} diff --name-only | xargs ruff format --check`,
+      `git -C ${WT} rebase origin/16.0; git -C ${WT} checkout 16.0`,
+    ]) {
+      expect(writes(command)).toEqual([])
+    }
+  })
+
+  test("the effect check: the folders a command works in, a repository's changed code files and their state", () => {
+    expect(commandDirs(`cd ${WT} && ruff format m/a.py; git -C /home/u/addons-wt/20.0-x status; cat $X/y.py > ${WT}/n/z.py`, '/p')).toEqual([
+      '/p',
+      WT,
+      `${WT}/m/a.py`,
+      `${WT}/m`,
+      '/home/u/addons-wt/20.0-x',
+      `${WT}/n/z.py`,
+      `${WT}/n`,
+    ])
+    expect(enteredDirs(`D=/home/u/addons-wt/20.0-x; cd $D && ruff format m; git -C ${WT} status; E=${WT}/m; git -C $E diff`, '/p')).toEqual([
+      '/home/u/addons-wt/20.0-x',
+      WT,
+      `${WT}/m`,
+    ])
+    expect(isCodeRepo(WT)).toBe(true)
+    expect(isCodeRepo('/home/u/addons-wt/20.0-x')).toBe(true)
+    expect(isCodeRepo('/p/.claude/worktrees/t')).toBe(false)
+    expect(isCodeRepo('/tmp/claude-1/s')).toBe(false)
+    const nameStatus = 'M\0m/models/a.py\0A\0m/readme/USAGE.rst\0D\0m/views/v.xml\0'
+    const files = changedCodeFiles('/home/u/addons-wt/20.0-x', nameStatus, 'm/b.py\0notes.txt\0')
+    expect(changedCodeFiles(WT, '', 'nest/\0m/x.py\0')).toEqual([{ path: 'm/x.py', exists: true }])
+    expect(files).toEqual([
+      { path: 'm/b.py', exists: true },
+      { path: 'm/models/a.py', exists: true },
+      { path: 'm/views/v.xml', exists: false },
+    ])
+    expect(codeState(files, ['h1', 'h2'])).toBe('m/b.py:h1\nm/models/a.py:h2\nm/views/v.xml:gone')
+    // what only reads: the effect check skips the repositories it names
+    for (const command of [
+      `grep -rn x ${WT}/m | head`,
+      `git -C ${WT} diff --name-only`,
+      `sed -n 1,5p ${WT}/a.py`,
+      'cat a.py > /dev/null',
+      'grep -o x a.py',
+      'git ls-files -o',
+    ]) {
+      expect(isReadOnlyCommand(command)).toBe(true)
+    }
+    for (const command of [
+      `sed -i s/a/b/ ${WT}/a.py`,
+      `git -C ${WT} commit -m x`,
+      `echo x > ${WT}/a.py`,
+      'ruff check m',
+      'awk 1 a.py',
+      `sort -o ${WT}/a.py b`,
+      'uniq a.txt b.py',
+      "sed -n 'w out.py' a.py",
+      "sed 's/a/b/w out.py' a.py",
+      'sed -n wout.py a.py',
+      "sed -n '1w out.py' a.py",
+      "sed 's/a/b/e' a.py",
+      "sed --expression 's/a/b/' --expression '1w w.py' in.txt",
+      'sed -f fix.sd a.py',
+      "sed -e's/a/b/w out.py' a.py",
+      "sed -n -e '1p' -e'1w o.py' a.py",
+      'sed -fa.sd x.py',
+      "sed -n -e'wnotes.py' a.py",
+      "sed -e'e touch a.py' x",
+      "sed -n --expr='1w c.py' a.txt",
+      "sed -l 80 's/a/b/w out.py' a.py",
+      'sort -uo out.py in.py',
+      'git diff --output=x.py',
+      'git config --file x.cfg a.b c',
+      'rg --pre cat x',
+    ]) {
+      expect(isReadOnlyCommand(command)).toBe(false)
     }
   })
 
@@ -847,6 +1068,240 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
     'PR allowed: yes',
   )
   expect((await $.tool.call(pr)).deny).toBeUndefined()
+})
+
+test('code a Bash command writes waits for the gates and voids the pass, as an edit does', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const script = `cd ${WT} && python3 - <<'EOF'\nopen('models/a.py', 'w').write('x')\nEOF\n# changes ${WT}/models/a.py`
+  expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toContain(`editing ${WT}/models/a.py through Bash`)
+  expect((await $.tool.call({ tool: 'Bash', command: `grep -n x ${WT}/models/a.py` })).deny).toBeUndefined()
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
+    'PR allowed: yes',
+  )
+  // a read, a doc written by the shell, and a copy out of the code leave the pass standing
+  await $.tool.call({ tool: 'Bash', command: `cat ${WT}/models/a.py; echo x > ${WT}/readme/USAGE.rst; cp ${WT}/models/a.py /tmp/a.py` })
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: script })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test("code a shell command changes voids the pass, whatever its text says; reads, docs and the tooling's repos do not", async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }, { id: 'a-doc', type: 'documenter' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  let turn = 0
+  const pass = async () => {
+    await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call(JUDGE_SPAWN)
+    await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+    expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  }
+  const prRefusal = async () => (await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WT} status` })
+  await pass()
+  // a lint over the changed files reads them
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WT} diff --name-only | xargs ruff format --check` })
+  expect(await prRefusal()).toBeUndefined()
+  // a script whose target its text does not give
+  await $.tool.call({ tool: 'Bash', command: `python3 - "${WT}/m/a.py" <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF\n# changes ${WT}/m/a.py` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a command that fails after it wrote
+  await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" && false # changes ${WT}/m/e.py # fails` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a write in the background shows at the next command
+  gitWrite(`${WT}/m/b.py`)
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a doc, a file of the tooling's own repository, and the documenter's change leave the pass
+  await $.tool.call({ tool: 'Bash', command: `true # changes ${WT}/m/readme/USAGE.rst` })
+  await $.tool.call({ tool: 'Bash', command: 'cd /p/.claude/worktrees/t && true # changes /p/.claude/worktrees/t/hooks/a.py' })
+  await $.tool.call({ tool: 'Bash', command: `true # changes ${WT}/m/d.py`, agentId: 'a-doc' })
+  expect(await prRefusal()).toBeUndefined()
+  // an edit counts once: the review after it stands
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/c.py`, old_string: 'a', new_string: 'b' })
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: `cat ${WT}/m/c.py` })
+  expect(await prRefusal()).toBeUndefined()
+  // a commit of the reviewed code changes nothing; a change committed with it does
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && git add -A && git commit -m x # commits ${WT}` })
+  expect(await prRefusal()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && sed -i s/a/b/ "$F" && git commit -am y # changes ${WT}/m/f.py # commits ${WT}` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a change someone makes in a repository the run only read is not the run's
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff check m' })
+  gitWrite('/home/u/addons-wt/20.0-x/m/z.py')
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/probe.py' })
+  expect(await prRefusal()).toBeUndefined()
+  // a state git cannot take tells nothing; the next one it takes counts the change, after a reader or a writer
+  for (const mend of [`true # mends ${WT}`, `ruff check . # mends ${WT}`]) {
+    await pass()
+    await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" # changes ${WT}/m/g.py # breaks ${WT}` })
+    expect(await prRefusal()).toBeUndefined()
+    await $.tool.call({ tool: 'Bash', command: mend })
+    expect(await prRefusal()).toContain('QC gate passes')
+  }
+  // a repository changed through the shell only, then committed
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: 'cd ~/addons-wt/20.0-x && sed -i s/a/b/ m/y.py # changes /home/u/addons-wt/20.0-x/m/y.py' })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && git commit -am y # commits /home/u/addons-wt/20.0-x' })
+  expect(await prRefusal()).toBeUndefined()
+  // the documenter's call counts a change made before it
+  gitWrite(`${WT}/m/h.py`)
+  await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a-doc' })
+  expect(await prRefusal()).toContain('QC gate passes')
+})
+
+test('a write in the background counts before the next call is decided, gh pr create included', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  gitWrite(`${WT}/m/late.py`)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test("a command left in the background makes the session worktrees it names and the folders it enters the run's", async ($, on) => {
+  engine(on, [
+    { id: 'a-review', type: 'review' },
+    { id: 'a-judge', type: 'judge' },
+    { id: 'a-judge-2', type: 'judge' },
+  ])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  // one that runs from the project, entering nothing or only it, leaves the project's repository another's
+  for (const command of ['bash .claude/skills/worktree-env/scripts/wt-test.sh x --test-enable', 'cd /p && bash wt-test.sh x --test-enable']) {
+    await $.tool.call({ tool: 'Bash', command, run_in_background: true })
+    gitWrite('/p/docs/e2e/lib.py')
+    expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toBeUndefined()
+  }
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff format m', run_in_background: true })
+  gitWrite('/home/u/addons-wt/20.0-x/m/fmt.py')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+  // a session worktree it names
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r2', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ ...JUDGE_SPAWN, description: 'a-judge-2' })
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j2', agentId: 'a-judge-2', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  await $.tool.call({ tool: 'Bash', command: `ruff format ${WT}/m`, run_in_background: true })
+  gitWrite(`${WT}/m/fmt.py`)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test('a folder outside any repository is asked once', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/a.py' })
+  await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/b.py' })
+  expect(gitCalls.filter(call => call === 'rev-parse /tmp/s')).toHaveLength(1)
+})
+
+test('two calls refused at once both keep their block: the run is updated as it is when each lands', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  const refused = await Promise.all([
+    $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' }),
+    $.tool.call({ tool: 'Bash', command: 'cd /p && gh pr create --fill' }),
+  ])
+  expect(refused.map(result => result.deny === undefined)).toEqual([false, false])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.findAll({ type: 'Text', text: /  gh pr create$/ })).toHaveLength(2)
+  await pane.unmount()
+  // a phase and a QC verdict land on the run as it is too
+  const [phase] = await Promise.all([
+    $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 3, task: `${K}-9` }),
+    $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' }),
+    $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'blocking', summary: 'a finding' }),
+  ])
+  expect(String(phase.result)).toContain('phase 3')
+  const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await after.findAll({ type: 'Text', text: /  gh pr create$/ })).toHaveLength(3)
+  await after.unmount()
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('QC verdict: blocking: a finding')
+})
+
+test('a staged nested repository leaves the code state readable: a write next to it is seen', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && git add -A # nests ${WT}` })
+  expect((await $.tool.call({ tool: 'Bash', command: `cd ${WT} && python3 fix_all.py # changes ${WT}/m/a.py` })).deny).toBeUndefined()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: 'code changed through the shell while the gates were closed' })).toBeDefined()
+  await pane.unmount()
+})
+
+test('code the shell changes while the gates are closed is kept as a block', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  expect((await $.tool.call({ tool: 'Bash', command: `cd ${WT} && python3 fix_all.py # changes ${WT}/m/a.py` })).deny).toBeUndefined()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: 'code changed through the shell while the gates were closed' })).toBeDefined()
+  await pane.unmount()
+})
+
+test('a session that handed its run off writes no code through Bash either', async ($, on) => {
+  engine(on, [{ id: 'a-explore', type: 'Explore' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })
+  expect((await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ ${WT}/models/a.py` })).deny).toContain('handed')
+  expect((await $.tool.call({ tool: 'Bash', command: `grep -n a ${WT}/models/a.py` })).deny).toBeUndefined()
+  // the session's shell stays where its last cd left it
+  sessionCwd = WT
+  expect((await $.tool.call({ tool: 'Bash', command: `echo '{}' > m/static/x.json` })).deny).toContain('handed')
+  // a subagent's shell starts at the root on each call
+  expect((await $.tool.call({ tool: 'Bash', command: `echo '{}' > m/static/x.json`, agentId: 'a-explore' })).deny).toBeUndefined()
+})
+
+test('the scenario-writer reads a file through its shell, and writes none', async ($, on) => {
+  engine(on, [{ id: 'a-writer', type: 'scenario-writer' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const asWriter = (command: string) => $.tool.call({ tool: 'Bash', command, agentId: 'a-writer' })
+  expect((await asWriter('kb search parser < /tmp/q.txt')).deny).toBeUndefined()
+  expect((await asWriter('kb search parser <> /tmp/q.txt')).deny).toContain('no file written')
 })
 
 test('only the person opens a gate by hand', async ($, on) => {

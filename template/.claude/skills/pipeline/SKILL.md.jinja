@@ -215,12 +215,16 @@ text:
   key. It refuses Phase 2 and later while {% if status_mcp == 'teams' %}the Teams status or {% endif %}the grill gate is closed, and Phase 6
   and later until the QC verdict passed; the refusal says what is missing.
 - The `dev` agent and every code edit (a file under `.worktrees/`, or an addons source file in any
-  other checkout, the tooling's own `.claude/` and `/tmp/` aside) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
+  other checkout, the tooling's own `.claude/` and `/tmp/` aside; written by Edit or Write, or by a
+  shell command whose text names the file it writes) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
   {%+ endif %}the user pressed **confirm** (or **mechanical**): in the pipeline pane, or in the dialog the
   mod opens, with a push to their phone, when a step waits on the grill gate. `gh pr create` is refused
   until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`
   agent, a green test run (more than 0 tests) and a `judge` whose `JUDGE:` line ends
-  `blocking: none`, all since the last code change; a later code change voids it.
+  `blocking: none`, all since the last code change; a later code change voids it. A shell command's
+  change to code is also read from the code repositories' git state before and after it runs (and at
+  the next command, for one in the background): it voids the pass, and one made while the gates were
+  closed is kept as a block in the pane.
 - A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3: one
   budget for both. A `SendMessage` into an old `dev` agent or into a judge is refused, and a
   fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in

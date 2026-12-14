@@ -122,6 +122,9 @@ export function isReleaseNotePath(path: string): boolean {
 // to it. REDIRECT stands before a redirection's target, which is no word of the command.
 type ShellCommand = { words: string[]; heredocs: string[] }
 const REDIRECT = '\u0000>'
+// before the source of an input redirection, which is read, not written
+const READ_REDIRECT = '\u0000<'
+const isRedirect = (word: string | undefined): boolean => word === REDIRECT || word === READ_REDIRECT
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/
 // what may stand before the program a simple command runs
 const RESERVED = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do'])
@@ -261,7 +264,8 @@ function scanShell(src: string, start = 0, isNested = false): { commands: ShellC
       // a redirection (2>&1, &>log, <<<text): a file descriptor before it is no word either
       if (word !== null && /^\d+$/.test(word)) word = null
       endWord()
-      current.words.push(REDIRECT)
+      // <> opens it for writing too
+      current.words.push(c === '<' && next !== '>' ? READ_REDIRECT : REDIRECT)
       i++
       while (i < src.length && '<>&|'.includes(src.charAt(i))) i++
     } else {
@@ -276,7 +280,7 @@ function scanShell(src: string, start = 0, isNested = false): { commands: ShellC
 // the program a simple command runs, then its arguments: past assignments, redirections, reserved
 // words and the wrappers that run the program after them
 function programOf(words: readonly string[]): string[] {
-  const args = words.filter((word, i) => word !== REDIRECT && words[i - 1] !== REDIRECT)
+  const args = words.filter((word, i) => !isRedirect(word) && !isRedirect(words[i - 1]))
   let at = 0
   let isWrapped = false
   while (at < args.length) {
@@ -312,6 +316,297 @@ export function isPrCreate(command: string, depth = 0): boolean {
     const script = args.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
     return script === -1 ? heredocs.some(body => isPrCreate(body, depth + 1)) : isPrCreate(args[script + 1] ?? '', depth + 1)
   })
+}
+
+// The programs that change files, as a Bash command runs them: a file written by the shell, in place,
+// by a copy or a formatter, git putting files back, and a script that writes the files it names.
+const FILE_WRITERS = new Set(['tee', 'rm', 'truncate', 'touch', 'unlink', 'shred'])
+const IN_PLACE_EDITORS = new Set(['sed', 'perl', 'ruby'])
+// the in-place flag of sed, perl and ruby, bundled or not; never -M, -m, -I or -r, whose values may hold an i
+const IN_PLACE = /^-(?![MmIr])[A-Za-z0-9]*i|^--in-place/
+const COPIERS = new Set(['cp', 'mv', 'install', 'ln', 'rsync'])
+// formatters, with the options that make them write; prettier, eslint and autopep8 print unless told to write
+const FORMATTERS: Record<string, (args: readonly string[]) => boolean> = {
+  ruff: args => args[0] === 'format' || args.some(arg => arg.startsWith('--fix') && arg !== '--fix=false'),
+  black: () => true,
+  isort: args => !args.some(arg => arg === '-c' || arg === '--check-only'),
+  autopep8: args => args.some(arg => /^-[A-Za-z]*i$|^--in-place$/.test(arg)),
+  autoflake: args => args.some(arg => /^-[A-Za-z]*i$|^--in-place$/.test(arg)),
+  prettier: args => args.includes('--write') || args.includes('-w'),
+  eslint: args => args.includes('--fix'),
+  'pre-commit': args => args[0] === 'run',
+}
+// launchers that run the program after them: uvx ruff, uv run ruff, npx prettier, pipx run black
+const LAUNCHERS: Record<string, number> = { uvx: 1, npx: 1, bunx: 1, uv: 2, pipx: 2 }
+const GIT_WRITES = new Set([
+  'am',
+  'apply',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'merge',
+  'mv',
+  'pull',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+])
+const INTERPRETER = /^(?:python[\d.]*|node|perl|ruby|php|deno|bun)$/
+// a script that writes the file it opens: its target, a literal or a name the script assigned one
+const WRITE_CALL =
+  /\bopen\(\s*([^,()]+?)\s*,\s*(?:mode\s*=\s*)?['"][wax]|\b(?:write|append)File(?:Sync)?\(\s*([^,()]+?)\s*,|\bPath\(\s*([^()]+?)\s*\)\.(?:write_text|write_bytes|touch|unlink)\(/g
+// a script file of the tooling writes no code; a scratch script is judged by what it is given
+const TOOLING_SCRIPT = /\/\.claude\/|\/\.kb\/|\/\.worktrees\/_env\//
+
+// a word of a command as a path: its leading variable expanded where the line set it, relative to the
+// folder the line moved to
+function pathOf(word: string, dir: string, vars: ReadonlyMap<string, string>): string {
+  const expanded = word.replace(/^\$\{?([A-Za-z_]\w*)\}?/, (whole, name: string) =>
+    name === 'PWD' ? dir : name === 'HOME' ? '~' : (vars.get(name) ?? whole),
+  )
+  return /^[/~$]/.test(expanded) ? expanded : `${dir}/${expanded.replace(/^\.\//, '')}`
+}
+
+// The files an inline script writes, where it spells them out.
+function scriptWrites(script: string): string[] {
+  // the literals an expression stands for: itself quoted, or every value a name is assigned; null when
+  // one is not a literal, or the name is a parameter, whose values come from the calls
+  const literals = (expression: string): string[] | null => {
+    const quoted = /^(['"])(.*)\1$/.exec(expression.trim())
+    if (quoted !== null) return [quoted[2] ?? '']
+    const name = /^[A-Za-z_]\w*$/.exec(expression.trim())?.[0]
+    if (name === undefined) return null
+    const isParameter = new RegExp(`\\bdef\\s+\\w+\\([^)]*\\b${name}\\b|\\blambda\\b[^:]*\\b${name}\\b|\\bfunction\\b[^(]*\\([^)]*\\b${name}\\b`).test(script)
+    const values = [...script.matchAll(new RegExp(`(?:^|[^\\w.])${name}\\s*=(?!=)\\s*([^\\n;]*)`, 'g'))].map(
+      match => /^(?:Path\()?(['"])([^'"]*)\1/.exec(match[1] ?? '')?.[2] ?? null,
+    )
+    return isParameter || values.length === 0 || values.includes(null) ? null : (values as string[])
+  }
+  // a target the script does not spell out is left to the effect check
+  return [...script.matchAll(WRITE_CALL)].flatMap(match => literals(match[1] ?? match[2] ?? match[3] ?? '') ?? [])
+}
+
+// The code files a Bash command writes, as far as its text tells: what Edit and Write would have done.
+// `dir` is the folder it starts in.
+export function bashCodeWrites(command: string, dir: string): string[] {
+  return [...new Set(shellWrites(command, dir, new Map(), 0))].filter(isCodeEdit)
+}
+
+function shellWrites(command: string, start: string, outer: ReadonlyMap<string, string>, depth: number): string[] {
+  let dir = start
+  const vars = new Map(outer)
+  const written: string[] = []
+  const at = (word: string) => pathOf(word, dir, vars)
+  const run = (name: string, rest: readonly string[], heredocs: readonly string[]): void => {
+    const operands = rest.filter(arg => !arg.startsWith('-'))
+    if (name in LAUNCHERS) {
+      const skip = LAUNCHERS[name] ?? 1
+      if (name === 'uvx' || name === 'npx' || name === 'bunx' || rest[0] === 'run') {
+        const program = rest.slice(skip - 1).filter(arg => !arg.startsWith('-'))
+        const at0 = rest.indexOf(program[0] ?? '')
+        if (at0 !== -1) run(program[0] ?? '', rest.slice(at0 + 1), heredocs)
+      }
+    } else if (name === 'cd') dir = at(operands[0] ?? '~')
+    else if (FILE_WRITERS.has(name)) written.push(...operands.map(at))
+    else if (IN_PLACE_EDITORS.has(name) && rest.some(arg => IN_PLACE.test(arg))) {
+      // the script: the first operand of sed without -e or -f, the value of perl's and ruby's -e
+      const values = new Set(rest.filter((_, i) => /^-[A-Za-z]*[eEf]$/.test(rest[i - 1] ?? '')))
+      const files = operands.filter(arg => !values.has(arg))
+      written.push(...(name === 'sed' && values.size === 0 ? files.slice(1) : files).map(at))
+    } else if (COPIERS.has(name)) {
+      const target = rest.findIndex(arg => arg === '-t' || arg === '--target-directory')
+      const isLinkHere = name === 'ln' && target === -1 && operands.length === 1
+      const dest = isLinkHere ? '.' : target === -1 ? (operands[operands.length - 1] ?? '') : (rest[target + 1] ?? '')
+      const sources = isLinkHere ? operands : target === -1 ? operands.slice(0, -1) : operands.filter(arg => arg !== dest)
+      // into a folder: the files land there under their own names
+      const isFolder = dest.endsWith('/') || !/\.\w+$/.test(dest)
+      const base = (source: string) => source.slice(source.lastIndexOf('/') + 1)
+      written.push(...(isFolder ? sources.map(source => at(`${dest.replace(/\/$/, '')}/${base(source)}`)) : [at(dest)]))
+      if (name === 'mv') written.push(...sources.map(at))
+    } else if (name in FORMATTERS) {
+      const writes = FORMATTERS[name]?.(rest) === true && !rest.some(arg => ['--check', '--diff', '--version'].includes(arg))
+      if (writes) written.push(...operands.filter(arg => !['format', 'check', 'run'].includes(arg)).map(at))
+    } else if (name === 'git') {
+      let repo = dir
+      let i = 0
+      while (i < rest.length && (rest[i] ?? '').startsWith('-')) {
+        if (rest[i] === '-C') repo = at(rest[i + 1] ?? '')
+        i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+      }
+      const verb = rest[i] ?? ''
+      const after = rest.slice(i + 1)
+      const named = after.filter(arg => !arg.startsWith('-'))
+      const readsOnly =
+        (verb === 'stash' && ['list', 'show'].includes(named[0] ?? '')) ||
+        (verb === 'reset' && after.includes('--soft')) ||
+        (verb === 'clean' && after.some(arg => arg === '-n' || arg === '--dry-run')) ||
+        ((verb === 'checkout' || verb === 'switch') && after.some(arg => /^-[bBc]$/.test(arg)) && named.length <= 1)
+      if (GIT_WRITES.has(verb) && !readsOnly) {
+        // the files named; a patch holds its own, which the effect check sees
+        const dash = after.indexOf('--')
+        const files = verb === 'apply' || verb === 'am' ? [] : dash === -1 ? named.filter(arg => SOURCE_FILE.test(arg)) : after.slice(dash + 1)
+        written.push(...files.map(file => pathOf(file, repo, vars)))
+      }
+    } else if (INTERPRETER.test(name)) {
+      if (rest[0] === '-m') {
+        run(rest[1] ?? '', rest.slice(2), heredocs)
+        return
+      }
+      const inline = rest.findIndex(arg => /^-[A-Za-z]{0,3}[ceE]$/.test(arg) || arg === '--eval')
+      const script = [...heredocs, inline === -1 ? '' : (rest[inline + 1] ?? '')].join('\n')
+      const file = inline === -1 && heredocs.length === 0 ? (operands[0] ?? '') : ''
+      if (file !== '') {
+        if (!TOOLING_SCRIPT.test(at(file))) written.push(...operands.slice(1).map(at))
+      } else written.push(...scriptWrites(script).map(at))
+    } else if ((SHELLS.has(name) || name === 'eval') && depth < 3) {
+      const flag = rest.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
+      const inner = name === 'eval' ? rest.join(' ') : flag !== -1 ? (rest[flag + 1] ?? '') : heredocs.join('\n')
+      written.push(...shellWrites(inner, dir, vars, depth + 1))
+    }
+  }
+  for (const { words, heredocs } of scanShell(command).commands) {
+    const args = programOf(words)
+    if (args.length === 0) {
+      for (const word of words) {
+        const assigned = /^([A-Za-z_]\w*)=(.*)$/.exec(word)
+        if (assigned !== null) vars.set(assigned[1] ?? '', at(assigned[2] ?? ''))
+      }
+      continue
+    }
+    words.forEach((word, i) => {
+      if (words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word)) written.push(at(word))
+    })
+    const [program = '', ...rest] = args
+    run(program.slice(program.lastIndexOf('/') + 1), rest, heredocs)
+  }
+  return written
+}
+
+// The folders a shell command works in, for the effect check: where it starts, every folder it moves to
+// or names with -C, and the folder of every path it names.
+export function commandDirs(command: string, start: string): string[] {
+  const dirs = new Set([start])
+  let dir = start
+  const vars = new Map<string, string>()
+  for (const { words } of scanShell(command).commands) {
+    const args = programOf(words)
+    for (const word of words) {
+      const assigned = /^([A-Za-z_]\w*)=(\/.*)$/.exec(word)
+      if (assigned !== null && args.length === 0) vars.set(assigned[1] ?? '', assigned[2] ?? '')
+    }
+    const [program = '', ...rest] = args
+    const targets = words.filter((_, i) => words[i - 1] === REDIRECT)
+    if (program === 'cd') dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
+    else {
+      rest.forEach((arg, i) => {
+        if (rest[i - 1] === '-C') dirs.add(pathOf(arg, dir, vars))
+      })
+      for (const arg of [...rest.filter((_, i) => rest[i - 1] !== '-C'), ...targets]) {
+        if (!arg.includes('/') || arg.includes('://') || arg.startsWith('-') || arg.startsWith('/dev/')) continue
+        // the path itself, a folder perhaps, and the folder it is in
+        const path = pathOf(arg, dir, vars).replace(/\/$/, '')
+        if (!path.startsWith('$')) dirs.add(path).add(path.slice(0, path.lastIndexOf('/')) || '/')
+      }
+    }
+    dirs.add(dir)
+  }
+  return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 16)
+}
+
+// The folders a command explicitly enters or targets: its cd and -C folders.
+export function enteredDirs(command: string, start: string): string[] {
+  const dirs = new Set<string>()
+  let dir = start
+  const vars = new Map<string, string>()
+  for (const { words } of scanShell(command).commands) {
+    const args = programOf(words)
+    for (const word of args.length === 0 ? words : []) {
+      const assigned = /^([A-Za-z_]\w*)=(\/.*)$/.exec(word)
+      if (assigned !== null) vars.set(assigned[1] ?? '', assigned[2] ?? '')
+    }
+    const [program = '', ...rest] = args
+    if (program === 'cd') {
+      dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
+      dirs.add(dir)
+    } else rest.forEach((arg, i) => rest[i - 1] === '-C' && dirs.add(pathOf(arg, dir, vars)))
+  }
+  return [...dirs].filter(folder => !folder.startsWith('$'))
+}
+
+// programs that read only, as a command line runs them (an awk or a find can write, so neither is one)
+const READERS = new Set(['cat', 'head', 'tail', 'less', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ls', 'wc', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'file', 'stat', 'readlink', 'realpath', 'basename', 'dirname', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'which', 'jq', 'sha1sum', 'sha256sum', 'md5sum', 'du', 'df', 'tree', 'cd'])
+const GIT_READS = new Set(['diff', 'log', 'show', 'status', 'rev-parse', 'ls-files', 'grep', 'blame', 'cat-file', 'rev-list', 'describe', 'shortlog', 'reflog', 'fetch', 'remote', 'branch', 'tag', 'merge-base', 'name-rev', 'for-each-ref', 'show-ref', 'ls-tree', 'whatchanged'])
+// the options that make a reader write a file or run a command, per reader
+const WRITING_OPTIONS: Record<string, RegExp> = {
+  sort: /^-[A-Za-z]*o|^--output/,
+  tree: /^-o$/,
+  less: /^-[A-Za-z]*[oO]/,
+  rg: /^--pre/,
+  git: /^--output|^-O|^--open-files-in-pager/,
+}
+
+// A command line that only reads: every program a reader, sed without -i, git only reading, and no
+// file written by the shell. The effect check skips the repositories such a line names.
+export function isReadOnlyCommand(command: string): boolean {
+  return scanShell(command).commands.every(({ words, heredocs }) => {
+    if (words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word))) return false
+    const [program = '', ...rest] = programOf(words)
+    const name = program.slice(program.lastIndexOf('/') + 1)
+    if (name === '' && heredocs.length === 0) return true
+    if (rest.some(arg => WRITING_OPTIONS[name]?.test(arg) === true)) return false
+    // a sed script with a w, W or e command writes or runs: any of those letters in a script counts; a
+    // script file is unknown
+    if (name === 'sed') {
+      if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f|^--fi/.test(arg))) return false
+      // a script after -e or --expression, as its own word or attached
+      const scripts = rest.flatMap((arg, i) =>
+        // a long option by any prefix of its name, as getopt takes it; a short cluster ends at its first e
+        /^(?:-[A-Za-z]*?e|--e[a-z]*)$/.test(rest[i - 1] ?? '')
+          ? [arg]
+          : (/^--e[a-z]*=(.*)$|^-[A-Za-z]*?e(.+)$/.exec(arg) ?? []).slice(1).filter((part): part is string => part !== undefined),
+      )
+      const operands = rest.filter((arg, i) => !arg.startsWith('-') && !/^(?:-l|--line-length)$/.test(rest[i - 1] ?? ''))
+      return !(scripts.length > 0 ? scripts : operands.slice(0, 1)).some(arg => /[wWe]/.test(arg))
+    }
+    // uniq IN OUT writes OUT
+    if (name === 'uniq') return rest.filter(arg => !arg.startsWith('-')).length < 2
+    if (name === 'git') {
+      let i = 0
+      while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+      return GIT_READS.has(rest[i] ?? '')
+    }
+    return READERS.has(name)
+  })
+}
+
+// a repository whose code the gates watch: not the tooling's
+export function isCodeRepo(top: string): boolean {
+  return isWorktreeCode(`${top}/`) || !TOOLING_PATH.test(`${top}/`)
+}
+
+// The code files a repository changed since its base (`git diff --no-renames --ignore-submodules=all
+// --name-status -z <base>`, two fields an entry; untracked from `git ls-files -z --others`), each with
+// whether it still exists; no doc, tooling file or nested repository.
+export function changedCodeFiles(top: string, nameStatus: string, untracked: string): { path: string; exists: boolean }[] {
+  const fields = nameStatus.split('\0')
+  const entries: { path: string; exists: boolean }[] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    entries.push({ path: fields[i + 1] ?? '', exists: (fields[i] ?? '') !== 'D' })
+  }
+  for (const path of untracked.split('\0')) if (path !== '') entries.push({ path, exists: true })
+  return entries
+    .filter(entry => entry.path !== '' && !entry.path.endsWith('/') && isCodeEdit(`${top}/${entry.path}`) && !isDocPath(`${top}/${entry.path}`))
+    .sort((a, b) => a.path.localeCompare(b.path))
+}
+
+// a repository's code state: each changed code file with the hash of what it holds now
+export function codeState(files: readonly { path: string; exists: boolean }[], hashes: readonly string[]): string {
+  let next = 0
+  return files.map(file => `${file.path}:${file.exists ? (hashes[next++] ?? '') : 'gone'}`).join('\n')
 }
 
 // the pull request a gh pr create printed, '' when none

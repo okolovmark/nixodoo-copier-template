@@ -16,6 +16,11 @@ import {
   addTasks,
   addressOf,
   askedNote,
+  bashCodeWrites,
+  changedCodeFiles,
+  codeState,
+  commandDirs,
+  enteredDirs,
   blockLine,
   bump,
   carriesDevelopment,
@@ -41,6 +46,9 @@ import {
   isAwayGrillAnswer,
   isChildArgs,
   isCodeEdit,
+  isCodeRepo,
+  isReadOnlyCommand,
+  isWorktreeCode,
   isDocPath,
   isHandedOff,
   isKbKey,
@@ -114,6 +122,81 @@ async function projectDir($: EngineInterface): Promise<string> {
   return (project = root)
 }
 
+// git without the optional index lock, which a parallel git write in the same repository would hit
+const GIT = ['git', '--no-optional-locks', '-C']
+let home: string | null = null
+
+// The code repository a folder is in, its top; null where the folder is none's or the tooling's. A
+// folder no repository holds yet is asked again next time: it may be made.
+const tops = new Map<string, string>()
+async function codeRepoOf($: EngineInterface, folder: string): Promise<string | null> {
+  if (folder === '~' || folder.startsWith('~/')) {
+    home ??= (await $.process.run(['printenv', 'HOME'], { timeoutMs: 5000 })).stdout.trim() || null
+    if (home === null) return null
+    folder = `${home}${folder.slice(1)}`
+  }
+  const known = tops.get(folder)
+  if (known !== undefined) return known === '' ? null : known
+  const run = await $.process.run([...GIT, folder, 'rev-parse', '--show-toplevel'], { timeoutMs: 5000 })
+  if (run.exitCode !== 0) {
+    // a folder that exists outside any repository stays there; one not made yet is asked again
+    if (run.stderr.includes('not a git repository')) tops.set(folder, '')
+    return null
+  }
+  const top = run.stdout.trim()
+  tops.set(folder, isCodeRepo(top) ? top : '')
+  return isCodeRepo(top) ? top : null
+}
+
+// the commit a repository's code state is measured from: its HEAD when the gates first saw it, so a
+// commit of the code changes nothing
+async function baseOf($: EngineInterface, top: string): Promise<string | null> {
+  const head = await $.process.run([...GIT, top, 'rev-parse', 'HEAD'], { timeoutMs: 5000 })
+  // a repository with no commit yet: the empty tree
+  return head.exitCode === 0 ? head.stdout.trim() : '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+}
+
+// a repository's code state now against its base, null when git cannot tell
+async function codeStateOf($: EngineInterface, top: string, base: string): Promise<string | null> {
+  const diff = await $.process.run([...GIT, top, 'diff', '--no-renames', '--ignore-submodules=all', '--name-status', '-z', base], {
+    timeoutMs: 10_000,
+  })
+  const others = await $.process.run([...GIT, top, 'ls-files', '-z', '--others', '--exclude-standard'], { timeoutMs: 10_000 })
+  if (diff.exitCode !== 0 || others.exitCode !== 0) return null
+  const files = changedCodeFiles(top, diff.stdout, others.stdout)
+  const present = files.filter(file => file.exists).map(file => file.path)
+  if (present.length === 0) return codeState(files, [])
+  const hashes = await $.process.run([...GIT, top, 'hash-object', '--', ...present], { timeoutMs: 10_000 })
+  return hashes.exitCode === 0 ? codeState(files, hashes.stdout.split('\n')) : null
+}
+
+async function codeStatesOf($: EngineInterface, bases: Record<string, string>): Promise<Record<string, string>> {
+  const states: Record<string, string> = {}
+  for (const [top, base] of Object.entries(bases)) {
+    const state = await codeStateOf($, top, base)
+    if (state !== null) states[top] = state
+  }
+  return states
+}
+
+// The bases of the repositories given, those the run has kept and the new ones from their HEAD now.
+async function basesOf($: EngineInterface, current: Run, repos: readonly string[]): Promise<Record<string, string>> {
+  const bases: Record<string, string> = {}
+  for (const top of repos) {
+    const base = current.codeBases?.[top] ?? (await baseOf($, top))
+    if (base !== null) bases[top] = base
+  }
+  return bases
+}
+
+// A code change seen in the repositories' state: it voids the QC pass, as an edit does, and one made
+// while the dev gates are closed is kept as a block.
+function withCodeChange(run: Run, at: number): Run {
+  const [next, seq] = bump(withDevelopedTask(run))
+  const changed = { ...next, lastChange: seq }
+  return closedForDev(run).length > 0 ? withBlock(changed, 'code changed through the shell while the gates were closed', at) : changed
+}
+
 // A judge prompt that is the template names an env of this project, that env's own URL (as wt-start
 // prints it from the database and port it recorded) and modules of that env's farm.
 async function judgeEnvProblem($: EngineInterface, prompt: string): Promise<string> {
@@ -158,9 +241,19 @@ async function save($: EngineInterface, next: Run | null): Promise<void> {
   await $.store.set(`run:${await $.session.id()}`, next)
 }
 
+// applied to the run as it is when the change lands: two calls at once lose neither
 async function change($: EngineInterface, apply: (current: Run) => Run): Promise<void> {
-  const current = await read($, run)
-  if (isActive(current)) await save($, apply(current))
+  await changeAny($, current => (isActive(current) ? apply(current) : current))
+}
+
+// the same for the session's run whatever its state, ended or handed off included
+async function changeAny($: EngineInterface, apply: (current: Run) => Run): Promise<void> {
+  let changed: Run | null = null
+  await update($, run, current => {
+    changed = current === null ? null : apply(current)
+    return changed
+  })
+  if (changed !== null) await $.store.set(`run:${await $.session.id()}`, changed)
 }
 
 // A run for another task is a new run with its gates closed again: an earlier run left open (stopped
@@ -303,12 +396,20 @@ async function gatedStep(
     if (typeof taken === 'string' && !isOpen(fresh.grill)) asked = askedNote(answer)
   }
   if (typeof taken === 'string') {
-    const latest = await read($, run)
-    if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+    const at = await $.clock.now()
+    await change($, r => withBlock(r, what, at))
     return { result: asked === '' ? taken : `${taken} ${asked}` }
   }
-  await save($, taken)
-  return { result: describe(taken) }
+  // the step taken again on the run as it lands, so a change made meanwhile stays
+  const now = await $.clock.now()
+  let landed: Run | string | null = null
+  await change($, r => {
+    landed = take(r, now)
+    return typeof landed === 'string' ? withBlock(r, what, now) : landed
+  })
+  const result: Run | string | null = landed
+  if (result === null) return { result: describe(await read($, run)) }
+  return { result: typeof result === 'string' ? result : describe(result) }
 }
 
 // how a run that is over ended: Phase 7 ends it, and so do the mother's hand-off and the person's
@@ -504,10 +605,16 @@ export const register: Register = on => {
     const current = await read($, run)
     if (!isActive(current)) return { result: describe(current) }
     const summary = typeof input.summary === 'string' ? input.summary.slice(0, 300) : ''
-    const recorded = recordVerdict(current, String(input.verdict), summary, await $.clock.now())
-    if (typeof recorded === 'string') return { result: recorded }
-    await save($, recorded)
-    return { result: describe(recorded) }
+    const now = await $.clock.now()
+    // recorded on the run as it lands, so a change made meanwhile stays
+    let recorded: Run | string | null = null
+    await change($, r => {
+      recorded = recordVerdict(r, String(input.verdict), summary, now)
+      return typeof recorded === 'string' ? r : recorded
+    })
+    const result: Run | string | null = recorded
+    if (result === null) return { result: describe(await read($, run)) }
+    return { result: typeof result === 'string' ? result : describe(result) }
   })
 
   on('tool.call', { tool: 'mcp__pipeline-gates__gates' }, async $ => ({ result: describe(await read($, run)) }))
@@ -560,14 +667,14 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     if (tool === 'Skill' && input.skill === 'pipeline') await startPipeline($, String(input.args ?? ''))
 
-    const current = await read($, run)
+    let current = await read($, run)
     let judgeSpawn = 0
     let judgeRun = 0
     const agentId = (e as { agentId?: string }).agentId
     const caller = agentId === undefined ? '' : await agentType($, agentId)
     const refuse = async (what: string, deny: string) => {
-      const latest = await read($, run)
-      if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+      const at = await $.clock.now()
+      await change($, r => withBlock(r, what, at))
       $.ui.toast(`pipeline-gates: ${what} blocked`)
       return { deny }
     }
@@ -575,9 +682,9 @@ export const register: Register = on => {
     // the holdout store: only the judge and the scenario-writer reach it, in a run or not; every
     // other attempt is refused and kept on the session's run, ended or handed off included
     if (namesHoldout(tool, input) && !mayReachHoldout(caller)) {
-      const latest = await read($, run)
       const who = caller === '' ? 'the session' : `a ${caller} agent`
-      if (latest !== null) await save($, withHoldoutRefusal(latest, `${tool} by ${who}`, await $.clock.now()))
+      const at = await $.clock.now()
+      await changeAny($, r => withHoldoutRefusal(r, `${tool} by ${who}`, at))
       $.ui.toast('pipeline-gates: a call naming the holdout store blocked')
       return { deny: holdoutRefusal(tool) }
     }
@@ -601,13 +708,12 @@ export const register: Register = on => {
       const prompt = typeof input.prompt === 'string' ? input.prompt : ''
       const problem = judgePromptProblem(prompt, current) || (await judgeEnvProblem($, prompt))
       if (problem !== '') return refuse('a judge spawn off the template', judgePromptRefusal(problem))
-      const latest = await read($, run)
-      if (isActive(latest)) {
-        const [marked, seq] = markJudgeSpawn(latest)
-        await save($, marked)
+      await change($, r => {
+        const [marked, seq] = markJudgeSpawn(r)
         judgeSpawn = seq
-        judgeRun = latest.startedAt
-      }
+        judgeRun = r.startedAt
+        return marked
+      })
     }
     if (tool === 'Agent' && input.subagent_type === SCENARIO_WRITER) {
       const problem = writerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
@@ -621,20 +727,66 @@ export const register: Register = on => {
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     const isPr = command !== '' && isPrCreate(command)
     const isDev = tool === 'Agent' && input.subagent_type === 'dev'
-    const isWorktreeEdit = path !== null && isCodeEdit(path)
+    // code a shell command writes counts as an edit of it; a subagent's shell starts at the root each call,
+    // the session's where its last cd left it
+    const shell = (tool === 'Bash' || tool === 'Monitor') && typeof input.command === 'string' ? input.command : ''
+    const start = shell === '' ? '' : agentId === undefined ? await $.session.cwd() : await $.session.root()
+    const bashWrites = shell === '' ? [] : bashCodeWrites(shell, start)
+    // What the shell changes in code, seen in the repositories' state: the run's own (those it changed)
+    // and the ones a command that writes names, before and after it runs.
+    let bases: Record<string, string> = {}
+    let before: Record<string, string> = {}
+    if (shell !== '' && isActive(current)) {
+      const own = Object.keys(current.codeStates ?? {})
+      const named = isReadOnlyCommand(shell) ? [] : await Promise.all(commandDirs(shell, start).map(dir => codeRepoOf($, dir)))
+      bases = await basesOf($, current, [...new Set([...own, ...named.filter((top): top is string => top !== null)])])
+      before = await codeStatesOf($, bases)
+      // a change to the run's own code since the gates last looked (a write in the background) counts
+      // before the gates decide on this call
+      const isNew = Object.keys(bases).some(top => current?.codeBases?.[top] === undefined)
+      const isMoved = (r: Run) => own.some(top => before[top] !== undefined && (r.codeStates ?? {})[top] !== before[top])
+      if (isNew || isMoved(current)) {
+        const at = await $.clock.now()
+        let moved = false
+        await change($, r => {
+          const seen = { ...r, codeBases: { ...bases, ...(r.codeBases ?? {}) } }
+          moved = isMoved(r)
+          if (!moved) return seen
+          const states = { ...(seen.codeStates ?? {}) }
+          for (const top of own) if (before[top] !== undefined) states[top] = before[top] ?? ''
+          return withCodeChange({ ...seen, codeStates: states }, at)
+        })
+        current = await read($, run)
+        if (moved) $.ui.toast('pipeline-gates: code changed since the gates last looked')
+        // a parallel call saw a repository first: its base is the one kept
+        for (const top of Object.keys(bases)) {
+          const kept = current?.codeBases?.[top]
+          if (kept !== undefined && kept !== bases[top]) {
+            bases[top] = kept
+            const state = await codeStateOf($, top, kept)
+            if (state === null) delete before[top]
+            else before[top] = state
+          }
+        }
+      }
+    }
+    const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
+    const isWorktreeEdit = editedPath !== null
+    const editing = path !== null && isCodeEdit(path) ? `editing ${path}` : `editing ${editedPath} through Bash`
     // a session that handed its run off develops nothing more: its children do
     if (isHandedOff(current) && (isDev || isWorktreeEdit || isPr)) {
-      const what = isDev ? 'spawning the dev agent' : isPr ? 'gh pr create' : `editing ${path}`
+      const what = isDev ? 'spawning the dev agent' : isPr ? 'gh pr create' : editing
       $.ui.toast(`pipeline-gates: ${what} blocked`)
       return { deny: handedOffRefusal(what) }
     }
     if (isActive(current)) {
       if ((isDev || isWorktreeEdit) && closedForDev(current).length > 0) {
-        const what = isDev ? 'spawning the dev agent' : `editing ${path}`
+        const what = isDev ? 'spawning the dev agent' : editing
         const answer = mayAskGrill(current) ? await waitForGrill($, current, what) : null
         const latest = await read($, run)
         if (isActive(latest) && closedForDev(latest).length > 0) {
-          await save($, withBlock(latest, what, await $.clock.now()))
+          const at = await $.clock.now()
+          await change($, r => withBlock(r, what, at))
           $.ui.toast(`pipeline-gates: ${what} blocked`)
           return { deny: devRefusal(latest, what, answer === null || isOpen(latest.grill) ? '' : askedNote(answer)) }
         }
@@ -642,13 +794,15 @@ export const register: Register = on => {
       // a fix round: a fresh dev agent, and no more than the rounds the person allows
       if (isNewRound(current) && closedForDev(current).length === 0) {
         if (tool === 'SendMessage' && (await addresseeType($, input.to)) === 'dev') {
-          await save($, withBlock(current, 'a fix round sent into an old dev agent', await $.clock.now()))
+          const at = await $.clock.now()
+          await change($, r => withBlock(r, 'a fix round sent into an old dev agent', at))
           $.ui.toast('pipeline-gates: fix round into an old dev agent blocked')
           return { deny: RESUME_REFUSAL }
         }
         if (isDev) {
           if (roundsLeft(current) <= 0) {
-            await save($, withBlock(current, `fix round ${(current.fixRounds ?? 0) + 1}`, await $.clock.now()))
+            const at = await $.clock.now()
+            await change($, r => withBlock(r, `fix round ${(r.fixRounds ?? 0) + 1}`, at))
             $.ui.toast('pipeline-gates: fix round blocked, the user decides')
             return { deny: roundsRefusal(current) }
           }
@@ -656,7 +810,8 @@ export const register: Register = on => {
         }
       }
       if (isPr && !qcHolds(current)) {
-        await save($, withBlock(current, 'gh pr create', await $.clock.now()))
+        const at = await $.clock.now()
+        await change($, r => withBlock(r, 'gh pr create', at))
         $.ui.toast('pipeline-gates: gh pr create blocked')
         return { deny: prRefusal(current) }
       }
@@ -670,9 +825,48 @@ export const register: Register = on => {
       // into the run the spawn was marked in only: another run started meanwhile joins none of it
       await change($, r => (r.startedAt === judgeRun ? bindJudgeSpawn(r, agentId, judgeSpawn) : r))
     }
+    // a command that failed may have written too; one refused ran nothing
+    if (Object.keys(before).length > 0 && ran.deny === undefined && isActive(await read($, run))) {
+      const after = await codeStatesOf($, bases)
+      // a state git could not take on either side tells nothing
+      const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
+      const at = await $.clock.now()
+      // a command left running in the background writes after this look: the session worktrees it names
+      // and the folders it enters (not the one it starts in) become the run's, so the next call compares them
+      const isLeftRunning = tool === 'Monitor' || input.run_in_background === true
+      const startTop = isLeftRunning ? await codeRepoOf($, start) : null
+      const entered = isLeftRunning ? await Promise.all(enteredDirs(shell, start).map(dir => codeRepoOf($, dir))) : []
+      const kept = new Set([...entered.filter(top => top !== startTop), ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
+      const isBackground = (top: string) => isLeftRunning && kept.has(top)
+      await change($, r => {
+        const states = { ...(r.codeStates ?? {}) }
+        for (const top of Object.keys(after)) {
+          if (top in before && (top in states || isBackground(top) || changedTops.includes(top))) states[top] = after[top] ?? ''
+        }
+        const seen = { ...r, codeStates: states }
+        // the documenter's own docstrings change no code the gates weigh
+        return changedTops.length === 0 || caller === 'documenter' ? seen : withCodeChange(seen, at)
+      })
+      if (changedTops.length > 0 && caller !== 'documenter') $.ui.toast('pipeline-gates: code changed through the shell')
+    }
     if (!isActive(await read($, run)) || ran.deny !== undefined || ran.isError === true) return ran
 
-    if (path !== null && isCodeEdit(path) && !isDocPath(path)) {
+    // an edit's repository: its new state is the one the gates know
+    if (path !== null && isCodeEdit(path)) {
+      const top = await codeRepoOf($, path.slice(0, path.lastIndexOf('/')) || '/')
+      const latest = await read($, run)
+      if (top !== null && isActive(latest)) {
+        const edited = await basesOf($, latest, [top])
+        const states = await codeStatesOf($, edited)
+        await change($, r => ({
+          ...r,
+          codeBases: { ...edited, ...(r.codeBases ?? {}) },
+          codeStates: { ...(r.codeStates ?? {}), ...states },
+        }))
+      }
+    }
+    const changed = (path === null ? [] : [path]).filter(file => isCodeEdit(file) && !isDocPath(file))
+    if (changed.length > 0) {
       if (caller !== 'documenter') {
         await change($, r => {
           const [next2, seq] = bump(withDevelopedTask(r))
