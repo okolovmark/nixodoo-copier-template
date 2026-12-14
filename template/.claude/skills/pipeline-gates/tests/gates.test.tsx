@@ -352,9 +352,10 @@ describe('rules', () => {
       `${WT}/n/z.py`,
       `${WT}/n`,
     ])
-    expect(enteredDirs(`D=/home/u/addons-wt/20.0-x; cd $D && ruff format m; git -C ${WT} status`, '/p')).toEqual([
+    expect(enteredDirs(`D=/home/u/addons-wt/20.0-x; cd $D && ruff format m; git -C ${WT} status; E=${WT}/m; git -C $E diff`, '/p')).toEqual([
       '/home/u/addons-wt/20.0-x',
       WT,
+      `${WT}/m`,
     ])
     expect(isCodeRepo(WT)).toBe(true)
     expect(isCodeRepo('/home/u/addons-wt/20.0-x')).toBe(true)
@@ -394,7 +395,10 @@ describe('rules', () => {
       "sed -n '1w out.py' a.py",
       "sed 's/a/b/e' a.py",
       "sed --expression 's/a/b/' --expression '1w w.py' in.txt",
-      'sed -f fix.sed a.py',
+      'sed -f fix.sd a.py',
+      "sed -e's/a/b/w out.py' a.py",
+      "sed -n -e '1p' -e'1w o.py' a.py",
+      'sed -fa.sd x.py',
       "sed -l 80 's/a/b/w out.py' a.py",
       'sort -uo out.py in.py',
       'git diff --output=x.py',
@@ -1213,7 +1217,7 @@ test("a command left in the background makes the session worktrees it names and 
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
 })
 
-test('a folder outside any repository is asked once, and a staged nested repository leaves the code state readable', async ($, on) => {
+test('a folder outside any repository is asked once', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
@@ -1222,12 +1226,16 @@ test('a folder outside any repository is asked once, and a staged nested reposit
   await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/a.py' })
   await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/b.py' })
   expect(gitCalls.filter(call => call === 'rev-parse /tmp/s')).toHaveLength(1)
-  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
+})
+
+test('a staged nested repository leaves the code state readable: a write next to it is seen', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
   await $.tool.call({ tool: 'Bash', command: `cd ${WT} && git add -A # nests ${WT}` })
-  gitCalls = []
-  await $.tool.call({ tool: 'Bash', command: `cd ${WT} && ruff format m` })
-  expect(gitCalls.filter(call => call.startsWith('hash-object'))).not.toHaveLength(0)
+  expect((await $.tool.call({ tool: 'Bash', command: `cd ${WT} && python3 fix_all.py # changes ${WT}/m/a.py` })).deny).toBeUndefined()
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ text: 'code changed through the shell while the gates were closed' })).toBeDefined()
   await pane.unmount()
 })
 

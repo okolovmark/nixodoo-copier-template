@@ -812,9 +812,9 @@ export const register: Register = on => {
       // a command left running in the background writes after this look: the session worktrees it names
       // and the folders it enters (not the one it starts in) become the run's, so the next call compares them
       const isLeftRunning = tool === 'Monitor' || input.run_in_background === true
-      const home = isLeftRunning ? await codeRepoOf($, start) : null
+      const startTop = isLeftRunning ? await codeRepoOf($, start) : null
       const entered = isLeftRunning ? await Promise.all(enteredDirs(shell, start).map(dir => codeRepoOf($, dir))) : []
-      const kept = new Set([...entered.filter(top => top !== home), ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
+      const kept = new Set([...entered.filter(top => top !== startTop), ...Object.keys(after).filter(top => isWorktreeCode(`${top}/`))])
       const isBackground = (top: string) => isLeftRunning && kept.has(top)
       await change($, r => {
         const states = { ...(r.codeStates ?? {}) }
