@@ -396,12 +396,20 @@ async function gatedStep(
     if (typeof taken === 'string' && !isOpen(fresh.grill)) asked = askedNote(answer)
   }
   if (typeof taken === 'string') {
-    const latest = await read($, run)
-    if (isActive(latest)) await save($, withBlock(latest, what, await $.clock.now()))
+    const at = await $.clock.now()
+    await change($, r => withBlock(r, what, at))
     return { result: asked === '' ? taken : `${taken} ${asked}` }
   }
-  await save($, taken)
-  return { result: describe(taken) }
+  // the step taken again on the run as it lands, so a change made meanwhile stays
+  const now = await $.clock.now()
+  let landed: Run | string | null = null
+  await change($, r => {
+    landed = take(r, now)
+    return typeof landed === 'string' ? withBlock(r, what, now) : landed
+  })
+  const result: Run | string | null = landed
+  if (result === null) return { result: describe(await read($, run)) }
+  return { result: typeof result === 'string' ? result : describe(result) }
 }
 
 // how a run that is over ended: Phase 7 ends it, and so do the mother's hand-off and the person's
@@ -597,10 +605,16 @@ export const register: Register = on => {
     const current = await read($, run)
     if (!isActive(current)) return { result: describe(current) }
     const summary = typeof input.summary === 'string' ? input.summary.slice(0, 300) : ''
-    const recorded = recordVerdict(current, String(input.verdict), summary, await $.clock.now())
-    if (typeof recorded === 'string') return { result: recorded }
-    await save($, recorded)
-    return { result: describe(recorded) }
+    const now = await $.clock.now()
+    // recorded on the run as it lands, so a change made meanwhile stays
+    let recorded: Run | string | null = null
+    await change($, r => {
+      recorded = recordVerdict(r, String(input.verdict), summary, now)
+      return typeof recorded === 'string' ? r : recorded
+    })
+    const result: Run | string | null = recorded
+    if (result === null) return { result: describe(await read($, run)) }
+    return { result: typeof result === 'string' ? result : describe(result) }
   })
 
   on('tool.call', { tool: 'mcp__pipeline-gates__gates' }, async $ => ({ result: describe(await read($, run)) }))

@@ -1245,6 +1245,17 @@ test('two calls refused at once both keep their block: the run is updated as it 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await pane.findAll({ type: 'Text', text: /  gh pr create$/ })).toHaveLength(2)
   await pane.unmount()
+  // a phase and a QC verdict land on the run as it is too
+  const [phase] = await Promise.all([
+    $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 3, task: `${K}-9` }),
+    $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' }),
+    $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'blocking', summary: 'a finding' }),
+  ])
+  expect(String(phase.result)).toContain('phase 3')
+  const after = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await after.findAll({ type: 'Text', text: /  gh pr create$/ })).toHaveLength(3)
+  await after.unmount()
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('QC verdict: blocking: a finding')
 })
 
 test('a staged nested repository leaves the code state readable: a write next to it is seen', async ($, on) => {
