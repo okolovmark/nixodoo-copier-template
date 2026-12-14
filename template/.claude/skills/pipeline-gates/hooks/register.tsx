@@ -128,14 +128,19 @@ let home: string | null = null
 // folder no repository holds yet is asked again next time: it may be made.
 const tops = new Map<string, string>()
 async function codeRepoOf($: EngineInterface, folder: string): Promise<string | null> {
-  if (folder.startsWith('~')) {
-    home ??= (await $.process.run(['printenv', 'HOME'], { timeoutMs: 5000 })).stdout.trim()
+  if (folder === '~' || folder.startsWith('~/')) {
+    home ??= (await $.process.run(['printenv', 'HOME'], { timeoutMs: 5000 })).stdout.trim() || null
+    if (home === null) return null
     folder = `${home}${folder.slice(1)}`
   }
   const known = tops.get(folder)
   if (known !== undefined) return known === '' ? null : known
   const run = await $.process.run([...GIT, folder, 'rev-parse', '--show-toplevel'], { timeoutMs: 5000 })
-  if (run.exitCode !== 0) return null
+  if (run.exitCode !== 0) {
+    // a folder that exists outside any repository stays there; one not made yet is asked again
+    if (run.stderr.includes('not a git repository')) tops.set(folder, '')
+    return null
+  }
   const top = run.stdout.trim()
   tops.set(folder, isCodeRepo(top) ? top : '')
   return isCodeRepo(top) ? top : null
@@ -716,19 +721,31 @@ export const register: Register = on => {
       before = await codeStatesOf($, bases)
       // a change to the run's own code since the gates last looked (a write in the background) counts
       // before the gates decide on this call
-      const known = current.codeStates ?? {}
-      const moved = own.filter(top => before[top] !== undefined && known[top] !== before[top])
-      const at = await $.clock.now()
-      await change($, r => {
-        const seen = { ...r, codeBases: { ...bases, ...(r.codeBases ?? {}) } }
-        if (moved.length === 0) return seen
-        const states = { ...(seen.codeStates ?? {}) }
-        for (const top of moved) states[top] = before[top] ?? ''
-        return withCodeChange({ ...seen, codeStates: states }, at)
-      })
-      if (moved.length > 0) {
-        $.ui.toast('pipeline-gates: code changed in the background')
+      const isNew = Object.keys(bases).some(top => current?.codeBases?.[top] === undefined)
+      const isMoved = (r: Run) => own.some(top => before[top] !== undefined && (r.codeStates ?? {})[top] !== before[top])
+      if (isNew || isMoved(current)) {
+        const at = await $.clock.now()
+        let moved = false
+        await change($, r => {
+          const seen = { ...r, codeBases: { ...bases, ...(r.codeBases ?? {}) } }
+          moved = isMoved(r)
+          if (!moved) return seen
+          const states = { ...(seen.codeStates ?? {}) }
+          for (const top of own) if (before[top] !== undefined) states[top] = before[top] ?? ''
+          return withCodeChange({ ...seen, codeStates: states }, at)
+        })
         current = await read($, run)
+        if (moved) $.ui.toast('pipeline-gates: code changed in the background')
+        // a parallel call saw a repository first: its base is the one kept
+        for (const top of Object.keys(bases)) {
+          const kept = current?.codeBases?.[top]
+          if (kept !== undefined && kept !== bases[top]) {
+            bases[top] = kept
+            const state = await codeStateOf($, top, kept)
+            if (state === null) delete before[top]
+            else before[top] = state
+          }
+        }
       }
     }
     const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
@@ -788,9 +805,14 @@ export const register: Register = on => {
       // a state git could not take on either side tells nothing
       const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
       const at = await $.clock.now()
+      // a command left running in the background writes after this look: its repositories become the
+      // run's, so the next call compares them
+      const isBackground = tool === 'Monitor' || input.run_in_background === true
       await change($, r => {
         const states = { ...(r.codeStates ?? {}) }
-        for (const top of Object.keys(after)) if (top in states || changedTops.includes(top)) states[top] = after[top] ?? ''
+        for (const top of Object.keys(after)) {
+          if (top in before && (top in states || isBackground || changedTops.includes(top))) states[top] = after[top] ?? ''
+        }
         const seen = { ...r, codeStates: states }
         // the documenter's own docstrings change no code the gates weigh
         return changedTops.length === 0 || caller === 'documenter' ? seen : withCodeChange(seen, at)

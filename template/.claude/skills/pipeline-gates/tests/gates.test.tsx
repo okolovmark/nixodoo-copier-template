@@ -73,7 +73,7 @@ let sessionCwd = '/p'
 // (null while uncommitted), and each repository's HEAD as a count. A command's `# changes <path>` and an
 // edit change a file, `# commits <repo>` commits a repository's changes, `# breaks <repo>` and
 // `# mends <repo>` make git fail there and work again, as running them would.
-let gitFiles: Record<string, { content: number; commit: number | null }> = {}
+let gitFiles: Record<string, { content: number; commit: number | null; isTracked: boolean }> = {}
 let gitHeads: Record<string, number> = {}
 let gitBroken = new Set<string>()
 let gitWrites = 0
@@ -88,22 +88,28 @@ function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string } 
   if (verb === 'rev-parse') return { exitCode: 0, stdout: argv[5] === 'HEAD' ? `${top}@${gitHeads[top] ?? 0}\n` : `${top}\n` }
   if (gitBroken.has(top)) return { exitCode: 128, stdout: '' }
   const files = Object.entries(gitFiles).filter(([file]) => repoOf(file) === top)
+  // as real git: a tracked file changed since the base in the diff, a file never committed untracked
   if (verb === 'diff') {
     const base = Number((argv[argv.length - 1] ?? '').split('@')[1] ?? 0)
-    const changed = files.filter(([, file]) => file.commit === null || file.commit > base)
+    const changed = files.filter(([, file]) => file.isTracked && (file.commit === null || file.commit > base))
     return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') }
   }
-  if (verb === 'ls-files') return { exitCode: 0, stdout: '' }
+  if (verb === 'ls-files') return { exitCode: 0, stdout: files.filter(([, file]) => !file.isTracked).map(([file]) => `${file.slice(top.length + 1)}\0`).join('') }
   if (verb === 'hash-object') return { exitCode: 0, stdout: argv.slice(6).map(rel => `h${gitFiles[`${top}/${rel}`]?.content ?? ''}`).join('\n') }
   return { exitCode: 1, stdout: '' }
 }
 function gitWrite(path: string): void {
-  gitFiles[path] = { content: ++gitWrites, commit: null }
+  gitFiles[path] = { content: ++gitWrites, commit: null, isTracked: gitFiles[path]?.isTracked === true }
 }
 function gitCommit(top: string): void {
   const head = (gitHeads[top] ?? 0) + 1
   gitHeads[top] = head
-  for (const [path, file] of Object.entries(gitFiles)) if (repoOf(path) === top && file.commit === null) file.commit = head
+  for (const [path, file] of Object.entries(gitFiles)) {
+    if (repoOf(path) === top && file.commit === null) {
+      file.commit = head
+      file.isTracked = true
+    }
+  }
 }
 const GREEN = 'INFO odoo.tests.result: 0 failed, 0 error(s) of 14 tests when loading database'
 const PANE = {
@@ -320,6 +326,7 @@ describe('rules', () => {
       `git -C ${addons} apply --recount /tmp/s/fix.diff`,
       `find ${WT} -name '*.pyc' -delete; cd ${addons} && grep -l x m | xargs sed -i s/a/b/`,
       `git -C ${WT} diff --name-only | xargs ruff format --check`,
+      `git -C ${WT} rebase origin/16.0; git -C ${WT} checkout 16.0`,
     ]) {
       expect(writes(command)).toEqual([])
     }
@@ -341,6 +348,7 @@ describe('rules', () => {
     expect(isCodeRepo('/tmp/claude-1/s')).toBe(false)
     const nameStatus = 'M\0m/models/a.py\0A\0m/readme/USAGE.rst\0D\0m/views/v.xml\0'
     const files = changedCodeFiles('/home/u/addons-wt/20.0-x', nameStatus, 'm/b.py\0notes.txt\0')
+    expect(changedCodeFiles(WT, '', 'nest/\0m/x.py\0')).toEqual([{ path: 'm/x.py', exists: true }])
     expect(files).toEqual([
       { path: 'm/b.py', exists: true },
       { path: 'm/models/a.py', exists: true },
@@ -351,7 +359,20 @@ describe('rules', () => {
     for (const command of [`grep -rn x ${WT}/m | head`, `git -C ${WT} diff --name-only`, `sed -n 1,5p ${WT}/a.py`, 'cat a.py > /dev/null']) {
       expect(isReadOnlyCommand(command)).toBe(true)
     }
-    for (const command of [`sed -i s/a/b/ ${WT}/a.py`, `git -C ${WT} commit -m x`, `echo x > ${WT}/a.py`, 'ruff check m', 'awk 1 a.py']) {
+    for (const command of [
+      `sed -i s/a/b/ ${WT}/a.py`,
+      `git -C ${WT} commit -m x`,
+      `echo x > ${WT}/a.py`,
+      'ruff check m',
+      'awk 1 a.py',
+      `sort -o ${WT}/a.py b`,
+      'uniq a.txt b.py',
+      "sed -n 'w out.py' a.py",
+      's() { :; }; sed s/a/b/w\\ out.py a.py',
+      'git diff --output=x.py',
+      'git config --file x.cfg a.b c',
+      'rg --pre cat x',
+    ]) {
       expect(isReadOnlyCommand(command)).toBe(false)
     }
   })
@@ -1092,10 +1113,24 @@ test("code a shell command changes voids the pass, whatever its text says; reads
   gitWrite('/home/u/addons-wt/20.0-x/m/z.py')
   await $.tool.call({ tool: 'Bash', command: 'python3 /tmp/s/probe.py' })
   expect(await prRefusal()).toBeUndefined()
-  // a state git cannot take tells nothing; the next one it takes counts the change
-  await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" # changes ${WT}/m/g.py # breaks ${WT}` })
+  // a state git cannot take tells nothing; the next one it takes counts the change, after a reader or a writer
+  for (const mend of [`true # mends ${WT}`, `ruff check . # mends ${WT}`]) {
+    await pass()
+    await $.tool.call({ tool: 'Bash', command: `sed -i s/a/b/ "$F" # changes ${WT}/m/g.py # breaks ${WT}` })
+    expect(await prRefusal()).toBeUndefined()
+    await $.tool.call({ tool: 'Bash', command: mend })
+    expect(await prRefusal()).toContain('QC gate passes')
+  }
+  // a repository changed through the shell only, then committed
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: 'cd ~/addons-wt/20.0-x && sed -i s/a/b/ m/y.py # changes /home/u/addons-wt/20.0-x/m/y.py' })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && git commit -am y # commits /home/u/addons-wt/20.0-x' })
   expect(await prRefusal()).toBeUndefined()
-  await $.tool.call({ tool: 'Bash', command: `true # mends ${WT}` })
+  // the documenter's call counts a change made before it
+  gitWrite(`${WT}/m/h.py`)
+  await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a-doc' })
   expect(await prRefusal()).toContain('QC gate passes')
 })
 
@@ -1112,6 +1147,22 @@ test('a write in the background counts before the next call is decided, gh pr cr
   await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   gitWrite(`${WT}/m/late.py`)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
+})
+
+test("a command left in the background makes the repositories it names the run's: its later writes count", async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  await $.tool.call({ tool: 'Bash', command: 'cd /home/u/addons-wt/20.0-x && ruff format m', run_in_background: true })
+  gitWrite('/home/u/addons-wt/20.0-x/m/fmt.py')
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
 })
 
