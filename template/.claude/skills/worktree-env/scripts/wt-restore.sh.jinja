@@ -19,6 +19,9 @@
 # clock is the dump host's: a needless update costs minutes, a missed one breaks
 # the session. A module the update newly installs (a dependency a changed manifest
 # gained) missed `odoo neutralize`: its own neutralization queries run after it.
+# A module whose neutralize.sql names a table only its update creates makes `odoo neutralize`
+# fail on the dump's schema: then each module's file runs on its own, a failed one applies what
+# fits that schema, and runs whole again after the update, where it has to pass.
 # Needs the session odoo.conf and worktree — wt-start makes both first.
 # All of it runs under <DB>_restoring; the DB takes its real name only once
 # neutralized and updated, so the session's service never sees the raw copy, and
@@ -127,6 +130,29 @@ for query in get_neutralization_queries(os.environ["WT_NEUTRALIZE_MODULES"].spli
 env.cr.commit()
 PY
 }
+# Each installed module's data/neutralize.sql on its own, each in a transaction of its own; prints
+# the modules whose file failed. The module's folder is the first that holds its manifest, in
+# Odoo 16's addons path order: Odoo's package, the farm, Odoo's addons. `odoo neutralize` runs every
+# file in one transaction, and on a dump older than the code on disk one module's file can name a
+# table only its update creates. Such a file runs again statement by statement, so what fits the
+# dump's schema (a key blanked) holds during the update, and whole after it. Errors go to $1.
+neutralize_each_module() {
+    local module dir file modules
+    modules="$($PSQL -d "$STAGING_DB" -tAc "SELECT name FROM ir_module_module WHERE state IN ('installed', 'to upgrade', 'to remove')")" \
+        || return 1
+    while read -r module; do
+        [ -n "$module" ] || continue
+        for dir in "$PROJ/src/odoo/odoo/addons" "$FARM" "$PROJ/src/odoo/addons"; do
+            [ -f "$dir/$module/__manifest__.py" ] || [ -f "$dir/$module/__openerp__.py" ] || continue
+            file="$dir/$module/data/neutralize.sql"
+            if [ -f "$file" ] && ! $PSQL -d "$STAGING_DB" -v ON_ERROR_STOP=1 --single-transaction -q -f "$file" > /dev/null 2>> "$1"; then
+                $PSQL -d "$STAGING_DB" -v ON_ERROR_STOP=0 -q -f "$file" > /dev/null 2>> "$1" || true
+                echo "$module"
+            fi
+            break
+        done
+    done <<< "$modules"
+}
 # Compares, from rows "name|latest_version" on stdin, each module's manifest in the farm ($2),
 # its version completed with the series ($1) as Odoo's adapt_version does: prints
 # "ahead <name>" for one newer on disk, "behind <name> <dump's> <disk's> <its dir>" for one older.
@@ -213,8 +239,20 @@ if [ -n "$BEHIND" ]; then
 fi
 
 echo "STATUS: neutralizing $STAGING_DB (odoo neutralize) …"
-{{ project_dir_var }}="$PROJ" "$ODOO_BIN" neutralize -c "$CONF" -d "$STAGING_DB" \
-    || abort_restore "neutralization failed"
+NEUTRALIZE_AFTER_UPDATE=""
+NEUTRALIZE_LOG="$WT_ENVROOT/$SLUG/neutralize.log"
+rm -f "$NEUTRALIZE_LOG"
+if ! {{ project_dir_var }}="$PROJ" "$ODOO_BIN" neutralize -c "$CONF" -d "$STAGING_DB"; then
+    : > "$NEUTRALIZE_LOG"
+    echo "STATUS: odoo neutralize failed: neutralizing module by module (errors: $NEUTRALIZE_LOG) …"
+    NEUTRALIZE_AFTER_UPDATE="$(neutralize_each_module "$NEUTRALIZE_LOG" | LC_ALL=C sort -u | paste -sd, -)" \
+        || abort_restore "neutralization failed: cannot read the installed modules of $STAGING_DB"
+    # base's file sets the flag (Odoo 16 'true', Odoo 20 'True'): without it nothing was neutralized
+    FLAG="$($PSQL -d "$STAGING_DB" -tAc "SELECT value FROM ir_config_parameter WHERE key='database.is_neutralized'" 2>/dev/null || true)"
+    [ "${FLAG,,}" = true ] || abort_restore "neutralization failed: database.is_neutralized is not set (errors: $NEUTRALIZE_LOG)"
+    [ -z "$NEUTRALIZE_AFTER_UPDATE" ] \
+        || echo "STATUS: neutralization of $NEUTRALIZE_AFTER_UPDATE failed on the dump's schema: what fits it is applied, the whole file runs again after the update"
+fi
 
 INSTALLED="$($PSQL -d "$STAGING_DB" -tAc "SELECT name FROM ir_module_module WHERE state IN ('installed', 'to upgrade')")" \
     || abort_restore "cannot read the installed modules of $STAGING_DB"
@@ -242,6 +280,24 @@ else
     if [ -n "$NEW_MODULES" ]; then
         echo "STATUS: neutralizing the modules the update installed: $NEW_MODULES …"
         neutralize_modules "$NEW_MODULES" || abort_restore "neutralizing $NEW_MODULES failed (log: $UPDATE_LOG)"
+    fi
+fi
+# A module's neutralization that needed its update's schema has to pass on the updated copy; one the
+# update did not touch fails on the same schema again, and one the update removed has none (a module
+# to be removed with no update is skipped too: its failed statements name what the copy lacks).
+if [ -n "$NEUTRALIZE_AFTER_UPDATE" ]; then
+    if [ -z "${UPDATE_LOG:-}" ]; then
+        UPDATE_LOG="$WT_ENVROOT/$SLUG/update.log"
+        : > "$UPDATE_LOG"
+    fi
+    STILL_INSTALLED="$($PSQL -d "$STAGING_DB" -tAc "SELECT name FROM ir_module_module WHERE state IN ('installed', 'to upgrade')")" \
+        || abort_restore "cannot read the installed modules of $STAGING_DB"
+    NEUTRALIZE_AFTER_UPDATE="$(LC_ALL=C comm -12 <(tr ',' '\n' <<< "$NEUTRALIZE_AFTER_UPDATE" | LC_ALL=C sort -u) \
+        <(LC_ALL=C sort -u <<< "$STILL_INSTALLED") | paste -sd, -)"
+    if [ -n "$NEUTRALIZE_AFTER_UPDATE" ]; then
+        echo "STATUS: neutralizing $NEUTRALIZE_AFTER_UPDATE after the update …"
+        neutralize_modules "$NEUTRALIZE_AFTER_UPDATE" \
+            || abort_restore "neutralizing $NEUTRALIZE_AFTER_UPDATE failed on the updated copy too (errors: $NEUTRALIZE_LOG, log: $UPDATE_LOG)"
     fi
 fi
 

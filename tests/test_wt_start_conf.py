@@ -2042,7 +2042,8 @@ sys.exit(int(sys.argv[2]))
 
 def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=None, update_rc=0, shell_rc=0,
                        exists="", neutralized="True", tz="UTC", filestore=(), update_log_dir=False, versions=None,
-                       **history):
+                       neutralize_rc=0, neutralize_files=(), failing_before_update=(), odoo_files=(), module_list_fails=False,
+                       update_log_text=None, neutralize_log_text=None, openerp_files=(), **history):
     """Lay out a project at `root` with the rendered wt-restore.sh for slug `x` on an acme_history worktree.
 
     psql, pg_restore and the profile's odoo are stubs logging their argv, in call
@@ -2056,6 +2057,11 @@ def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=Non
     beforehand; `update_log_dir` makes update.log a directory. `versions` maps a module
     to (its latest_version in the dump, its manifest version in the session farm or None
     for a module the farm does not hold); psql answers the version query with them.
+    `odoo neutralize` exits `neutralize_rc`; `neutralize_files` lists the farm modules with a
+    manifest and a data/neutralize.sql (a name ending in ':nofile', a manifest only), `odoo_files`
+    maps a module to the Odoo folder (odoo/addons or addons) holding its manifest and file, psql
+    running one of `failing_before_update` fails until a `-u` ran, and with `module_list_fails` the
+    module-by-module pass cannot read the installed modules.
     Returns the command of a run, its environment and the calls file.
     """
     scripts, bin_dir, odoo_bin, calls = root / "scripts", root / "bin", root / ".nix-profile/bin", root / "calls"
@@ -2064,6 +2070,14 @@ def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=Non
     (root / ".worktrees/_env/x/odoo.conf").write_text("[options]\n")
     if update_log_dir:
         (root / ".worktrees/_env/x/update.log").mkdir()
+    if update_log_text is not None:
+        (root / ".worktrees/_env/x/update.log").write_text(update_log_text)
+    if neutralize_log_text is not None:
+        (root / ".worktrees/_env/x/neutralize.log").write_text(neutralize_log_text)
+    for module in openerp_files:
+        (root / FARM / module / "data").mkdir(parents=True, exist_ok=True)
+        (root / FARM / module / "__openerp__.py").write_text("{}\n")
+        (root / FARM / module / "data/neutralize.sql").write_text(f"-- {module}\n")
     (root / "backup" / dump).write_bytes(b"")
     for path in filestore:
         (root / FILESTORE / path).parent.mkdir(parents=True, exist_ok=True)
@@ -2078,12 +2092,26 @@ def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=Non
         if on_disk is not None:
             (root / FARM / module).mkdir(parents=True)
             (root / FARM / module / "__manifest__.py").write_text(f"{{'name': 'M', 'version': {on_disk!r}}}\n")
+    for module in neutralize_files:
+        name, _, flag = module.partition(":")
+        (root / FARM / name / "data").mkdir(parents=True, exist_ok=True)
+        (root / FARM / name / "__manifest__.py").write_text("{}\n")
+        if flag != "nofile":
+            (root / FARM / name / "data/neutralize.sql").write_text(f"-- {name}\n")
+    for module, folder in dict(odoo_files).items():
+        (root / "src/odoo" / folder / module / "data").mkdir(parents=True, exist_ok=True)
+        (root / "src/odoo" / folder / module / "__manifest__.py").write_text("{}\n")
+        (root / "src/odoo" / folder / module / "data/neutralize.sql").write_text(f"-- {module}\n")
     attachment, updated = root / FILESTORE / "wt_x_restoring/ab/ab12", root / "updated"
+    failing = "".join(f'  *"{module}/data/neutralize.sql"*) [ -e {updated} ] || {{ echo "ERROR:  relation of {module} does not exist" >&2; exit 1; }} ;;\n'
+                      for module in failing_before_update)
     after = shlex.join(installed if installed_after is None else installed_after)
     flag_answer = ('echo "ERROR:  relation \\"ir_config_parameter\\" does not exist" >&2; exit 1'
                    if neutralized is None else f"echo {shlex.quote(neutralized)}")
     stubs = {
         bin_dir / "psql": f'case "$*" in\n  *pg_database*) printf "%s" {shlex.quote(exists)} ;;\n'
+                          f'{failing}'
+                          + ('  *"\'to remove\'"*) exit 1 ;;\n' if module_list_fails else '') +
                           f'  *is_neutralized*) {flag_answer} ;;\n'
                           '  *"FROM res_users"*) echo 1 ;;\n'
                           '  *"FROM ir_attachment"*) echo 7 ;;\n'
@@ -2093,6 +2121,7 @@ def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=Non
         bin_dir / "pg_restore": "",
         bin_dir / "odoo": "exit 1\n",
         odoo_bin / "odoo": f'case " $* " in\n'
+                           f'  *" neutralize "*) exit {neutralize_rc} ;;\n'
                            f'  *" -u "*) mkdir -p {attachment.parent}; echo new > {attachment}; touch {updated}\n'
                            f'    exit {update_rc} ;;\n'
                            f'  *" shell "*) exec {shlex.quote(sys.executable)} {root / "shell.py"} {calls} {shell_rc} ;;\n'
@@ -2107,9 +2136,10 @@ def wt_restore_project(root, dump=DUMP, installed=INSTALLED, installed_after=Non
     return ["bash", str(scripts / "wt-restore.sh"), "x"], env, calls
 
 
-def run_wt_restore(dump=DUMP, extra_env=None, **options):
+def run_wt_restore(dump=DUMP, extra_env=None, logs=None, **options):
     """Run wt_restore_project's wt-restore.sh, `extra_env` added to its environment; returns the exit
-    code, stdout+stderr, the calls and the filestore's files."""
+    code, stdout+stderr, the calls and the filestore's files; `logs`, a dict, gets the text of the
+    env's neutralize.log and update.log."""
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env, calls = wt_restore_project(root, dump, **options)
@@ -2117,6 +2147,10 @@ def run_wt_restore(dump=DUMP, extra_env=None, **options):
         proc = subprocess.run(cmd, capture_output=True, text=True, env={**env, **(extra_env or {})},
                               stdin=subprocess.DEVNULL)
         files = sorted(str(p.relative_to(root / FILESTORE)) for p in (root / FILESTORE).rglob("*") if p.is_file())
+        if logs is not None:
+            for name in ("neutralize.log", "update.log"):
+                log = root / ".worktrees/_env/x" / name
+                logs[name] = log.read_text() if log.is_file() else None
         return (proc.returncode, proc.stdout + proc.stderr, calls.read_text().splitlines() if calls.exists() else [],
                 files)
 
@@ -2382,6 +2416,99 @@ def a_failed_neutralization_of_new_modules_drops_the_copy():
     assert rc == 1 and shell is not None and call_index(calls, "psql", "RENAME") is None, (rc, calls, out)
     assert any("DROP DATABASE IF EXISTS wt_x_restoring" in line for line in calls[shell:]), calls
     assert files == [] and "neutralizing acme_dep failed" in out, (files, out)
+
+
+@case
+def a_neutralization_that_needs_the_update_runs_module_by_module_and_again_after_it():
+    # acme_b's neutralize.sql names a table its update creates: odoo neutralize fails as a whole
+    rc, out, calls, _files = run_wt_restore(neutralize_rc=1, neutralize_files=("acme_a", "acme_b"),
+                                            failing_before_update=("acme_b",))
+    assert rc == 0, (rc, calls, out)
+    each = [line for line in calls if line.startswith("psql") and "/data/neutralize.sql" in line]
+    # each file in a transaction of its own; acme_b's again statement by statement, what fits it held
+    assert [line.split("/")[-3] for line in each] == ["acme_a", "acme_b", "acme_b"], calls
+    assert all("ON_ERROR_STOP=1" in line and "--single-transaction" in line for line in each[:2]), each
+    assert "ON_ERROR_STOP=0" in each[2] and "--single-transaction" not in each[2], each
+    assert "neutralization of acme_b failed on the dump's schema" in out and "neutralize.log" in out, out
+    asked = [line for line in calls if line.startswith("neutralization-queries ")]
+    assert asked == ["neutralization-queries acme_b"], calls
+    order = [call_index(calls, "odoo", "neutralize"), calls.index(each[-1]), call_index(calls, "odoo", "-u"),
+             call_index(calls, "neutralization-queries"), call_index(calls, "psql", "RENAME")]
+    assert None not in order and order == sorted(order), (order, calls)
+
+
+@case
+def a_neutralization_that_fails_after_the_update_too_drops_the_copy():
+    rc, out, calls, files = run_wt_restore(neutralize_rc=1, neutralize_files=("acme_b",), failing_before_update=("acme_b",),
+                                           shell_rc=1)
+    assert rc == 1 and call_index(calls, "psql", "RENAME") is None and files == [], (rc, calls, out)
+    assert "neutralizing acme_b failed on the updated copy too" in out, out
+
+
+@case
+def a_module_s_neutralize_sql_comes_from_the_folder_odoo_loads_it_from():
+    # base from Odoo's package; acme_a has a manifest in the farm and no file, so a copy of it in
+    # Odoo's addons folder is not its file; acme_c only in Odoo's addons folder
+    rc, out, calls, _files = run_wt_restore(neutralize_rc=1, neutralize_files=("acme_a:nofile",),
+                                            odoo_files={"base": "odoo/addons", "acme_a": "addons", "acme_c": "addons"})
+    run = [line.split()[-1] for line in calls if line.startswith("psql") and "/data/neutralize.sql" in line]
+    assert rc == 0 and [path.split("/src/odoo/")[-1] for path in run] == [
+        "odoo/addons/base/data/neutralize.sql", "addons/acme_c/data/neutralize.sql"], (rc, run, out)
+
+
+@case
+def the_neutralize_log_keeps_the_errors_and_a_module_gone_after_the_update_runs_none():
+    logs = {}
+    # acme_b fails on the dump's schema and the update removes it: nothing runs for it after
+    rc, out, calls, _files = run_wt_restore(neutralize_rc=1, neutralize_files=("acme_a", "acme_b"), failing_before_update=("acme_b",),
+                                            installed_after=tuple(m for m in INSTALLED if m != "acme_b"), logs=logs)
+    assert rc == 0 and call_index(calls, "neutralization-queries") is None, (rc, calls, out)
+    assert "relation of acme_b does not exist" in logs["neutralize.log"], logs
+
+
+@case
+def with_no_update_the_retry_fails_on_the_same_schema_and_names_a_fresh_update_log():
+    logs = {}
+    rc, out, calls, _files = run_wt_restore(dump="odoo_2026-10-20-01-00-00.dump", dirty=False, neutralize_rc=1, neutralize_files=("acme_b",),
+                                            failing_before_update=("acme_b",), shell_rc=1, update_log_text="an older restore\n",
+                                            logs=logs)
+    assert rc == 1 and call_index(calls, "odoo", "-u") is None, (rc, calls, out)
+    assert "acme_b failed on the updated copy too" in out and "an older restore" not in (logs["update.log"] or ""), (out, logs)
+
+
+@case
+def odoo_s_package_wins_over_the_farm_and_a_flag_that_is_not_true_stops_the_restore():
+    rc, out, calls, _files = run_wt_restore(neutralize_rc=1, neutralize_files=("base",), odoo_files={"base": "odoo/addons"})
+    run = [line.split()[-1] for line in calls if line.startswith("psql") and "/data/neutralize.sql" in line]
+    assert rc == 0 and len(run) == 1 and "src/odoo/odoo/addons/base" in run[0], (rc, run, out)
+    rc, out, _calls, _files = run_wt_restore(neutralize_rc=1, neutralized="false")
+    assert rc == 1 and "database.is_neutralized is not set" in out, (rc, out)
+
+
+@case
+def each_restore_starts_a_fresh_neutralize_log_and_an_openerp_manifest_counts():
+    for rc_neutralize in (0, 1):
+        logs = {}
+        rc, out, calls, _files = run_wt_restore(neutralize_rc=rc_neutralize, neutralize_log_text="an older restore\n",
+                                                openerp_files=("acme_e",), odoo_files={"acme_e": "addons"}, logs=logs)
+        assert rc == 0 and "an older restore" not in (logs["neutralize.log"] or ""), (rc_neutralize, logs, out)
+    run = [line.split()[-1] for line in calls if line.startswith("psql") and "/data/neutralize.sql" in line]
+    assert [path.split("/16.0/")[-1] for path in run if "acme_e" in path] == ["acme_e/data/neutralize.sql"], run
+
+
+@case
+def a_module_list_the_pass_cannot_read_stops_the_restore():
+    rc, out, calls, files = run_wt_restore(neutralize_rc=1, module_list_fails=True)
+    assert rc == 1 and call_index(calls, "odoo", "-u") is None and files == [], (rc, calls, out)
+    assert "cannot read the installed modules" in out, out
+
+
+@case
+def a_failed_odoo_neutralize_that_neutralizes_nothing_stops_the_restore():
+    # base's file sets database.is_neutralized: no flag after the pass means nothing was neutralized
+    rc, out, calls, files = run_wt_restore(neutralize_rc=1, neutralized="")
+    assert rc == 1 and call_index(calls, "odoo", "-u") is None and files == [], (rc, calls, out)
+    assert "database.is_neutralized is not set" in out, out
 
 
 @case

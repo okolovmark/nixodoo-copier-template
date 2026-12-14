@@ -413,6 +413,16 @@ would. `wt-start` runs `scripts/wt-mail.sh` on every start:
   `nix/scripts/dev-fixup-project.sql` (copier writes it once and never updates it): what
   the project's modules need on a copy, each statement guarded on its table. A change to it
   reaches only the envs restored after it.
+- **A neutralize.sql that needs the update's schema:** `odoo neutralize` runs every installed
+  module's file in one transaction, so one file naming a table only its module's update creates
+  (a dump older than the code on disk) fails them all. `wt-restore.sh` then runs each module's
+  file on its own (psql, one transaction each, from the folder Odoo loads the module from), runs a
+  failed file again statement by statement so what fits the dump's schema holds during the update,
+  checks that `database.is_neutralized` is set, and runs the failed files whole after the update,
+  through Odoo's own queries; one that fails there too drops the copy. Errors:
+  `.worktrees/_env/<slug>/neutralize.log`. A module's own file stays safe on any dump by guarding
+  its statements on the table (`to_regclass`) and keeping them idempotent: on this path what fits
+  the dump's schema runs twice.
 - **A dump older than the code:** a module that gained a field after the dump was
   taken makes the registry load fail on the missing column (`column res_users.<field>
   does not exist`). So between `odoo neutralize` and the dev fixups, `wt-restore.sh`
