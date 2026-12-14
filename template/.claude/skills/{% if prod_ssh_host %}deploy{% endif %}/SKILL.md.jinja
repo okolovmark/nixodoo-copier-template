@@ -369,7 +369,7 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
   record a person deleted, since neither has an `ir_model_data` row, so the
   label needs evidence: the commit that added the xml id to the module reached
   the box's branch after the module's last update on the database. Only a line
-  naming a file in `$REPO` can have it, once
+  naming a file in `$REPO` can have it, provided
   `git -C "$REPO" rev-parse --is-shallow-repository` prints `false`: that clone
   then carries the full history.
   Every pinned repo is fetched `--depth 1`
@@ -390,6 +390,7 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
   then a search on the values the file gives those fields.
 
   ```bash
+  git -C "$REPO" rev-parse --is-shallow-repository   # must print false
   XML_ID="id=[\"'](<module>\.)?<xml id, without the module>[\"']"
   CSV_ID='^"?(<module>\.)?<xml id, without the module>"?,'
   for pattern in "$XML_ID" "$CSV_ID"; do
@@ -408,15 +409,15 @@ ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export 
   | ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http'
   ```
 
-  At least one date printed, every one later than `write_date` → the plan
-  keeps the line, labelled a
-  first creation, with what the look found: no record holding the key → no
-  stop; one found → a Step-3 stop: relinking the xml id to that record fits, or
-  a PR that changes the file's values; `forcecreate="False"` would keep the
-  record off production, and going on fails the update. Without that evidence
-  (a file outside `$REPO` or a shallow `$REPO`, a date not later, no date
-  printed, or no `write_date` read) the line is a
-  record created again, the `DATA_RECREATE` stop above.
+  The evidence is all four of: the line names a file in `$REPO`; the shallow
+  check prints `false`; no `git log` run prints anything but dates; at least
+  one date is printed, every one later than the `write_date` read. All four →
+  the plan keeps the line, labelled a first creation, with what the look
+  found: no record holding the key → no stop; one found, or a look that did
+  not run cleanly → a Step-3 stop: relinking the xml id to that record fits,
+  or a PR that changes the file's values; `forcecreate="False"` would keep the
+  record off production, and going on fails the update. Any one missing →
+  the line is a record created again, the `DATA_RECREATE` stop above.
 - `UI_EDITS_DONE … listed=0 … recreated=0 missing=0` → nothing to lose,
   nothing created again.
 - `UI_UNREADABLE` lines name files or views the check could not read on the box:
@@ -670,13 +671,11 @@ when the plan holds something the command did not imply:
   only; the deploy stops here), or says to go on and let it come back. A
   `DATA_MISSING` line has no going on: relink, `forcecreate="False"` in the
   file that loads it, or the owning module added to `-u` when its own file
-  would create the record. A line is labelled a first creation only on Step
-  1's evidence, for a file in `$REPO`: at least one date its `git log` runs
-  print, every one later than the module's last update (`write_date`); it
-  stays in the plan with what
-  the unique-key look found: a stop only when a record holds the key, and then
-  relinking or a PR changing the file's values fits. Without the evidence it
-  is a record created again, the stop above;
+  would create the record. A line is labelled a first creation only when all
+  four parts of Step 1's evidence hold; it stays in the plan with what the
+  unique-key look found: a stop when a record holds the key or the look did
+  not run cleanly, and then relinking or a PR changing the file's values fits.
+  Without the evidence it is a record created again, the stop above;
 - a **module never deployed from here** — the permission rule the user must
   paste first (`scripts/README.md`, Permissions);
 - a **call form of the deploy script the project's permission text does not
