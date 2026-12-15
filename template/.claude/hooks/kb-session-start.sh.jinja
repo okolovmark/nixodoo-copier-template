@@ -110,9 +110,15 @@ context() {
     # the default branch of this checkout ([sources.git.<scope>], which nix run .#kb-setup
     # writes): the glossary, CONTEXT.md, one record per term. Neither ever fails.
     local synced adr
+    # The git sync fetches first (--fetch), so a note in .kb/updates merged since the last pull
+    # becomes its loud task now; a kb from before --fetch refuses the option and syncs without.
     synced=$({
         kb sync odoo 2>&1
-        kb sync git 2>&1
+        git_sync=$(kb sync git --fetch 2>&1)
+        case "$git_sync" in
+            *"No such option"*) git_sync=$(kb sync git 2>&1) ;;
+        esac
+        [ -z "$git_sync" ] || printf '%s\n' "$git_sync"
     } | sed 's/^/kb: /')
     # Whether the decision records those syncs left can be read: skills read them from kb's
     # copy, so a copy that is missing or old must be said, never answered by an empty search.
@@ -133,6 +139,18 @@ context() {
             esac
             ;;
     esac
+    # The env updates waiting for this developer (.kb/updates notes of this repository): what
+    # the model must act on first, so ahead of the sync lines. A kb without kb updates says nothing.
+    kb updates --scope "$SCOPE" --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    updates = json.load(sys.stdin).get("updates") or []
+except (ValueError, AttributeError):
+    sys.exit(0)
+for u in updates:
+    after = "it closes itself once the pull lands" if u.get("pull_only", True) else "then kb done %s" % u.get("id")
+    print("kb: env update waiting: [%s] %s (since %s). Tell the user before anything else; on their yes do it: kb show %s holds the steps; %s." % (u.get("id"), u.get("title"), u.get("created"), u.get("id"), after))
+' 2>/dev/null
     [ -n "$synced" ] && printf '%s\n' "$synced"
 
     opened=""
