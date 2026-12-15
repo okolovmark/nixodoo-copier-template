@@ -1,3 +1,4 @@
+{% set class_prefix = module_prefix.split('_') | map('capitalize') | join %}
 ---
 name: testing
 description: "Odoo {{ odoo_version }} unit and integration testing patterns. Use when writing tests — TransactionCase, HttpCase, Form helper, Tours, security tests, workflow tests."
@@ -81,7 +82,7 @@ Base class **directly inherits `TransactionCase`** (or `HttpCase`); tests inheri
 from odoo.tests.common import TransactionCase
 
 
-class {{ project_name }}Common(TransactionCase):
+class {{ class_prefix }}Common(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -96,7 +97,7 @@ class {{ project_name }}Common(TransactionCase):
         })
 
 
-class TestFeature({{ project_name }}Common):
+class TestFeature({{ class_prefix }}Common):
     def test_feature(self):
         ...
 ```
@@ -114,7 +115,7 @@ class TestSomeFeature(_MyCommon, TransactionCase):     # multi-inherit
     ...
 ```
 
-For HTTP tests, use a separate `class {{ project_name }}HttpCommon(HttpCase): ...`. If both
+For HTTP tests, use a separate `class {{ class_prefix }}HttpCommon(HttpCase): ...`. If both
 bases need the same fixture body, factor it into a module-level helper function
 (`def _setup_refs(cls): ...`) and call it from each `setUpClass`. Don't reach
 for mixin / `__init_subclass__` / metaclass tricks.

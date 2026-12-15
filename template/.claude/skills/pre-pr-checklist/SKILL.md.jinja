@@ -1,3 +1,4 @@
+{% set class_prefix = module_prefix.split('_') | map('capitalize') | join %}
 ---
 name: pre-pr-checklist
 description: "Pre-PR self-review checklist for {{ project_name }} Odoo modules. Walk through it BEFORE declaring a feature complete, before suggesting a `git commit`, or before saying 'done, ready to open the PR'. Catches manifest defaults, naming, tests, performance, architecture issues that reviewers routinely flag — saves a review round."
@@ -104,7 +105,7 @@ End with one line: `✓ N/N items pass · M flagged · K fixed inline · J need 
 - [ ] Specialised asserts: `assertIsNone`, `assertIs`, `assertTrue`, `assertFalse` instead of `assertEqual(x, None)` / `assertEqual(x, True)`
 - [ ] No asserts on values you set in `setUp` (`assertEqual(len(self.partners), 2)` when `self.partners` was created with 2 records is noise)
 - [ ] Compare with `len(self.partners)`, `len(self.logs)`, etc. — not magic numbers (`5`, `11`) on the assertion RHS
-- [ ] Common fixtures in `tests/common.py` with a shared base class (`{{ project_name }}Common(TransactionCase)`); HttpCase tests use their own base, don't duplicate `setUpClass` (see `testing` skill)
+- [ ] Common fixtures in `tests/common.py` with a shared base class (`{{ class_prefix }}Common(TransactionCase)`); HttpCase tests use their own base, don't duplicate `setUpClass` (see `testing` skill)
 - [ ] No `self.cr.savepoint()` inside `assertRaises` unless the failing call already emitted SQL (`testing` skill, references/gotchas.md)
 - [ ] `mute_logger("odoo.sql_db")` **only** when expecting a psycopg2-level error (IntegrityError, ProgrammingError); not for `ValidationError` from `@api.constrains` (`testing` skill, references/gotchas.md)
 - [ ] After refactoring — delete now-unused helper functions (`_setup_*_refs`)

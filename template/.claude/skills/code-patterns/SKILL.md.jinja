@@ -1,3 +1,4 @@
+{% set class_prefix = module_prefix.split('_') | map('capitalize') | join %}
 ---
 name: code-patterns
 description: "Odoo {{ odoo_version }} code templates and ORM patterns. Use when creating models, views, security, wizards, controllers, reports, crons, or server actions for {{ project_name }} modules."
@@ -54,7 +55,7 @@ See `style` skill for data file order convention.
 from odoo import Command, _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
-class {{ project_name }}Model(models.Model):
+class {{ class_prefix }}Model(models.Model):
     _name = '{{ module_prefix }}.model'
     _description = '{{ project_name }} Model'
     _inherit = ['mail.thread', 'mail.activity.mixin']
@@ -282,7 +283,7 @@ def _get_company_followers(self):
 ## Wizard Template
 
 ```python
-class {{ project_name }}Wizard(models.TransientModel):
+class {{ class_prefix }}Wizard(models.TransientModel):
     _name = '{{ module_prefix }}.wizard'
     _description = '{{ project_name }} Wizard'
 
@@ -364,7 +365,7 @@ queue_job) and high-volume cleanup: [references/background-jobs.md](references/b
 from odoo import http
 from odoo.http import request
 
-class {{ project_name }}Controller(http.Controller):
+class {{ class_prefix }}Controller(http.Controller):
     @http.route('/{{ module_prefix }}/data', type='json', auth='user', methods=['POST'])
     def get_data(self, **kwargs):
         return request.env['{{ module_prefix }}.model'].search_read(
