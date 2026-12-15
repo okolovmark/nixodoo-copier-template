@@ -58,6 +58,17 @@ jobs:
       - name: tests/test_guard_odoo_mcp.py (rendered, nothing but the hook run)
         run: uv run --no-project --with jinja2 python tests/test_guard_odoo_mcp.py
 
+  hook-guards:
+    name: bash guard and ruff hook corpus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: tests/test_hook_guards.py (rendered, ruff stubbed)
+        run: uv run --no-project --with jinja2 python tests/test_hook_guards.py
+
   # Renders the deploy lock / deploy scripts and runs them against a fake ssh and a throwaway box.
   deploy-scripts:
     name: deploy lock and phases corpus
