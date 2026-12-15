@@ -15,17 +15,26 @@ area:
 - **Fields & computes** — stored computes that never run, `depends_context`
   lost on override, `search=` vs stored, `active_test` on o2m, m2m `domain=`
   is UI-only, `check_company` inertness, two-module field removal, `ormcache`,
-  multi-company scoping per field kind, stat button counts as the reader:
+  multi-company scoping per field kind, stat button counts as the reader, a
+  new record's empty x2many computes, a redeclared `related=` beating `compute=`:
   [references/fields-computes.md](references/fields-computes.md)
 - **Views** — validator traps ({% if odoo_version == '16.0' %}`attrs` vs 17+ expressions, {% endif %}xpath selectors,
   domain group restriction), dev-only menus, pivot `search_default` override,
-  m2m picker: [references/views.md](references/views.md)
+  m2m picker, OWL template expressions: [references/views.md](references/views.md)
 - **Look & layout** — the built-in element for each mockup element, Bootstrap
   facts for this Odoo, when a stylesheet is allowed: the `ui-design` skill
 - **Background jobs** — `ir.cron.trigger` action-triggered chunked work,
   autovacuum `_gc_*` chunked delete: [references/background-jobs.md](references/background-jobs.md)
 - **Migrations & schema** — first-install skip, silent non-runs, the
-  override-must-not-change-schema rule, model removal checklist: [references/migrations.md](references/migrations.md)
+  override-must-not-change-schema rule, model removal checklist, what removed
+  XML leaves behind, moved and hand-made records, `default=` backfill:
+  [references/migrations.md](references/migrations.md)
+- **Security** — OCA base_user_role owning groups, additive menu groups, the
+  list Archive action, `default_*` past a `create()` check, flags no client can
+  send: [references/security.md](references/security.md)
+- **Tier validation** (OCA base_tier_validation) — the `_state_from` guard, tier
+  order, reviews deleted on reset, out-of-turn actions, `mail.thread` MRO:
+  [references/tier-validation.md](references/tier-validation.md)
 
 ## Manifest Template
 
@@ -278,7 +287,8 @@ def _get_company_followers(self):
 - **No plain context key switches a rule off**: any RPC caller can send it.
   Pass an argument or call a separate method. A flag that has to follow the
   recordset carries a value no client can send: check the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one; none found counts only once `kb adr check` passes: a `decision records unavailable` line or a failing check is reported as "decision records unavailable" and the call left open) for the
-  project's mechanism before inventing one.
+  project's mechanism before inventing one (two no client can forge:
+  references/security.md).
 
 ## Wizard Template
 

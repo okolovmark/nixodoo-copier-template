@@ -11,7 +11,8 @@ Each entry is a measured failure mode, not a style preference.
 - Magic numbers — assertion RHS only
 - Multi-company: what a green fixture can hide
 - Restored-prod-dump fixture traps
-- Believing a test run (count, skips, busy port)
+- Raw SQL in a test needs `flush_all()` first
+- Believing a test run (count, skips, busy port, a concurrent session)
 - Browser tests: silent skip, `_wait_ready`, selector syntax
 - `get_view()` removes group-gated nodes for the superuser too
 
@@ -126,8 +127,41 @@ On a database restored from a production dump:
 - **The company may not be open for posting** — a restore carries
   `fiscalyear_lock_date` / `period_lock_date` / `tax_lock_date`; clear them in
   `setUpClass` if the fixtures post moves.
+- **A fixed email address can belong to a real partner** — a lookup by email
+  (`mail.thread._mail_find_partner_from_emails` and the code built on it) then
+  finds the production record. Generate addresses
+  (`f"{uuid.uuid4().hex}@example.com"`) and pass `email=` to `new_test_user`,
+  whose fallback is the first letter of the login twice, `x.x@example.com`
+  (`odoo/tests/common.py`).
+- **"Today" depends on whose time zone** — `fields.Date.context_today` reads
+  the context `tz`, then `env.user.tz`; under `TransactionCase` the user is
+  OdooBot, which has no tz on a database without demo data, so "today" is the
+  UTC date. Code that takes today from a record's zone (an employee's, a
+  calendar's) disagrees with it for part of every day. Pin the clock
+  (`freezegun.freeze_time`) instead of reading today.
+- **Fixtures on fixed dates** — the restore carries the real calendars and
+  public holidays: a fixture dated today can fall on a holiday or a rest day
+  and fail on that day only. Use fixed dates on known working days.
+- **Every cron is off on a neutralized restore** — `odoo neutralize`
+  (`base/data/neutralize.sql`, run by the worktree env restore) deactivates
+  every `ir.cron` but `base.autovacuum_job` and sets `database.is_neutralized`.
+  An assertion on `cron.active` holds only on a database that is not
+  neutralized, and nothing a cron would do happens.
+- **Exact equality on menu groups fails** — production carries group links
+  added by hand that no update removes: assert containment (code-patterns
+  skill, references/security.md, `<menuitem groups>`).
 
-## Believing a test run (count, skips, busy port)
+## Raw SQL in a test needs `flush_all()` first
+
+ORM writes from the setup (creates, computed values, links) wait in memory
+until a flush. An `UPDATE` or `DELETE` run through `cr.execute` before that
+works on rows the pending writes have not reached yet, and the flush that
+follows overwrites it: the test then reads the unchanged data. Order:
+`self.env.flush_all()` → `self.env.cr.execute(...)` → `self.env.invalidate_all()`
+(which flushes before it drops the cache, `odoo/api.py` `invalidate_all`, so it
+is no substitute for the first step).
+
+## Believing a test run (count, skips, busy port, a concurrent session)
 
 - **`-u <module>` runs ZERO tests, silently, when the module is uninstalled**
   in the target db — the run ends `0 failed, 0 error(s) of 0 tests` and reads
@@ -140,6 +174,12 @@ On a database restored from a production dump:
   easy to scroll past) and every request reaches the SERVICE process, which
   answers `Odoo Session Expired`. Stop the service before an HttpCase run;
   check for that line before believing HttpCase failures.
+- **A write to the same database during the run breaks unrelated tests** —
+  an `odoo shell` script (even one that rolls back), an RPC check or a browser
+  flow on the session DB updates rows the test transactions also update; a
+  test then dies on `SerializationFailure` or a deadlock. While a suite runs on
+  a database, run no writing check on it. Seeing either error, look for your
+  own concurrent session before calling the test flaky or the change broken.
 
 ## Browser tests: silent skip, `_wait_ready`, selector syntax
 

@@ -242,6 +242,11 @@ message_post(model="project.task", res_id=<task_id>,
              context={"mail_create_nosubscribe": true})
 ```
 
+Never put content that must be seen in a `<blockquote>`, on lines starting
+with `>` or after a `--` signature line: the mail sanitizer marks it as a quote
+(`odoo/tools/mail.py` `tag_quote`) and the chatter folds it behind `...`. Set
+quoted text off with a heading and `<hr/>` instead.
+
 Bold **Category** prefix: `Requirement Change` / `Design Decision` /
 `Bug Fix` / `Review Fix` / `User Feedback` / `Progress` / `Revised` (title and
 description revised before Delivered — see below) / `Deploy` (the exact

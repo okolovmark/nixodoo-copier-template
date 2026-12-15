@@ -19,6 +19,8 @@ Facts verified on Odoo 16 source; re-verify on later majors where marked.
 - Multi-company scoping: a different mechanism per field kind
 - An untouched Integer column is NULL, so `SET col = col + n` counts nothing
 - A stat button count computed under `sudo()` shows the button to readers who cannot open the records
+- Odoo 16 to 18: a new record's non-stored x2many computes read empty
+- Redeclaring a `related=` field with only `compute=` keeps the related
 
 ## Non-stored compute without `@api.depends` is frozen inside the form
 
@@ -387,3 +389,31 @@ def _compute_order_count(self):
     for partner in self:
         partner.order_count = Order.search_count([("partner_id", "=", partner.id)]) if readable else 0
 ```
+
+## Odoo 16 to 18: a new record's non-stored x2many computes read empty
+
+`_create` puts every one2many and many2many field of the new records in the
+cache as `()`, non-stored computed ones included (`odoo/models.py:4236` in 16);
+19 and 20 skip non-stored fields there. A compute that fills an x2many from a
+`search()` on another model (attachments by `res_model`/`res_id`, related
+documents) then reads empty for the rest of the transaction, unless a declared
+dependency invalidates it - and with no field to depend on, nothing does.
+Scalar computes are not pre-cached and compute on first read.
+
+- In a test of such a field, `record.invalidate_recordset(["<field>"])` before
+  the read, or read a record the test did not create.
+- In business code, a value read right after `create()` in the same transaction
+  needs the same invalidation.
+
+## Redeclaring a `related=` field with only `compute=` keeps the related
+
+Field attributes merge over the MRO (`Field._get_attrs`): a redeclaration
+`currency_id = fields.Many2one(compute="_compute_currency_id")` of a field core
+declared `related="company_id.currency_id"` still carries `related`, and setup
+then sets `compute` to `_compute_related` (`odoo/fields.py:614` in 16). The new
+compute method is never called and the registry serves the related value.
+
+- Replace a related field with a compute by passing `related=False` in the
+  redeclaration.
+- Before "fixing" a compute that seems ignored, read
+  `env[model]._fields[name].related` and `.compute` in a shell.
