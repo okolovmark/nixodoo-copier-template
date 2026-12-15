@@ -64,7 +64,17 @@ fi
 WT_DB_HOST="${WT_DB_HOST:-localhost}"
 WT_DB_PORT="${WT_DB_PORT:-{{ postgres_port }}}"
 WT_DB_PASSWORD="${WT_DB_PASSWORD:-{{ db_password }}}"
-WT_HTTP_INTERFACE="${WT_HTTP_INTERFACE:-::1}"
+# The loopback a session listens on when .env names none: ::1, which *.localhost resolves to
+# first. Under WSL it is 127.0.0.1: a browser on Windows reaches a server in WSL on 127.0.0.1
+# only (mirrored networking forwards no ::1). WT_OSRELEASE is the kernel release file, for tests.
+wt_default_http_interface() {
+    if grep -qi microsoft "${WT_OSRELEASE:-/proc/sys/kernel/osrelease}" 2>/dev/null; then
+        echo 127.0.0.1
+    else
+        echo ::1
+    fi
+}
+WT_HTTP_INTERFACE="${WT_HTTP_INTERFACE:-$(wt_default_http_interface)}"
 WT_HOST_SUFFIX="${WT_HOST_SUFFIX:-localhost}"
 # The machine's Mailpit, the user unit mailpit.service wt-mail.sh runs: its SMTP host:port and
 # its web UI and API.

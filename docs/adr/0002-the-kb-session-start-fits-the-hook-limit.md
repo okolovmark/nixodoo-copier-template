@@ -37,6 +37,15 @@ The maintainer chose what the start carries, the same for every session:
 The sessions closed without a summary keep their one line: an instruction to the model, not
 part of the task list.
 
+**Amended by the maintainer, 2026-12-15**: the pinned rules below CRITICAL print from a second
+SessionStart command, the same script with `--pinned`, which runs only `kb index`. Claude Code
+measures each hook command's output on its own ("Claude Code measures each string on its own,
+even when several hooks run for the same event", hooks reference), and the 10,000-character cap
+is not configurable. The first command prints the CRITICAL rules and one line counting the
+others; each command holds its own output under the budget below. A project with 46 pinned rules
+filled 9,320 of the 9,500 characters in one command; split, the second carries its 41 rules in
+7,725 and the first keeps its room for what the model must act on.
+
 The hook holds the whole output under 9,500 characters, counted as Claude Code counts them
 (UTF-16 code units). Past that, the last pinned rules give way first, to a line naming
 `kb index`; if that is not enough, the output is cut at a line with a line saying so. What the

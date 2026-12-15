@@ -56,6 +56,8 @@ REGISTER_LINE = "kb: this checkout is not registered as the kb scope"
 STANDUP_LINE = "kb today: 9 on the standup, 4 loud, 5 others; the list is left out here: kb today prints it, kb next --all every task."
 RECENT_LINE = "120 recent records are left out here: kb index lists them, kb search finds any record."
 LEFT_OUT = "pinned rules left out to fit the context: kb index lists them"
+PINNED_COUNT = "pinned rules below CRITICAL: the session start prints them in a block of their own (kb index lists them)."
+PINNED_HEAD = "kb: the pinned rules below CRITICAL; the CRITICAL ones print with the rest of the session start."
 CUT_LINE = "kb: the session start was cut here to fit the context; kb index and kb today print the rest"
 IDENTITY_LINE = (f"kb: no {IDENTITY} record, the Odoo identity this project's skills read (login, uid, partner, "
                  f"default project, stage ids, chats). Create it: kb add \"User identity\" --kind reference --slug "
@@ -212,7 +214,7 @@ class Rig:
         (self.dir / "index-busy.txt").write_text(BUSY_INDEX)
         (self.dir / "index-critical.txt").write_text(CRITICAL_INDEX)
 
-    def run(self, payload, *, with_kb=True, index="index.txt", status=STATUS_OK, **stub_env):
+    def run(self, payload, *, with_kb=True, index="index.txt", status=STATUS_OK, args=(), **stub_env):
         log = self.dir / "calls.log"
         log.write_text("")
         env = {
@@ -228,7 +230,7 @@ class Rig:
         }
         data = payload if isinstance(payload, str) else json.dumps(payload)
         proc = subprocess.run(
-            [str(self.tools / "bash"), str(self.hook)],
+            [str(self.tools / "bash"), str(self.hook), *args],
             input=data, capture_output=True, text=True, env=env, timeout=60,
         )
         calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -272,7 +274,8 @@ def main():
     header = next((i for i, line in enumerate(lines) if line.startswith("# kb index")), None)
     check("plain: index header after the kb: lines (the syncs, the session)", header is not None
           and header >= 2 and all(line.startswith("kb: ") for line in lines[:header]), out[:300])
-    check("plain: every pinned rule", "## Pinned" in out and all(rule in out for rule in PINNED), out[:300])
+    check("plain: the pinned rules below CRITICAL as a count", "## Pinned" in out
+          and not any(rule in out for rule in PINNED) and f"+{len(PINNED)} {PINNED_COUNT}" in out, out[:600])
     check("plain: no recent records, their count", "## Recent" not in out and RECENT[0] not in out
           and RECENT_LINE in out, out[-600:])
     check("plain: the standup count", STANDUP_LINE in out, out[-400:])
@@ -289,6 +292,22 @@ def main():
           and "user_identity" not in out, calls)
     check("rig: the stub index alone is over the cap, so cutting it means something",
           len(INDEX) > CONTEXT_CAP, len(INDEX))
+
+    # the second command (--pinned): the pinned rules below CRITICAL alone, under a cap of their own
+    proc, calls = rig.run(payload(), args=("--pinned",))
+    pinned_out = proc.stdout
+    check("pinned: exit 0, nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)
+    check("pinned: the heading, then every pinned rule in order", pinned_out.splitlines()[:2] == [PINNED_HEAD, "## Pinned"]
+          and [line for line in pinned_out.splitlines() if line.startswith("- [")] == PINNED, pinned_out[:400])
+    check("pinned: nothing else, nothing left out", RECENT[0] not in pinned_out and STANDUP_LINE not in pinned_out
+          and LEFT_OUT not in pinned_out and CUT_LINE not in pinned_out, pinned_out[-400:])
+    check("pinned: kb index alone, no session opened", calls == [["index", "--scope", SCOPE]], calls)
+    check(f"pinned: under {CONTEXT_CAP} characters", len(pinned_out) < CONTEXT_CAP, f"{len(pinned_out)} characters")
+    proc, _ = rig.run(payload(), index="index-no-pins.txt", args=("--pinned",))
+    check("pinned, no pins: says nothing", proc.returncode == 0 and proc.stdout == "", proc.stdout)
+    proc, _ = rig.run(payload(), with_kb=False, args=("--pinned",))
+    check("pinned, no kb: says nothing (the first command names the fix)",
+          proc.returncode == 0 and proc.stdout == "" and proc.stderr == "", proc.stdout + proc.stderr)
 
     # a titled session: the title is stored; a "[child] " title changes nothing else
     proc, calls = rig.run(payload(title="Fix the  label\nprinter"))
@@ -339,14 +358,12 @@ def main():
                           KB_STUB_NO_SUMMARY=json.dumps(NO_SUMMARY), KB_STUB_SCOPE="none",
                           KB_STUB_STATUS=json.dumps({**STATUS_OK, "schema_stale": ["record_text"]}))
     out = proc.stdout
-    kept = [rule for rule in BUSY_PINNED if rule in out]
     check("busy: exit 0, nothing on stderr", proc.returncode == 0 and proc.stderr == "", proc.stderr)
     check(f"busy: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
     check(f"busy: under {CONTEXT_CAP} UTF-16 units", len(out.encode("utf-16-le")) // 2 < CONTEXT_CAP)
     check("rig: the busy output is far over the cap untrimmed", len(BUSY_INDEX) > 2 * CONTEXT_CAP, len(BUSY_INDEX))
-    check("busy: the first pinned rules kept, in order", kept == BUSY_PINNED[:len(kept)] and len(kept) >= 20, len(kept))
-    check("busy: the left-out line counts the rest",
-          f"+{len(BUSY_PINNED) - len(kept)} {LEFT_OUT}" in out, out[-1500:])
+    check("busy: the pinned rules as a count", f"+{len(BUSY_PINNED)} {PINNED_COUNT}" in out
+          and not any(rule in out for rule in BUSY_PINNED), out[-1500:])
     check("busy: compaction note first", out.splitlines()[0].startswith(COMPACT_LINE), out[:300])
     for name, needle in (("register line", REGISTER_LINE), ("schema line", SCHEMA_LINE)):
         check(f"busy: {name} inside the preview", 0 <= out.find(needle) < PREVIEW, out[:PREVIEW])
@@ -355,6 +372,13 @@ def main():
     check("busy: the sessions line", "kb: 5 sessions without summary" in out, out[-600:])
     check("busy: the local extras", out.rstrip().endswith("local: compact sess-1"), out[-300:])
     check("busy: no cut", CUT_LINE not in out)
+    proc, _ = rig.run(payload(source="compact"), index="index-busy.txt", args=("--pinned",))
+    out = proc.stdout
+    kept = [rule for rule in BUSY_PINNED if rule in out]
+    check(f"busy pinned: under {CONTEXT_CAP} UTF-16 units", len(out.encode("utf-16-le")) // 2 < CONTEXT_CAP, len(out))
+    check("busy pinned: the first rules kept, in order", kept == BUSY_PINNED[:len(kept)] and len(kept) >= 30, len(kept))
+    check("busy pinned: the left-out line counts the rest",
+          f"+{len(BUSY_PINNED) - len(kept)} {LEFT_OUT}" in out, out[-1500:])
 
     # CRITICAL rules late in the pinned list: every one kept, the others give way from the end
     proc, calls = rig.run(payload(source="compact"), index="index-critical.txt",
@@ -362,14 +386,19 @@ def main():
     out = proc.stdout
     critical = [CRITICAL_PINNED[i] for i in CRITICAL_AT]
     others = [rule for i, rule in enumerate(CRITICAL_PINNED) if i not in CRITICAL_AT]
-    kept = [rule for rule in others if rule in out]
-    check("critical: every CRITICAL rule kept", all(rule in out for rule in critical), out[-1500:])
-    check("critical: the other rules give way from the end", kept == others[:len(kept)] and len(kept) < len(others),
-          len(kept))
-    check("critical: the left-out line counts them", f"+{len(others) - len(kept)} {LEFT_OUT}" in out, out[-1500:])
-    check("critical: pinned order kept", [line for line in out.splitlines() if line.startswith("- [")]
-          == [rule for rule in CRITICAL_PINNED if rule in out])
+    check("critical: every CRITICAL rule, in order, and only those", [line for line in out.splitlines()
+          if line.startswith("- [")] == critical, out[-1500:])
+    check("critical: the others as a count", f"+{len(others)} {PINNED_COUNT}" in out, out[-1500:])
     check(f"critical: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
+    proc, _ = rig.run(payload(source="compact"), index="index-critical.txt", args=("--pinned",))
+    out = proc.stdout
+    kept = [rule for rule in others if rule in out]
+    check("critical pinned: no CRITICAL rule", not any(rule in out for rule in critical), out[:600])
+    check("critical pinned: the others give way from the end", kept == others[:len(kept)] and len(kept) < len(others),
+          len(kept))
+    check("critical pinned: the left-out line counts them", f"+{len(others) - len(kept)} {LEFT_OUT}" in out,
+          out[-1500:])
+    check(f"critical pinned: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
 
     # a sync that fills the budget before the index: the cut keeps the CRITICAL rules all the same
     flood = "\n".join(f"possible duplicate: [{i}] a long ticket title about a stock move ~ [{i + 1}] its older thread"
@@ -399,7 +428,7 @@ def main():
     check("old kb: session line printed once", out.count("kb: session [42]") == 1, out[:400])
     check("old kb: no usage error in context", "No such" not in out and "Usage:" not in out, out[:400])
     check("old kb: no notices line, kb notices never called", no_notices(out, calls), calls)
-    check("old kb: pinned rules and the standup count", PINNED[-1] in out and STANDUP_LINE in out)
+    check("old kb: the pinned count and the standup count", PINNED_COUNT in out and STANDUP_LINE in out)
 
     # compaction: the note instruction comes first, inside the preview
     proc, _ = rig.run(payload(source="compact"))

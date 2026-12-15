@@ -240,12 +240,20 @@ take_test_lock "$SLUG" "restarting the session service" || LOCK_RC=$?
 # web.base.url in ir_actions_report._get_report_url, and the conf's report_url is
 # NOT a core option (nothing reads it) — this param is the only thing that keeps
 # rendering off THIS env. The host carries the DB name for dbfilter ^%d$, and
-# resolves to ::1 — hence http_interface = ::1: loopback only, so a neutralized
-# prod copy with admin/admin is never reachable from the LAN. A shared test
+# resolves to ::1 — hence http_interface = ::1 (127.0.0.1 under WSL, wt-common.sh): loopback
+# only, so a neutralized prod copy with admin/admin is never reachable from the LAN. A shared test
 # server opts in to the LAN with WT_HTTP_INTERFACE / WT_HOST_SUFFIX (wt-common.sh). Runs on the
 # reused-DB path too (wt-restore early-exits there), and before the restart so no
 # ormcache holds the old value.
 $PSQL -q -d "$DB" -c "INSERT INTO ir_config_parameter (key, value) VALUES ('report.url', 'http://$HOST:$PORT') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;" >/dev/null
+# wkhtmltopdf (report.url) and the queue_job runner ([queue_job] host) reach the session by
+# $HOST: a machine that cannot resolve it (WSL resolves no *.localhost unless told to) is
+# named here rather than found later in a report or a job that never runs.
+if command -v getent >/dev/null && ! getent hosts "$HOST" >/dev/null 2>&1; then
+    echo "WARNING: $HOST does not resolve on this machine; PDF reports and queue jobs call the session back by that name." >&2
+    [ "$WT_HOST_SUFFIX" != localhost ] ||
+        echo "  Make *.localhost resolve to loopback: add myhostname after files on the hosts: line of /etc/nsswitch.conf (Debian/Ubuntu package libnss-myhostname)." >&2
+fi
 # Its mail goes to the machine's Mailpit (wt-mail.sh); its one cron thread runs the mail queue
 # and autovacuum alone (wt-crons.sh, the unit's ExecStartPre).
 bash "$WT_SCRIPT_DIR/wt-mail.sh" "$SLUG"

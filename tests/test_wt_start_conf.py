@@ -124,9 +124,9 @@ def db_connection_comes_from_wt_common():
         ("erp", "$WT_DB_HOST", "$WT_DB_PORT", "$WT_DB_PASSWORD"), c
 
 
-def common_vars(env_lines=None, **answers):
-    """Source the rendered wt-common.sh in bash (PROJ = a temp dir holding .env)
-    and return the WT_* values and PSQL it ends up with."""
+def common_vars(env_lines=None, osrelease="6.8.0-48-generic", **answers):
+    """Source the rendered wt-common.sh in bash (PROJ = a temp dir holding .env, the kernel
+    release `osrelease`) and return the WT_* values and PSQL it ends up with."""
     import subprocess, tempfile
     text = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True).from_string(
         COMMON_SRC.read_text()).render(**{**BASE, "project_dir_var": "PROJ_DIR", "project_name": "proj",
@@ -136,11 +136,13 @@ def common_vars(env_lines=None, **answers):
             pathlib.Path(d, ".env").write_text("\n".join(env_lines) + "\n")
         common = pathlib.Path(d, "wt-common.sh")
         common.write_text(text)
+        pathlib.Path(d, "osrelease").write_text(osrelease + "\n")
         names = ("WT_DB_HOST", "WT_DB_PORT", "WT_DB_PASSWORD", "WT_HTTP_INTERFACE", "WT_HOST_SUFFIX", "PSQL", "PGPASSWORD")
         out = subprocess.run(
             ["bash", "-c", 'set -euo pipefail; source "$1"; for v in ' + " ".join(names) + '; do printf "%s=%s\\n" "$v" "${!v}"; done; session_host wt_x',
              "_", str(common)],
-            env={"PATH": os.environ["PATH"], "HOME": d, "PROJ_DIR": d}, capture_output=True, text=True, check=True).stdout
+            env={"PATH": os.environ["PATH"], "HOME": d, "PROJ_DIR": d, "WT_OSRELEASE": str(pathlib.Path(d, "osrelease"))},
+            capture_output=True, text=True, check=True).stdout
     lines = out.splitlines()
     vals = dict(line.split("=", 1) for line in lines[:-1])
     vals["session_host"] = lines[-1]
@@ -155,6 +157,14 @@ def without_overrides_a_session_is_local():
             ("localhost", "16432", "s3cret", "::1", "localhost"), (env_lines, v)
         assert v["PSQL"] == "psql -X -h localhost -p 16432 -U odoo" and v["PGPASSWORD"] == "s3cret", v
         assert v["session_host"] == "wt_x.localhost", v
+
+
+@case
+def under_wsl_a_session_listens_on_the_ipv4_loopback():
+    # a browser on Windows reaches a server in WSL on 127.0.0.1 only (mirrored networking forwards no ::1)
+    v = common_vars(None, osrelease="6.6.87.2-microsoft-standard-WSL2")
+    assert (v["WT_HTTP_INTERFACE"], v["session_host"]) == ("127.0.0.1", "wt_x.localhost"), v
+    assert common_vars(["WT_HTTP_INTERFACE=::1"], osrelease="5.15.0-Microsoft")["WT_HTTP_INTERFACE"] == "::1"
 
 
 @case
@@ -1452,7 +1462,8 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
         stubs = {"git": f'case "$*" in "-C {root}/src/acme-addons "*) echo "git $*" >> {root / "stubs.log"} ;;'
                         f' *) exec {shlex.quote(shutil.which("git"))} "$@" ;; esac\n'
                         f'case "$*" in *"worktree list"*) echo "worktree {root}/.worktrees/x" ;; esac\n',
-                 "psql": "", "systemctl": ""}
+                 "psql": "", "systemctl": "", "getent": ""}
+        (root / "osrelease").write_text("6.8.0-48-generic\n")
         for name, body in stubs.items():
             (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{body}")
             (bin_dir / name).chmod(0o755)
@@ -1460,7 +1471,8 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
     proc = subprocess.run(["bash", str(scripts / "wt-start.sh"), *argv], cwd=root, capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
                           env={**os.environ, "HOME": str(root), "WT_TEST_PROJECT_DIR": str(root),
-                               "PATH": f"{bin_dir}:{os.environ['PATH']}", **(extra_env or {})})
+                               "PATH": f"{bin_dir}:{os.environ['PATH']}", "WT_OSRELEASE": str(root / "osrelease"),
+                               **(extra_env or {})})
     return proc.returncode, proc.stdout + proc.stderr, env_dir / "odoo.conf"
 
 
@@ -1473,6 +1485,32 @@ def a_loopback_session_keeps_the_dev_conf():
             options = parse_conf(conf_path.read_text())["options"]
             assert options["admin_passwd"] == "odoo" and options.keys() == conf(render()).keys(), (interface, options)
             assert options["http_interface"] == (interface or "::1"), options
+
+
+@case
+def a_wsl_session_listens_on_127_0_0_1_and_stays_a_loopback_session():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        run_wt_start(root)  # lays the project out
+        (root / "osrelease").write_text("6.6.87.2-microsoft-standard-WSL2\n")
+        rc, out, conf_path = run_wt_start(root)
+        assert rc == 0, out
+        options = parse_conf(conf_path.read_text())["options"]
+        assert (options["http_interface"], options["admin_passwd"]) == ("127.0.0.1", "odoo"), options
+        assert "list_db" not in options, options
+
+
+@case
+def a_session_host_that_does_not_resolve_is_warned_about():
+    # wkhtmltopdf and the queue_job runner call the session back by <DB>.localhost
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and "WARNING" not in out, out
+        (root / "bin/getent").write_text("#!/usr/bin/env bash\nexit 2\n")
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0, out
+        assert "WARNING: wt_x.localhost does not resolve on this machine" in out and "libnss-myhostname" in out, out
 
 
 @case
