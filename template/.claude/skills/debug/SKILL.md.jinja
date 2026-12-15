@@ -17,6 +17,23 @@ each leaves an artifact (a test, a script, a log excerpt) that goes to the ticke
    fix) or an `{{ dev_odoo_cmd }} shell` script that prints the wrong state.
 4. Narrow, fix, keep the reproduction as the regression test.
 
+## Before naming a cause
+
+- **The registry is the authority, not the source file**: a later addon can
+  replace or drop a compute or a method. `env[model]._fields[name].compute`,
+  `.related`, `.depends` and `type(env[model]).__mro__` in a shell show what runs.
+- **Revert before you attribute**: a failure near your change stays "not yet
+  attributed" until the same command has run with your diff reverted; failing
+  there too, it is not yours.
+- **A green test can pin the defect**: check what an existing test's docstring
+  claims against the code it names, and run the whole module suite after a
+  behaviour change. On a reused env, trust a green run only once the worktree is
+  not behind its base: `git rev-list --left-right --count origin/<base>...HEAD`
+  starts with `0`.
+- **"Not in production yet"** is answered from the remote branch after a
+  `git fetch`, or the newest production dump, never from the merge-base: the
+  base branch moved on after yours split off.
+
 ## Channel 1 — targeted test (preferred)
 
 ```bash
