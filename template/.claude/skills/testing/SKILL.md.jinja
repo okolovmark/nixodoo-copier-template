@@ -79,6 +79,8 @@ class TestMyModel(TransactionCase):
 Base class **directly inherits `TransactionCase`** (or `HttpCase`); tests inherit that base directly. **Do not** use a mixin that requires the test class to combine it with `TransactionCase`. Mirrors Odoo core (`addons/account/tests/common.py:AccountTestInvoicingCommon`).
 
 ```python
+import uuid
+
 from odoo.tests.common import TransactionCase
 
 
@@ -88,7 +90,8 @@ class {{ class_prefix }}Common(TransactionCase):
         super().setUpClass()
         cls.partner = cls.env['res.partner'].create({
             'name': 'Test Partner',
-            'email': 'test@example.com',
+            # unique: a database restored from production may hold any fixed address
+            'email': f'partner-{uuid.uuid4().hex[:12]}@example.com',
         })
         cls.product = cls.env['product.product'].create({
             'name': 'Test Product',
@@ -307,8 +310,9 @@ read it before debugging a failing, flaky or suspiciously green test:
 - Function descriptor binding when a function is captured as a class attribute (`staticmethod(...)`)
 - Magic numbers — assertion RHS only, derive from setup
 - Multi-company: a fixture granting the acting user both companies proves nothing
-- Restored-prod-dump traps: currency-factor diffs, portal 404 without `authenticate(None, None)`, lagging sequences, reused live records, fiscal-year locks
-- Believing a run: test COUNT ≠ 0, grep for `skipped`, `Address already in use`
+- Restored-prod-dump traps: currency-factor diffs, portal 404 without `authenticate(None, None)`, lagging sequences, reused live records, fiscal-year locks, fixed emails, whose "today", holidays, crons off, menu group equality
+- Raw SQL in a test: `flush_all()` before `cr.execute`, `invalidate_all()` after
+- Believing a run: test COUNT ≠ 0, grep for `skipped`, `Address already in use`, no writing check on the same DB while it runs
 - Browser tests: silent skip without websocket-client, boolean `_wait_ready`, `--test-tags /module:Class` selector
 - `get_view()` removes group-gated nodes for the superuser too: read `_get_combined_arch()` or the arch as a user holding the group
 
