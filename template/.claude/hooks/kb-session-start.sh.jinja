@@ -140,8 +140,16 @@ context() {
             ;;
     esac
     # The env updates waiting for this developer (.kb/updates notes of this repository): what
-    # the model must act on first, so ahead of the sync lines. A kb without kb updates says nothing.
-    kb updates --scope "$SCOPE" --json 2>/dev/null | python3 -c '
+    # the model must act on first, so ahead of the sync lines. A kb without kb updates gets the
+    # upgrade line instead; any other kb error says nothing.
+    local updates
+    updates=$(kb updates --scope "$SCOPE" --json 2>&1)
+    case "$updates" in
+        *"No such command 'updates'"*)
+            echo "kb: this kb predates team updates (.kb/updates notes), so an env update waiting for this checkout is not shown. Tell the user; the fix: nix run .#kb-setup -- --upgrade"
+            ;;
+    esac
+    printf '%s' "$updates" | python3 -c '
 import json, sys
 try:
     updates = json.load(sys.stdin).get("updates") or []

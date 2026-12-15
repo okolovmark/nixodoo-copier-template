@@ -299,7 +299,7 @@ def main():
     check("plain: nothing on stderr", proc.stderr == "", proc.stderr)
     check("plain: the git sync fetches first", ["sync", "git", "--fetch"] in calls
           and ["sync", "git"] not in calls, calls)
-    check("plain: no env update line", "env update waiting" not in out, out[:600])
+    check("plain: no env update line", "env update waiting" not in out and "predates team updates" not in out, out[:600])
     check("plain: the identity record looked up, present, no line", ["show", IDENTITY, "--scope", SCOPE] in calls
           and "user_identity" not in out, calls)
     check("rig: the stub index alone is over the cap, so cutting it means something",
@@ -445,6 +445,8 @@ def main():
           and calls.index(["sync", "git", "--fetch"]) < calls.index(["sync", "git"]), calls)
     check("old kb: no usage error from the sync or updates", "No such option" not in out
           and "No such command" not in out and "kb: git: 3 decision records" in out, out[:600])
+    check("old kb: the upgrade line for team updates", "kb: this kb predates team updates" in out
+          and "nix run .#kb-setup -- --upgrade" in out, out[:900])
 
     # env updates waiting: one line each, ahead of the sync lines, inside the preview
     updates = {"date": "2026-10-22", "scope": SCOPE, "updates": [
