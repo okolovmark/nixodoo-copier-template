@@ -10,7 +10,7 @@ PATTERNS=(
     'rm -rf /'
     'rm -rf ~'
     'rm -rf \.($|[[:space:]])'
-    'git push --force'
+    'git push --force($|[[:space:]])'  # not --force-with-lease: refused once the remote moved
     'git push -f($|[[:space:]])'
     'git reset --hard'
     'git clean -fd'

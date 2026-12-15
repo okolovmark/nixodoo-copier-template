@@ -8,8 +8,14 @@ FILE_PATH=$(echo "$INPUT" | python3 -c "import sys,json; print(json.load(sys.std
 # Only .py files
 [[ "$FILE_PATH" != *.py ]] && exit 0
 
-# Only our custom modules
-[[ "$FILE_PATH" != *src/{{ custom_repo_name }}/* ]] && exit 0
+# Only our custom modules: the base checkout, or a pipeline worktree of it
+# (.worktrees/<slug>/, where the code is edited; .worktrees/_env and _envrepo are not it)
+case "$FILE_PATH" in
+    *src/{{ custom_repo_name }}/*) ;;
+    */.worktrees/_*) exit 0 ;;
+    */.worktrees/*) ;;
+    *) exit 0 ;;
+esac
 
 # Only if file exists (Write might create new files that fail)
 [[ ! -f "$FILE_PATH" ]] && exit 0
@@ -19,5 +25,7 @@ FILE_PATH=$(echo "$INPUT" | python3 -c "import sys,json; print(json.load(sys.std
 RUFF="$HOME/{{ dev_nix_profile_rel }}/bin/ruff"
 [[ -x "$RUFF" ]] || RUFF=ruff
 
-"$RUFF" check --fix --quiet --ignore F401 "$FILE_PATH" 2>/dev/null || true
-"$RUFF" format --quiet "$FILE_PATH" 2>/dev/null || true
+# --force-exclude: a path named on the command line skips the repo config's exclude
+# lists otherwise, and a file kept out of formatting there (vendored code) must stay as is
+"$RUFF" check --fix --quiet --force-exclude --ignore F401 "$FILE_PATH" 2>/dev/null || true
+"$RUFF" format --quiet --force-exclude "$FILE_PATH" 2>/dev/null || true
