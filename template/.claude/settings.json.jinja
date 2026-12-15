@@ -27,6 +27,15 @@
             "timeout": 60
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/kb-session-start.sh --pinned",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "SessionEnd": [

@@ -5,11 +5,13 @@
 # .#kb-setup). Never exits non-zero: a session must always start.
 #
 # Claude Code keeps at most 10,000 characters of a hook's output in context; past that the
-# model gets a path and the first 2,000 characters. So the start carries the index header and
-# its Pinned section (kb index lists the recent records) and one count line for the standup (kb
-# today prints the list, the kb band shows it; nothing is recorded as shown), and whatever the
-# model must act on (the compaction note, a stale schema, NO MEMORY, decision records kb
-# cannot vouch for) prints first. FIT then holds the whole output under BUDGET characters: past
+# model gets a path and the first 2,000 characters. It measures each hook command's output on
+# its own, so the start is two commands of this script: the first carries the index header,
+# the CRITICAL pinned rules and a count of the others (kb index lists the recent records), one
+# count line for the standup (kb today prints the list, the kb band shows it; nothing is
+# recorded as shown), and whatever the model must act on (the compaction note, a stale schema,
+# NO MEMORY, decision records kb cannot vouch for), printed first; the second (--pinned)
+# carries the other pinned rules alone. FIT holds each output under BUDGET characters: past
 # it the last pinned rules give way to a line naming kb index, then the end of the output to a
 # line saying it was cut; a CRITICAL rule gives way to neither, unless those rules alone pass
 # the budget. Every session gets the same output, a pipeline child included. Notices (kb add --once) are the user's and
@@ -20,8 +22,9 @@
 set -u
 # characters as Claude Code counts them, with room under its 10,000 for what it adds
 BUDGET=9500
+MODE="${1:-}"
 if ! command -v kb >/dev/null 2>&1; then
-    echo "kb: kb is not installed, so this session has no project memory. To set it up: nix run .#kb-setup"
+    [ "$MODE" = --pinned ] || echo "kb: kb is not installed, so this session has no project memory. To set it up: nix run .#kb-setup"
     exit 0
 fi
 
@@ -141,12 +144,20 @@ context() {
     [ "$rc" -eq 2 ] && opened=$(open_session)
     [ -n "$opened" ] && printf '%s\n' "$opened" | sed "s/^/kb: session /"
 
-    # The index: its header and the Pinned section; the other records only as a count.
+    # The index: its header and the CRITICAL pinned rules; the other pinned rules as a count (the
+    # --pinned command prints them), the other records as a count.
     kb index --scope "$SCOPE" 2>/dev/null | awk '
         NR == 1 { print; next }
         /^## / { section = $0; if (section == "## Pinned") print "\n## Pinned"; next }
-        /^- \[/ { if (section == "## Pinned") print; else recent++ }
-        END { if (recent) printf "\n%d recent records are left out here: kb index lists them, kb search finds any record.\n", recent }
+        /^- \[/ {
+            if (section != "## Pinned") recent++
+            else if (/\] CRITICAL /) print
+            else pinned++
+        }
+        END {
+            if (pinned) printf "+%d pinned rules below CRITICAL: the session start prints them in a block of their own (kb index lists them).\n", pinned
+            if (recent) printf "\n%d recent records are left out here: kb index lists them, kb search finds any record.\n", recent
+        }
     '
 
     # The standup as one count line, and the sessions closed without a summary (the model is
@@ -237,7 +248,25 @@ if not fits(lines):
 sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
 '
 
-out=$(context)
+# The second SessionStart command (--pinned): the pinned rules below CRITICAL, alone, under a cap
+# of their own. Nothing when kb has none or cannot answer: the first command says why.
+pinned_rest() {
+    local rules
+    rules=$(kb index --scope "$SCOPE" 2>/dev/null | awk '
+        /^## / { section = $0; next }
+        /^- \[/ && section == "## Pinned" && !/\] CRITICAL / { print }
+    ')
+    [ -n "$rules" ] || return 0
+    echo "kb: the pinned rules below CRITICAL; the CRITICAL ones print with the rest of the session start."
+    echo "## Pinned"
+    printf '%s\n' "$rules"
+}
+
+if [ "$MODE" = --pinned ]; then
+    out=$(pinned_rest)
+else
+    out=$(context)
+fi
 fitted=$(printf '%s\n' "$out" | python3 -c "$FIT" "$BUDGET" 2>/dev/null) && [ -n "$fitted" ] || fitted=${out:0:BUDGET}
 [ -n "$fitted" ] && printf '%s\n' "$fitted"
 exit 0
