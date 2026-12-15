@@ -14,6 +14,7 @@ Facts verified on Odoo 16 source; re-verify on later majors where marked.
 - `base.menu_custom` is developer-mode-only
 - Action `search_default_group_*` overrides the pivot arch's row axis
 - Hiding "New" in the m2m picker dialog
+- OWL template expressions: no `not`, few JS globals
 
 {% if odoo_version == '16.0' %}
 ## Odoo 16 has no expression-valued `invisible`/`readonly`/`required`
@@ -114,3 +115,23 @@ the embedded tree's `create` flag:
     </tree>
 </field>
 ```
+
+## OWL template expressions: no `not`, few JS globals
+
+The OWL template compiler (`web/static/lib/owl/owl.js`) rewrites the words
+`and`, `or`, `gt`, `gte`, `lt`, `lte` into operators (`WORD_REPLACEMENT`) and
+reads every other bare name from the component context, except the names in
+`RESERVED_WORDS` (`true`, `false`, `null`, `undefined`, `new`, `Math`, `Array`,
+`Object`, `Date`, `RegExp`, `console`, `window` and a few more).
+
+- `not` is not rewritten: `t-if="not state.loading"` compiles to
+  `ctx['not'] ...`, and the whole template fails to compile (`OwlError: Failed
+  to compile template ... Unexpected identifier`). For a systray item that is
+  every page of the client. Write `!state.loading`.
+- `String(x)`, `Number(x)`, `Boolean(x)`, `JSON.stringify(x)`, `parseInt(x)` are
+  looked up on the context and throw `ctx.String is not a function`; the
+  component never mounts and the screen stays blank. Do the conversion in a
+  component method and call that. Methods on values (`list.join(", ")`,
+  `value.toFixed(2)`) work.
+- Python, tests and `-u` say nothing about either: the only signal is the
+  browser console, or a browser test (testing skill).
