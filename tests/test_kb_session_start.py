@@ -124,7 +124,16 @@ if args[:2] == ["sync", "odoo"]:
     print(env("KB_STUB_SYNC", "odoo: 9 open tasks, 0 new, 0 updated, 0 closed"))
     sys.exit(0)
 if args[:2] == ["sync", "git"]:
+    if "--fetch" in args and env("KB_STUB_OLD"):
+        print("Usage: kb sync git [OPTIONS]\nTry 'kb sync git --help' for help.\n\nError: No such option: --fetch", file=sys.stderr)
+        sys.exit(2)
     print(env("KB_STUB_SYNC_GIT", "git: 3 decision records, 0 new, 0 updated, 0 archived"))
+    sys.exit(0)
+if args[:1] == ["updates"]:
+    if env("KB_STUB_OLD"):
+        print("Usage: kb [OPTIONS] COMMAND [ARGS]...\nTry 'kb --help' for help.\n\nError: No such command 'updates'.", file=sys.stderr)
+        sys.exit(2)
+    print(env("KB_STUB_UPDATES", '{"date": "2026-10-22", "scope": "acme-odoo-16", "updates": []}'))
     sys.exit(0)
 if args[:2] == ["adr", "check"]:
     mode = env("KB_STUB_ADR", "ok")
@@ -288,6 +297,9 @@ def main():
     check("plain: nothing left out", LEFT_OUT not in out and CUT_LINE not in out)
     check(f"plain: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
     check("plain: nothing on stderr", proc.stderr == "", proc.stderr)
+    check("plain: the git sync fetches first", ["sync", "git", "--fetch"] in calls
+          and ["sync", "git"] not in calls, calls)
+    check("plain: no env update line", "env update waiting" not in out and "predates team updates" not in out, out[:600])
     check("plain: the identity record looked up, present, no line", ["show", IDENTITY, "--scope", SCOPE] in calls
           and "user_identity" not in out, calls)
     check("rig: the stub index alone is over the cap, so cutting it means something",
@@ -429,6 +441,35 @@ def main():
     check("old kb: no usage error in context", "No such" not in out and "Usage:" not in out, out[:400])
     check("old kb: no notices line, kb notices never called", no_notices(out, calls), calls)
     check("old kb: the pinned count and the standup count", PINNED_COUNT in out and STANDUP_LINE in out)
+    check("old kb: the git sync retried without --fetch", ["sync", "git", "--fetch"] in calls and ["sync", "git"] in calls
+          and calls.index(["sync", "git", "--fetch"]) < calls.index(["sync", "git"]), calls)
+    check("old kb: no usage error from the sync or updates", "No such option" not in out
+          and "No such command" not in out and "kb: git: 3 decision records" in out, out[:600])
+    check("old kb: the upgrade line for team updates", "kb: this kb predates team updates" in out
+          and "nix run .#kb-setup -- --upgrade" in out, out[:900])
+
+    # env updates waiting: one line each, ahead of the sync lines, inside the preview
+    updates = {"date": "2026-10-22", "scope": SCOPE, "updates": [
+        {"id": 412, "key": f"{SCOPE}:update:2026-10-21-pg18", "scope": SCOPE, "title": "Move the dev database to PostgreSQL 18",
+         "summary": "", "created": "2026-10-21", "pull_only": True, "commit": "a" * 40},
+        {"id": 413, "key": f"{SCOPE}:update:2026-10-22-setup", "scope": SCOPE, "title": "Re-run the project setup",
+         "summary": "", "created": "2026-10-22", "pull_only": False, "commit": "b" * 40}]}
+    proc, calls = rig.run(payload(), KB_STUB_UPDATES=json.dumps(updates))
+    out = proc.stdout
+    first = "kb: env update waiting: [412] Move the dev database to PostgreSQL 18 (since 2026-10-21)."
+    second = "kb: env update waiting: [413] Re-run the project setup (since 2026-10-22)."
+    check("updates: a line each", first in out and second in out, out[:900])
+    check("updates: the pulled one closes itself, the other is closed by hand",
+          "kb show 412 holds the steps; it closes itself once the pull lands." in out
+          and "kb show 413 holds the steps; then kb done 413." in out, out[:900])
+    check("updates: ahead of the sync lines and inside the preview",
+          0 <= out.find(first) < out.find("kb: odoo:") and out.find(second) < PREVIEW, out[:900])
+    check("updates: asked for this scope", ["updates", "--scope", SCOPE, "--json"] in calls, calls)
+    proc, _ = rig.run(payload(), KB_STUB_UPDATES=json.dumps({"error": "gone", "updates": []}))
+    check("updates error: no line", "env update waiting" not in proc.stdout and proc.returncode == 0, proc.stdout[:400])
+    proc, _ = rig.run(payload(), KB_STUB_UPDATES="not json")
+    check("updates garbled: no line, exit 0", "env update waiting" not in proc.stdout and proc.returncode == 0
+          and proc.stderr == "", proc.stdout[:400] + proc.stderr)
 
     # compaction: the note instruction comes first, inside the preview
     proc, _ = rig.run(payload(source="compact"))
@@ -534,17 +575,17 @@ def main():
     # The default branch of the checkout after the Odoo pull: the glossary (kb sync git)
     rig = Rig()
     proc, calls = rig.run(payload())
-    check("glossary: kb sync git called", ["sync", "git"] in calls, calls)
-    check("glossary: after the Odoo pull", ["sync", "git"] in calls
-          and calls.index(["sync", "odoo"]) < calls.index(["sync", "git"]), calls)
+    check("glossary: kb sync git called", ["sync", "git", "--fetch"] in calls, calls)
+    check("glossary: after the Odoo pull", ["sync", "git", "--fetch"] in calls and ["sync", "odoo"] in calls
+          and calls.index(["sync", "odoo"]) < calls.index(["sync", "git", "--fetch"]), calls)
     shutil.rmtree(rig.dir, ignore_errors=True)
 
     # Whether the decision records can be read: kb adr check after both syncs, its lines first
     rig = Rig()
     proc, calls = rig.run(payload())
     adr_call = ["adr", "check", "--scope", SCOPE, "--quiet"]
-    check("adr: checked after both syncs", adr_call in calls
-          and calls.index(["sync", "git"]) < calls.index(adr_call), calls)
+    check("adr: checked after both syncs", adr_call in calls and ["sync", "git", "--fetch"] in calls
+          and calls.index(["sync", "git", "--fetch"]) < calls.index(adr_call), calls)
     check("adr: nothing wrong, no line", "kb: decision records" not in proc.stdout, proc.stdout[:600])
     proc, _ = rig.run(payload(), KB_STUB_ADR="unavailable")
     out = proc.stdout
