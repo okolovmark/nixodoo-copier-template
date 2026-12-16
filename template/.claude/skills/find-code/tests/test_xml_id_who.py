@@ -83,6 +83,16 @@ with tempfile.TemporaryDirectory() as tmp:
     print("a model name")
     check("no definition for a model name", lsp.xml_id_who("res.partner", root=str(root)) == ([], []))
 
+    print("a matching line holding a Unicode line separator")
+    # grep ends a line at \n only; str.splitlines() also splits at U+2028 and its kin
+    write(root, "src/repo/mod_a/static/src/js/sep.js",
+          'const view = "mod_a.view_tree"; const sep = "\u2028";\n')
+    try:
+        defs, refs = lsp.xml_id_who("mod_a.view_tree", root=str(root))
+    except ValueError as error:
+        defs, refs = None, error
+    check("a line with U+2028 is read whole", defs is not None and "src/repo/mod_a/static/src/js/sep.js:1" in refs, refs)
+
 if failures:
     print(f"\n{len(failures)} check(s) failed")
     sys.exit(1)
