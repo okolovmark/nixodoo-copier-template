@@ -530,7 +530,8 @@ def xml_id_who(ident, root=None):
     def grep(pattern, includes):
         cmd = ["grep", "-rnE"] + [f"--include={inc}" for inc in includes] + [pattern, src]
         out = subprocess.run(cmd, capture_output=True, text=True).stdout
-        for hit in out.splitlines():
+        # grep ends a line at \n only: splitlines() would also split at U+2028 inside a match
+        for hit in filter(None, out.split("\n")):
             path, line, text = hit.split(":", 2)
             yield os.path.relpath(path, root), line, text
 
@@ -705,7 +706,7 @@ def main():
              rf"(def {re.escape(ident)}\(|{re.escape(ident)} = fields\.)",
              os.path.join(ROOT, "src")],
             capture_output=True, text=True)
-        for hit in rg.stdout.splitlines():
+        for hit in filter(None, rg.stdout.split("\n")):
             path, line, text = hit.split(":", 2)
             loc = f"{os.path.relpath(path, ROOT)}:{line}"
             if loc not in seen:
