@@ -33,6 +33,8 @@ export type EnvSnapshot = {
   addons: { git: GitStatus | null } | null
   services: Service[]
   wts: WtEnv[]
+  // WT_HOST_SUFFIX of the project's .env, the domain of every env's address; absent reads as localhost
+  hostSuffix?: string
 }
 
 declare module 'claude-code' {

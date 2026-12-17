@@ -98,7 +98,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
 - **Claude Code mods** (function-hook plugins under `.claude/skills/<name>/`, loaded in a
   trusted workspace): **odoo-env-band**, a row above the prompt with the checkouts this
   session works in (env repo, addons, its worktree env: branch, changes, ahead/behind as `✓ ±N ↑N
-  ↓N`, port, and an `open` button for its address) after the postgres cluster's state, a
+  ↓N`, port, and an `open` button for its address, `http://<db>.<WT_HOST_SUFFIX>:<port>/web`; over ssh,
+  where the browser is on another machine, a `link` button that copies the address and names it in a
+  toast, and the pane writes it out) after the postgres cluster's state, a
   worktree's port and state beside its label and a bar between each two groups;
   **settings-sync**, `/settings-sync` then `/settings-sync apply`: the team's Claude settings
   (user and project-local) added to a machine's, never overwriting, from two layers, the template's
