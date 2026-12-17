@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { ADDONS, PORTS, PROJECT_DIR_VAR } from '../hooks/config'
-import { parseActive, parseGitStatus, touchedBy, worktreeSlug, wtDb } from '../hooks/env'
+import { envUrl, hostSuffix, parseActive, parseGitStatus, touchedBy, worktreeSlug, wtDb } from '../hooks/env'
 
 const PROJECT = '/p'
 const AT = { project: PROJECT, cwd: PROJECT, addons: ADDONS }
@@ -43,6 +43,14 @@ const panes: string[] = []
 const spawned: { argv: string[]; cwd: string | undefined }[] = []
 // how the next spawned script ends: what it writes, its exit code
 let script = { stdout: 'wt env done\n', stderr: '', code: 0 }
+// the project's .env, the engine's environment, how xdg-open ends and whether a copy takes
+let dotenv = ''
+let vars: Record<string, string> = {}
+let xdgExit = 0
+let copyTakes = true
+// what went to a clipboard, and the toasts shown
+const copies: { text: string; surface: string }[] = []
+const toasts: string[] = []
 
 // two worktree envs on the machine (proj-1 up, proj-2 down); pg up
 function engine(on: On, cwd: string, history: Use[] = []): void {
@@ -60,12 +68,29 @@ function engine(on: On, cwd: string, history: Use[] = []): void {
   }))
   // proj-1 recorded its database at wt-start; proj-2's db file is empty, so it falls back to wt_<slug>
   on('fs.read', (_$, e) => ({
-    value: e.path.endsWith('/db')
-      ? e.path.includes('proj-1') ? 'wt_proj_1_102026\n' : ''
-      : e.path.includes('proj-1') ? '2701\n' : '2702\n',
+    value: e.path.endsWith('/.env')
+      ? dotenv
+      : e.path.endsWith('/db')
+        ? e.path.includes('proj-1') ? 'wt_proj_1_102026\n' : ''
+        : e.path.includes('proj-1') ? '2701\n' : '2702\n',
   }))
+  on('env.get', (_$, e) => ({ value: vars[e.name] }))
+  on('ui.copy', (_$, e) => {
+    copies.push({ text: e.text, surface: String(e.surface) })
+    return {
+      value: copyTakes ? { isCopied: true as const } : { isCopied: false as const, reason: 'no-clipboard' as const },
+    }
+  })
+  on('ui.toast', (_$, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
   on('process.run', (_$, e) => {
-    if (e.argv[0] === 'xdg-open') opened.push([...e.argv])
+    if (e.argv[0] === 'xdg-open') {
+      opened.push([...e.argv])
+      const stderr = xdgExit === 0 ? '' : 'no method available for opening'
+      return { value: { exitCode: xdgExit, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const dir = String(e.argv[2] ?? '')
     const stdout =
       e.argv[0] !== 'git'
@@ -124,6 +149,14 @@ describe('parsers', () => {
     expect(worktreeSlug('/p/.worktrees/_envrepo', PROJECT)).toBe(null)
     expect(parseActive('active\ninactive\n', ['a', 'b'])).toEqual({ a: true, b: false })
     expect(wtDb('proj-1826-chain')).toBe('wt_proj_1826_chain')
+  })
+
+  test("the .env's host suffix and an env's address", async () => {
+    expect(hostSuffix('PGPORT=16432\nWT_HTTP_INTERFACE=0.0.0.0\nWT_HOST_SUFFIX=box.example.lan\n')).toBe('box.example.lan')
+    expect(hostSuffix('PGPORT=16432\n')).toBe('localhost')
+    expect(hostSuffix('# WT_HOST_SUFFIX=box.example.lan\n')).toBe('localhost')
+    expect(hostSuffix('')).toBe('localhost')
+    expect(envUrl('wt_proj_1_102026', '2701', 'box.example.lan')).toBe('http://wt_proj_1_102026.box.example.lan:2701/web')
   })
 
   test('what counts as working in a checkout', async () => {
@@ -283,4 +316,78 @@ test('the field starts an env by its slug; a failed script shows its last line, 
     { argv: ['bash', '/p/.claude/skills/worktree-env/scripts/wt-start.sh', 'proj-9'], cwd: '/p' },
     { argv: ['bash', '/p/.claude/skills/worktree-env/scripts/wt-start.sh', 'proj-9'], cwd: '/p' },
   ])
+})
+
+const IN_PROJ_1: Use[] = [{ tool_use_id: 'a', tool: 'Edit', input: { file_path: '/p/.worktrees/proj-1/m/x.py' } }]
+
+test("an env's address takes the host suffix the project's .env names", async ($, on) => {
+  dotenv = 'WT_HTTP_INTERFACE=0.0.0.0\nWT_HOST_SUFFIX=box.example.lan\n'
+  opened.length = 0
+  engine(on, PROJECT, IN_PROJ_1)
+  await $.session.start({ cwd: PROJECT, surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'true' })
+  const term = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await term.find({ type: 'Link' }))?.props.href).toBe('http://wt_proj_1_102026.box.example.lan:2701/web')
+  await term.unmount()
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'wt-open-proj-1' })
+  expect(opened).toEqual([['xdg-open', 'http://wt_proj_1_102026.box.example.lan:2701/web']])
+  await ui.unmount()
+  dotenv = ''
+})
+
+test('over ssh the button puts the address on the clipboard and names it, and the pane writes it out', async ($, on) => {
+  const url = 'http://wt_proj_1_102026.box.example.lan:2701/web'
+  dotenv = 'WT_HOST_SUFFIX=box.example.lan\n'
+  vars = { SSH_CONNECTION: '10.0.0.2 51000 10.0.0.5 22' }
+  opened.length = 0
+  copies.length = 0
+  toasts.length = 0
+  engine(on, PROJECT, IN_PROJ_1)
+  await $.session.start({ cwd: PROJECT, surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'true' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'wt-open-proj-1' }))?.props.label).toBe('link')
+  await ui.press({ key: 'wt-open-proj-1' })
+  // xdg-open would run on the host, in front of nobody
+  expect(opened).toEqual([])
+  expect(copies).toEqual([{ text: url, surface: 'desktop' }])
+  expect(toasts).toEqual([`${url} copied: paste it into your browser`])
+  await ui.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await pane.find({ key: 'wts-open-proj-2' }))?.props.label).toBe('link')
+  expect(await pane.find({ text: url })).toBeDefined()
+  expect(await pane.find({ text: 'http://wt_proj_2.box.example.lan:2702/web' })).toBeDefined()
+  await pane.unmount()
+  // the terminal keeps its links: the terminal on the person's machine opens them
+  const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await term.findAll({ type: 'Link' })).map(link => link.props.href)).toEqual([
+    url,
+    'http://wt_proj_2.box.example.lan:2702/web',
+  ])
+  expect(await term.find({ text: url })).toBeUndefined()
+  await term.unmount()
+  vars = {}
+  dotenv = ''
+})
+
+test('where xdg-open fails the address goes to the clipboard, and a copy that does not take names it', async ($, on) => {
+  const url = 'http://wt_proj_1_102026.localhost:2701/web'
+  xdgExit = 3
+  copyTakes = false
+  opened.length = 0
+  copies.length = 0
+  toasts.length = 0
+  engine(on, PROJECT, IN_PROJ_1)
+  await $.session.start({ cwd: PROJECT, surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'true' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ key: 'wt-open-proj-1' }))?.props.label).toBe('open')
+  await ui.press({ key: 'wt-open-proj-1' })
+  expect(opened).toEqual([['xdg-open', url]])
+  expect(copies).toEqual([{ text: url, surface: 'desktop' }])
+  expect(toasts).toEqual([`Open ${url} in your browser`])
+  await ui.unmount()
+  xdgExit = 0
+  copyTakes = true
 })

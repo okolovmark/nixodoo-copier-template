@@ -46,6 +46,17 @@ export function wtDb(slug: string): string {
   return `wt_${slug.replace(/-/g, '_')}`
 }
 
+// WT_HOST_SUFFIX in the project's .env, as wt-common.sh reads it: localhost unless the file names one (a shared
+// server's wildcard domain)
+export function hostSuffix(dotenv: string): string {
+  return /^WT_HOST_SUFFIX=["']?([^"'\s]+)/m.exec(dotenv)?.[1] ?? 'localhost'
+}
+
+// a worktree env's address as wt-start.sh prints it: its database is the subdomain (dbfilter ^%d$)
+export function envUrl(db: string, port: string, suffix: string): string {
+  return `http://${db}.${suffix}:${port}/web`
+}
+
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const WT_PATH = /\.worktrees\/([A-Za-z0-9][A-Za-z0-9._-]*)/g
 const WT_SCRIPT = /\bwt-(?:start|stop|bootstrap|restore|link)\.sh\s+([A-Za-z0-9][A-Za-z0-9._-]*)/g

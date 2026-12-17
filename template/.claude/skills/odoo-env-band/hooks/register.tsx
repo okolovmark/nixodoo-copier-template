@@ -1,8 +1,10 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, UiPressArgument } from 'claude-code'
 
 import type { EnvSnapshot, GitStatus, PaneNote, Service, Touched, WtEnv, WtJob } from '../types'
 import {
+  envUrl,
+  hostSuffix,
   isSameTouched,
   mergeTouched,
   parseActive,
@@ -92,20 +94,35 @@ async function collect($: EngineInterface): Promise<EnvSnapshot> {
     port: service.port,
     isActive: active[service.unit] === true,
   }))
+  const dotenv = await $.fs.read(`${project}/.env`).catch(() => '')
   return {
     env: mine.env ? { git: await gitStatus($, project) } : null,
     addons: mine.addons ? { git: await gitStatus($, `${project}/${ADDONS}`) } : null,
     services,
     wts,
+    hostSuffix: hostSuffix(dotenv),
   }
 }
 
-// a worktree env's address: its database is the subdomain
-const webUrl = (wt: WtEnv) => `http://${wt.db}.localhost:${wt.port}/web`
+const webUrl = (env: EnvSnapshot, wt: WtEnv) => envUrl(wt.db, wt.port, env.hostSuffix ?? 'localhost')
 
-async function openUrl($: EngineInterface, url: string): Promise<void> {
-  const run = await $.process.run(['xdg-open', url], { timeoutMs: 10_000 })
-  if (run.exitCode !== 0) $.ui.toast(`odoo-env-band: xdg-open ${url} failed: ${run.stderr.trim() || run.exitCode}`)
+// Over ssh (the desktop app's SSH sessions among them) the engine and what it starts run on the host, so
+// xdg-open there shows the person nothing
+async function isOverSsh($: EngineInterface): Promise<boolean> {
+  return Boolean(await $.env.get('SSH_CONNECTION'))
+}
+
+// the env in the person's browser: xdg-open on their own machine; over ssh, or where xdg-open fails, the address
+// goes to the clipboard of the surface pressed, and a toast names it
+async function openUrl($: EngineInterface, url: string, surface: UiPressArgument['surface']): Promise<void> {
+  if (!(await isOverSsh($))) {
+    const run = await $.process.run(['xdg-open', url], { timeoutMs: 10_000 }).catch(() => null)
+    if (run?.exitCode === 0) return
+    const why = run?.stderr.trim() || run?.exitCode || 'not run'
+    $.ui.log(`odoo-env-band: xdg-open ${url} failed: ${why}`, { to: 'debug' })
+  }
+  const copied = await $.ui.copy({ text: url, surface })
+  $.ui.toast(copied.isCopied ? `${url} copied: paste it into your browser` : `Open ${url} in your browser`)
 }
 
 // $.ui.open on a pane already open only retitles it: one open behind another tab is closed and opened
@@ -235,6 +252,7 @@ export const register: Register = on => {
 
     const { Box, Button, Link, Text } = $.ui.resolve(e)
     const mine = env.wts.filter(wt => wt.isMine)
+    const openLabel = (await isOverSsh($)) ? 'link' : 'open'
 
     const gitState = (git: GitStatus | null, defaults: readonly string[], isWorktree: boolean) =>
       git === null ? (
@@ -285,12 +303,16 @@ export const register: Register = on => {
             {`:${wt.port} ${wt.isActive ? '●' : '○'}`}
           </Text>
           {gitState(wt.git, [ADDONS_BRANCH], true)}
-          {/* the session is served by its database's subdomain (dbfilter ^%d$); a remote surface draws only an
-              https: Link as a link, so there `open` is a button that opens the browser */}
+          {/* a remote surface draws only an https: Link as a link, so there it is a button: it opens the browser,
+              or over ssh puts the address on the clipboard */}
           {e.surface === 'terminal' ? (
-            <Link href={webUrl(wt)} label="open" />
+            <Link href={webUrl(env, wt)} label="open" />
           ) : (
-            <Button key={`wt-open-${wt.slug}`} label="open" onPress={() => openUrl($, webUrl(wt))} />
+            <Button
+              key={`wt-open-${wt.slug}`}
+              label={openLabel}
+              onPress={press => openUrl($, webUrl(env, wt), press.surface)}
+            />
           )}
         </Box>
       )),
@@ -332,6 +354,8 @@ export const register: Register = on => {
     const running = await read($, jobs)
     const last = await read($, note)
     const wts = env?.wts ?? []
+    // over ssh the button cannot open the browser: the address is written out too
+    const isRemote = await isOverSsh($)
     // a start whose env dir wt-start has not made yet
     const pending = running.filter(job => job.action === 'start' && !wts.some(wt => wt.slug === job.slug))
 
@@ -358,21 +382,27 @@ export const register: Register = on => {
         )}
         {env === null && <Text dimColor>reading the worktree envs…</Text>}
         {env !== null && wts.length === 0 && pending.length === 0 && <Text dimColor>no worktree env</Text>}
-        {wts.map(wt => (
-          <Box flexDirection="row" columnGap={1} flexWrap="wrap">
-            <Text bold={wt.isMine}>{wt.slug}</Text>
-            <Text color={wt.isActive ? 'green' : undefined} dimColor={!wt.isActive}>
-              {`:${wt.port} ${wt.isActive ? '●' : '○'}`}
-            </Text>
-            <Text dimColor>{wt.db}</Text>
-            {e.surface === 'terminal' ? (
-              <Link href={webUrl(wt)} label="open" />
-            ) : (
-              <Button key={`wts-open-${wt.slug}`} label="open" onPress={() => openUrl($, webUrl(wt))} />
-            )}
-            {controls(wt)}
-          </Box>
-        ))}
+        {env !== null &&
+          wts.map(wt => (
+            <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+              <Text bold={wt.isMine}>{wt.slug}</Text>
+              <Text color={wt.isActive ? 'green' : undefined} dimColor={!wt.isActive}>
+                {`:${wt.port} ${wt.isActive ? '●' : '○'}`}
+              </Text>
+              <Text dimColor>{wt.db}</Text>
+              {e.surface === 'terminal' ? (
+                <Link href={webUrl(env, wt)} label="open" />
+              ) : (
+                <Button
+                  key={`wts-open-${wt.slug}`}
+                  label={isRemote ? 'link' : 'open'}
+                  onPress={press => openUrl($, webUrl(env, wt), press.surface)}
+                />
+              )}
+              {isRemote && e.surface !== 'terminal' && <Text>{webUrl(env, wt)}</Text>}
+              {controls(wt)}
+            </Box>
+          ))}
         {pending.map(job => (
           <Box flexDirection="row" columnGap={1}>
             <Text>{job.slug}</Text>
