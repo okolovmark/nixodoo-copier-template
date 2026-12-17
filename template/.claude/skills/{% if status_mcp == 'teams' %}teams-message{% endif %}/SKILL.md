@@ -18,6 +18,11 @@ MCP server to install.
 
 ## Hard rules
 
+- **Not Teams at all when the message is a task for a developer with a kb.** Something a
+  developer's assistant should do (fix their records, a change in their module, a check)
+  goes kb to kb: `kb add "<title>" --to <handle> --body-file <f> ...  # user-picked-kb`
+  (CLAUDE.md, "Tasks for a teammate"; `kb status` lists who has a kb). Teams carries the
+  rest: people without a kb, discussions, secrets, answers and heads-ups with no action.
 - **Write HTML and pass `bodyType: "html"`.** The connector does **no markdown
   pass at all** — it takes text or HTML and sanitizes the HTML. Markdown syntax
   posted as a body lands **literally**: `**Modules:**` renders as asterisks,
