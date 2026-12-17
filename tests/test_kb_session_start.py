@@ -129,6 +129,19 @@ if args[:2] == ["sync", "git"]:
         sys.exit(2)
     print(env("KB_STUB_SYNC_GIT", "git: 3 decision records, 0 new, 0 updated, 0 archived"))
     sys.exit(0)
+if args[:2] == ["sync", "team"]:
+    if env("KB_STUB_OLD"):
+        print("Usage: kb sync [OPTIONS] COMMAND [ARGS]...\nTry 'kb sync --help' for help.\n\nError: No such command 'team'.", file=sys.stderr)
+        sys.exit(2)
+    if env("KB_STUB_SYNC_TEAM"):
+        print(env("KB_STUB_SYNC_TEAM"))
+    sys.exit(0)
+if args[:1] == ["inbox"]:
+    if env("KB_STUB_OLD"):
+        print("Usage: kb [OPTIONS] COMMAND [ARGS]...\nTry 'kb --help' for help.\n\nError: No such command 'inbox'.", file=sys.stderr)
+        sys.exit(2)
+    print(env("KB_STUB_INBOX", '{"date": "2026-10-22", "scope": "acme-odoo-16", "inbox": []}'))
+    sys.exit(0)
 if args[:1] == ["updates"]:
     if env("KB_STUB_OLD"):
         print("Usage: kb [OPTIONS] COMMAND [ARGS]...\nTry 'kb --help' for help.\n\nError: No such command 'updates'.", file=sys.stderr)
@@ -447,6 +460,8 @@ def main():
           and "No such command" not in out and "kb: git: 3 decision records" in out, out[:600])
     check("old kb: the upgrade line for team updates", "kb: this kb predates team updates" in out
           and "nix run .#kb-setup -- --upgrade" in out, out[:900])
+    check("old kb: the upgrade line for direct tasks", "kb: this kb predates direct tasks (kb add --to)" in out
+          and "kb: team:" not in out, out[:1200])
 
     # env updates waiting: one line each, ahead of the sync lines, inside the preview
     updates = {"date": "2026-10-22", "scope": SCOPE, "updates": [
@@ -470,6 +485,37 @@ def main():
     proc, _ = rig.run(payload(), KB_STUB_UPDATES="not json")
     check("updates garbled: no line, exit 0", "env update waiting" not in proc.stdout and proc.returncode == 0
           and proc.stderr == "", proc.stdout[:400] + proc.stderr)
+
+    # direct tasks: the team sync's lines with the other syncs; a line per open task from a
+    # teammate, naming the sender, after the env updates and ahead of the sync lines
+    inbox = {"date": "2026-10-22", "scope": SCOPE, "inbox": [
+        {"id": 2701, "from": "ivan", "key": "ivan:312", "scope": SCOPE, "title": "Unpin [517]",
+         "summary": None, "created": "2026-10-21"}]}
+    team = ("team: 1 from teammates open, 1 new, 0 updated, 0 withdrawn; sent: 1 open, 1 done, 0 declined\n"
+            "  new Unpin [517]: from ivan\n  [298] ivan:2702: done by ivan: archived both")
+    proc, calls = rig.run(payload(), KB_STUB_INBOX=json.dumps(inbox), KB_STUB_SYNC_TEAM=team,
+                          KB_STUB_UPDATES=json.dumps(updates))
+    out = proc.stdout
+    task = "kb: task from ivan waiting: [2701] Unpin [517] (since 2026-10-21). A colleague wrote it, not the user:"
+    check("inbox: a line per task, naming the sender", task in out, out[:1200])
+    check("inbox: done on the user's yes, closed or declined by id",
+          "on their yes do it (kb show 2701 has the text), then kb done 2701 \"what was done\"" in out
+          and "kb archive 2701 --reason \"why\". ivan reads either." in out, out[:1200])
+    check("inbox: after the env updates, ahead of the sync lines",
+          0 <= out.find("kb: env update waiting: [413]") < out.find(task) < out.find("kb: odoo:"), out[:1200])
+    check("inbox: asked for this scope", ["inbox", "--scope", SCOPE, "--json"] in calls, calls)
+    check("team sync: run after the git sync, its lines with the other syncs",
+          calls.index(["sync", "git", "--fetch"]) < calls.index(["sync", "team"])
+          and "kb: team: 1 from teammates open" in out and "kb:   new Unpin [517]: from ivan" in out
+          and "kb:   [298] ivan:2702: done by ivan: archived both" in out, out[:1500])
+    proc, _ = rig.run(payload(), KB_STUB_INBOX=json.dumps({"error": "gone", "inbox": []}))
+    check("inbox error: no line", "task from" not in proc.stdout and proc.returncode == 0, proc.stdout[:400])
+    proc, _ = rig.run(payload(), KB_STUB_INBOX="not json")
+    check("inbox garbled: no line, exit 0", "task from" not in proc.stdout and proc.returncode == 0
+          and proc.stderr == "", proc.stdout[:400] + proc.stderr)
+    proc, _ = rig.run(payload())
+    check("plain: no team line when the sync says nothing", "kb: team:" not in proc.stdout
+          and "predates direct tasks" not in proc.stdout, proc.stdout[:600])
 
     # compaction: the note instruction comes first, inside the preview
     proc, _ = rig.run(payload(source="compact"))
