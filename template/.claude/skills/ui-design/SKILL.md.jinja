@@ -1,6 +1,6 @@
 ---
 name: ui-design
-description: "Load before ANY change to an Odoo {{ odoo_version }} view: form, list, kanban, search or wizard arch, an OWL template, a stylesheet. How a backend screen gets its look (built-in view elements, field widgets, the bundled Bootstrap utilities, never a per-form stylesheet) and the phone check every view change passes before it is done. Also for turning a mockup (Claude Design, Figma, an HTML prototype) into a view and for reviewing a diff that touches views or styles."
+description: "Load before ANY change to an Odoo {{ odoo_version }} view: form, list, kanban, search or wizard arch, an OWL template, a stylesheet. How a backend screen gets its look (built-in view elements, field widgets, the bundled Bootstrap utilities, never a per-form stylesheet) and the phone check every view change passes before it is done. Also for the wording of any text a user reads (labels, buttons, confirms, empty-list help, error messages), for turning a mockup (Claude Design, Figma, an HTML prototype) into a view and for reviewing a diff that touches views or styles."
 ---
 
 # Odoo {{ odoo_version }} UI design: built-in first, usable on a phone
@@ -158,6 +158,32 @@ Written like this:
 - Colours come from variables (`$o-*`, Bootstrap theme variables,
   `var(--o-*)`), never hex literals; no `!important`.
 - It passes the phone check like any view.
+
+## Text on the screen
+
+Every string a user reads: a field's label and `help`, a button, a `confirm`,
+a banner, an action's `help`, a `UserError` or `ValidationError`. Many readers
+are not native English speakers.
+
+- Plain English: the subject first, the problem in the reader's words, the
+  action last as an imperative. No colon chains, no reduced relative clause
+  with a thing as its subject ("orders that no line links": "orders that are
+  not linked to any line").
+- An error says what could not be done, why when it is known, and what to do
+  next: "This order cannot be confirmed because it has no delivery address.
+  Add one on the Delivery tab and confirm again." A field name, a model name
+  or an internal code is never the whole message.
+- A button names its action as a verb and an object ("Send Quotation"), never
+  "OK", "Submit" or "Process". A `confirm` names the action, the record and
+  what changes or cannot be undone: "<Action> this <record>? <What changes>."
+- An action's `help` shows whenever the current search finds no record, on
+  first use and under active filters alike (`showNoContentHelper`,
+  `list_renderer.js`): it reads right in both cases and names the next step
+  ("No requests match. Create one, or clear the filters.").
+- A `placeholder` holds an example value ("e.g. ..."); it disappears once the
+  field has a value, so it never carries the only instruction.
+- One term per concept across the screen, its menu and its messages:
+  `CONTEXT.md`'s term where it has one.
 
 ## Rejected in review
 
