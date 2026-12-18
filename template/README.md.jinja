@@ -154,11 +154,6 @@ session start runs, reads `CONTEXT.md` on the default branch into one read-only 
 It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
 in one line.
 
-A markdown memory from before kb (`state.md`, `nodes/`, `journal/` in Claude's memory folder for
-this project) is imported once with `kb migrate state`, then `nodes`, then `journal`, each with
-`--scope {{ project_name }}` and a `--dry-run` first: the
-[migration guide](https://github.com/okolovmark/kb/blob/main/docs/migration.md).
-
 {% if use_entire %}
 ### Entire
 
