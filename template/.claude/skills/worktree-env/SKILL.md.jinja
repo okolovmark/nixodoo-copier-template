@@ -469,6 +469,14 @@ would. `wt-start` runs `scripts/wt-mail.sh` on every start:
   farm older on disk than its `latest_version` in the dump, naming each with both versions,
   its directory and commit: a shared repo behind its pin (or behind the branch it tracks), or a
   kept branch behind the dump (rebase it). With `WT_SKIP_PIN_CHECK=1` it warns and goes on.
+- **A module installed in the dump with no code is named, not stopped on.** A module the
+  project dropped from `addons.yaml` after production uninstalled it is still installed in
+  every dump taken before that uninstall. `wt-restore.sh` lists each module the copy has
+  installed that neither the farm nor Odoo's own folders hold, in a `WARNING:` line. Odoo
+  starts without it (and logs "Some modules are not loaded" at every start), but its views
+  still extend the loaded ones, so a form naming one of its fields fails to render. The cure
+  is a dump taken after the uninstall (`nix run .#download-backup`), or its code linked into
+  the env's farm and the script that uninstalled it in production run on the env.
 - **No filestore:** the dump carries the database only, so no file of a production attachment
   is in an env. Right after the restore `wt-restore.sh` drops the rows of binary field values
   kept in files (`res_field` set: menu icons, the company favicon, images, signatures; the

@@ -2241,21 +2241,24 @@ AHEAD_VERSIONS = {
     "short_ahead": ("16.0.1.0.0", "1.1.0"),         # a manifest without the series
     "same": ("16.0.1.0.0", "1.0.0"),
     "trailing_zeros": ("16.0.1.0.0", "16.0.1.0"),    # equal for Odoo's parse_version: neither side
-    "not_in_farm": ("16.0.1.0", None),               # Odoo's own module
+    "not_in_farm": ("16.0.1.0", None),               # Odoo's own module, in AHEAD_ODOO_FILES
 }
+AHEAD_ODOO_FILES = {"not_in_farm": "addons"}
 
 
 @case
 def a_module_newer_on_disk_than_in_the_dump_is_updated_with_the_changed_ones():
-    rc, out, calls, _files = run_wt_restore(versions=AHEAD_VERSIONS)
+    rc, out, calls, _files = run_wt_restore(versions=AHEAD_VERSIONS, odoo_files=AHEAD_ODOO_FILES)
     assert (rc, updated_modules(calls)) == (0, CHANGED + ",pinned_ahead,short_ahead"), (rc, calls, out)
     assert f"since the dump (2026-10-13): {CHANGED}; newer on disk than in the dump: pinned_ahead,short_ahead" \
         in out, out
+    assert "no code on the addons path" not in out, out
 
 
 @case
 def a_module_newer_on_disk_is_updated_when_no_file_changed_since_the_dump():
-    rc, out, calls, _files = run_wt_restore("odoo_2026-10-20-01-00-00.dump", versions=AHEAD_VERSIONS, dirty=False)
+    rc, out, calls, _files = run_wt_restore("odoo_2026-10-20-01-00-00.dump", versions=AHEAD_VERSIONS, dirty=False,
+                                            odoo_files=AHEAD_ODOO_FILES)
     assert (rc, updated_modules(calls)) == (0, "pinned_ahead,short_ahead"), (rc, calls, out)
     assert "(2026-10-20): none; newer on disk than in the dump: pinned_ahead,short_ahead" in out, out
 
@@ -2263,9 +2266,23 @@ def a_module_newer_on_disk_is_updated_when_no_file_changed_since_the_dump():
 @case
 def modules_level_with_the_dump_add_nothing_to_the_update():
     level = {name: versions for name, versions in AHEAD_VERSIONS.items() if not name.endswith("_ahead")}
-    rc, out, calls, _files = run_wt_restore(versions=level)
+    rc, out, calls, _files = run_wt_restore(versions=level, odoo_files=AHEAD_ODOO_FILES)
     assert (rc, updated_modules(calls)) == (0, CHANGED), (rc, calls, out)
     assert "newer on disk" not in out, out
+
+
+@case
+def a_module_installed_with_no_code_on_the_addons_path_is_named_in_a_warning():
+    # production uninstalled it after the dump was taken, and addons.yaml no longer pins it: its
+    # views still extend the loaded ones, so a form naming one of its fields fails to render
+    versions = {"dropped_b": ("16.0.1.0.1", None), "dropped_a": ("16.0.1.11.0", None),
+                "odoo_core": ("16.0.1.3", None), "odoo_app": ("16.0.1.2", None), "legacy": ("16.0.1.0", None)}
+    rc, out, _calls, _files = run_wt_restore(versions=versions, openerp_files=("legacy",),
+                                             odoo_files={"odoo_core": "odoo/addons", "odoo_app": "addons"})
+    assert rc == 0 and "STATUS: db-ready (wt_x)" in out, (rc, out)
+    warnings = [line for line in out.splitlines() if "no code on the addons path" in line]
+    assert warnings == [f"WARNING: installed in {DUMP} with no code on the addons path: dropped_a, dropped_b"], out
+    assert "nix run .#download-backup" in out, out
 
 
 @case
