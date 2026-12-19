@@ -3936,7 +3936,11 @@ const context = {
   await part('program', () => demo.program());
   for (let n = 1; n <= env.program.steps.length; n++) {
     await part(`begin${n}`, () => demo.begin(n));
-    await part(`step${n}`, () => demo.step(`Caption ${n}`, async () => { log.push(['action']); }));
+    // the last step's action is slower than its caption: a server call of 5 s
+    await part(`step${n}`, () => demo.step(`Caption ${n}`, async () => {
+      log.push(['action']);
+      if (n === env.program.steps.length) clock += 5000;
+    }));
     await part(`check${n}`, () => demo.expect(locator(demo.panes[0].page), 'OK', { label: 'L' }));
   }
   await part('summary', () => demo.summary());
@@ -4018,7 +4022,8 @@ def a_steps_action_starts_a_second_into_its_caption_and_the_step_waits_for_both(
         events = take["parts"][f"step{n}"]
         kinds = [e[0] if e[0] != "hold" else e[1] for e in events]
         # caption shown and read; 1 s in, the action; the rest of the 3 s sentence and a breath; then ms
-        assert kinds == ["show", 1000, "action", 2250, 1500], (n, events)
+        # (step 4's action outlasts its sentence: no wait after it but ms)
+        assert kinds == (["show", 1000, "action", 2250, 1500] if n < 4 else ["show", 1000, "action", 1500]), (n, events)
 
 
 @case
