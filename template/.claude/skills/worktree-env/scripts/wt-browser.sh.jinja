@@ -35,11 +35,13 @@
 # The cast on screen sets the frame (wt-demo.py): one user 1280x720; two panes side by side
 # at 1920x1080 (two users, or a user and the live mailbox); the 2x2 grid at 1920x1080 for
 # three users, or two and the mailbox. Contact and identity fields are blurred by name
-# (demo-blur-fields.txt, and the project's .claude/demo-blur-fields.txt). Every take reads the
-# cards and the captions aloud (Kokoro, the template's session-browser-voice, built the first
-# time); --voice is taken and changes nothing. Only the template's own tests record without it
-# (WT_DEMO_NO_VOICE=1): a demo is never silent. It prints VIDEO / FRAME / DURATION / SIZE, and SHEET, nine frames across the video in
-# one image (<KEY>_demo.png), and warns past 300 s. A take whose check failed, or that broke
+# (demo-blur-fields.txt, and the project's .claude/demo-blur-fields.txt). Every take speaks
+# (Kokoro, the template's session-browser-voice, built the first time): the title, the why, each
+# caption as its action runs, the result line and one sentence on what is not covered; the rest
+# of a card stays on screen, silent. --voice is taken and changes nothing. Only the template's
+# own tests record without it (WT_DEMO_NO_VOICE=1): a demo is never silent. It prints VIDEO /
+# FRAME / DURATION / SIZE, and SHEET, nine frames across the video in one image
+# (<KEY>_demo.png), and a NOTE past 300 s, the 5-minute guideline. A take whose check failed, or that broke
 # off, is kept as <KEY>_demo.failed.mp4 (FAILED_VIDEO). --append adds the recording to the end
 # of the <KEY>_demo.mp4 already there, the program and the checks carried on
 # (<KEY>_demo.state.json).
@@ -394,6 +396,7 @@ env = {
     "key": key, "url": url, "db": db, "title": spec["title"], "program": spec["program"],
     "cast": [dict(m, password=logins[m["role"]]["password"], uid=logins[m["role"]]["uid"]) for m in spec["cast"]],
     "castDomain": spec["castDomain"], "frame": spec["frame"], "panes": panes, "notCovered": spec["notCovered"],
+    "notCoveredSay": spec["notCoveredSay"], "notCoveredCards": spec["notCoveredCards"],
     "blur": spec["blur"], "allowedOrigins": origins,
     "mail": {"url": mail_url, "api": mail_url, "tag": None if mail_tag == "-" else mail_tag} if mail_url else None,
     "voice": {"url": voice_url} if voice_url else None,
@@ -481,4 +484,4 @@ if [ "$SECONDS_LONG" -gt 0 ] && "$FFMPEG" -hide_banner -loglevel error -y -i "$N
         -vf "fps=9/$DURATION,scale=640:-1,tile=3x3" "$NAME.png"; then
     echo "SHEET: $BROWSER_DIR/$NAME.png"
 fi
-[ "$SECONDS_LONG" -le 300 ] || echo "WARNING: $SECONDS_LONG s is over the 5 min target: cut steps or pauses and record again" >&2
+[ "$SECONDS_LONG" -le 300 ] || echo "NOTE: $SECONDS_LONG s is past the 5-minute guideline: fine when the time goes to the steps; trim pauses before steps" >&2

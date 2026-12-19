@@ -3396,17 +3396,19 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
 
 
 @case
-def a_demo_over_5_minutes_is_kept_with_a_warning():
+def a_demo_past_5_minutes_is_kept_with_a_note_not_a_retake():
+    # five minutes is a guideline: a longer take is fine when the time goes to the steps
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root, duration="307.3")
         proc = record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
         assert proc.returncode == 0 and "DURATION: 307 s" in proc.stdout, proc.stdout + proc.stderr
-        assert "WARNING: 307 s is over the 5 min target" in proc.stderr, proc.stderr
+        assert "NOTE: 307 s is past the 5-minute guideline" in proc.stderr, proc.stderr
+        assert "WARNING" not in proc.stderr and "record again" not in proc.stderr, proc.stderr
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         cmd, env = browser_project(root, duration="240.4")
-        assert "WARNING" not in record(root, env, cmd, "x", "record", "s.js", "PROJ-1").stderr
+        assert "NOTE" not in record(root, env, cmd, "x", "record", "s.js", "PROJ-1").stderr
 
 
 @case
@@ -3887,6 +3889,143 @@ def the_demo_helpers_and_the_reference_scenario_fit_what_record_composes():
         check = subprocess.run([node, "-e", "new Function('return (' + require('fs').readFileSync(process.argv[1], 'utf8') + ')')",
                                 str(DEMO_HELPERS)], capture_output=True, text=True)
         assert check.returncode == 0, check.stderr
+
+
+# The helpers run under node against a stand-in page: a clock that waitForTimeout moves, the
+# overlays and the lines the voice is asked to read written down, every clip 3 s long.
+VOICE_TAKE = r"""
+const fs = require('fs');
+const helpers = new Function('return (' + fs.readFileSync(process.argv[2], 'utf8') + ')')();
+const env = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+let clock = 1000000;
+Date.now = () => clock;
+const said = [];
+let log = [];
+global.fetch = async (url, options) => {
+  said.push(JSON.parse(options.body).text);
+  return { ok: true, json: async () => ({ file: `/c/${said.length}.wav`, duration: 3 }) };
+};
+const locator = page => ({
+  first() { return this; }, page: () => page, count: async () => 1, isVisible: async () => true,
+  waitFor: async () => {}, evaluate: async () => 'OK', boundingBox: async () => ({ x: 10, y: 80, width: 50, height: 20 }),
+});
+const newPage = () => {
+  const page = {
+    screencast: {
+      showOverlay: async html => { log.push(['show', html.replace(/\s+/g, ' ')]); return { dispose: async () => {} }; },
+      start: async () => {}, stop: async () => {}, showActions: async () => {}, hideActions: async () => {},
+    },
+    goto: async () => {}, url: () => 'http://env/web', setContent: async () => {}, waitForLoadState: async () => {},
+    evaluate: async () => ({ result: { uid: 7 }, uid: 7, username: 'x' }),
+    locator: () => locator(page), viewportSize: () => ({ width: 1280, height: 720 }),
+    waitForTimeout: async ms => { clock += ms; log.push(['hold', ms]); },
+    context: () => context,
+  };
+  return page;
+};
+const context = {
+  browser: () => ({ newContext: async () => context }), route: async () => {}, addInitScript: async () => {},
+  newPage: async () => newPage(), close: async () => {},
+};
+(async () => {
+  const demo = await helpers(newPage(), env);
+  const parts = {};
+  const part = async (name, fn) => { log = []; await fn(); parts[name] = log; };
+  await demo.start();
+  await part('title', () => demo.title());
+  await part('program', () => demo.program());
+  for (let n = 1; n <= env.program.steps.length; n++) {
+    await part(`begin${n}`, () => demo.begin(n));
+    await part(`step${n}`, () => demo.step(`Caption ${n}`, async () => { log.push(['action']); }));
+    await part(`check${n}`, () => demo.expect(locator(demo.panes[0].page), 'OK', { label: 'L' }));
+  }
+  await part('summary', () => demo.summary());
+  await demo.stop();
+  console.log(JSON.stringify({ said, parts }));
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+
+
+def voice_take(data):
+    """What a take says and holds, the helpers run under node on the spec prepare makes of data."""
+    node = shutil.which("node")
+    if not node:
+        raise Skip("node is not installed: the helpers' take needs it")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = pathlib.Path(tmp, "data.json")
+        source.write_text(json.dumps(data))
+        proc = subprocess.run([sys.executable, str(DEMO_TOOL), "prepare", str(source)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        spec = json.loads(proc.stdout)
+        cast = [dict(m, password="pw", uid=7) for m in spec["cast"]]
+        panes = [dict(p, video=f"{tmp}/{i}.webm") for i, p in enumerate(spec["panes"])]
+        env = {"key": "PROJ-1", "url": "http://env", "db": "db", "title": spec["title"], "program": spec["program"],
+               "cast": cast, "castDomain": spec["castDomain"], "frame": spec["frame"], "panes": panes,
+               "notCovered": spec["notCovered"], "notCoveredSay": spec["notCoveredSay"],
+               "notCoveredCards": spec["notCoveredCards"], "blur": [], "allowedOrigins": ["http://env"],
+               "mail": None, "voice": {"url": "http://voice"}, "state": None}
+        pathlib.Path(tmp, "env.json").write_text(json.dumps(env))
+        pathlib.Path(tmp, "take.js").write_text(VOICE_TAKE)
+        proc = subprocess.run([node, str(pathlib.Path(tmp, "take.js")), str(DEMO_HELPERS), str(pathlib.Path(tmp, "env.json"))],
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        return json.loads(proc.stdout)
+
+
+VOICE_DATA = {
+    "title": "Stage moves work again", "why": "An administrator moves a project on", "mailbox": False,
+    "cast": [{"role": "Admin", "name": "Lena Ortiz", "groups": []}],
+    "steps": [{"title": f"Step title {n}", "expected": f"Result {n}", "role": "Admin", "cases": [n]} for n in (1, 2, 3, 4)],
+    "cases": [{"id": n, "name": f"Case {n}", "state": "passed", "kind": "judge"} for n in range(1, 14)],
+    "notCovered": [],
+}
+
+
+def holds(events):
+    return [e[1] for e in events if e[0] == "hold"]
+
+
+@case
+def the_voice_reads_the_title_the_why_the_captions_the_result_and_one_sentence_on_what_is_not_covered():
+    take = voice_take(VOICE_DATA)
+    assert take["said"] == ["Stage moves work again", "What this video shows. An administrator moves a project on",
+                            "Caption 1", "Caption 2", "Caption 3", "Caption 4", "4 of 4 expectations met.",
+                            "Not shown in this video: 9 cases checked by the acceptance judge."], take["said"]
+    # no step, expected result or case name is read
+    assert not any("Expected" in s or "Step title" in s or "Case 5" in s for s in take["said"]), take["said"]
+
+
+@case
+def a_card_holds_its_silent_part_a_second_per_item_at_least_two():
+    take = voice_take(VOICE_DATA)
+    parts = take["parts"]
+    # the program: the why read (3 s and a breath), then the card whole for its four steps
+    assert holds(parts["program"]) == [3350, 4000], parts["program"]
+    shown = [e[1] for e in parts["program"] if e[0] == "show"]
+    # the steps are on the card from the start, never dimmed as lines waiting to be read
+    assert all(s.count("Expected: Result") == 4 and "opacity: .35" not in s for s in shown), shown
+    summary = holds(parts["summary"])
+    # the result line read, the card for four steps; the not-covered sentence, one block: two
+    assert summary == [3350, 4000, 3350, 2000], summary
+    cards = [e[1] for e in parts["summary"] if e[0] == "show" and "Not covered in this video" in e[1]]
+    assert cards and all("(9)" in c and "Case 13" in c for c in cards), cards
+
+
+@case
+def a_steps_action_starts_a_second_into_its_caption_and_the_step_waits_for_both():
+    take = voice_take(VOICE_DATA)
+    for n in (1, 2, 3, 4):
+        events = take["parts"][f"step{n}"]
+        kinds = [e[0] if e[0] != "hold" else e[1] for e in events]
+        # caption shown and read; 1 s in, the action; the rest of the 3 s sentence and a breath; then ms
+        assert kinds == ["show", 1000, "action", 2250, 1500], (n, events)
+
+
+@case
+def the_step_chip_names_the_step_and_its_role():
+    take = voice_take(VOICE_DATA)
+    chip = next(e[1] for e in take["parts"]["begin2"] if e[0] == "show")
+    assert "Step 2/4" in chip and "Step title 2" in chip and "Admin" in chip and "text-overflow: ellipsis" in chip, chip
 
 
 @case

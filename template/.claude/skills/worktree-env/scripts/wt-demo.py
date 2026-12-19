@@ -25,8 +25,10 @@ the take is about (the scenario's own reference is demo-scenario.json):
 
 The cast is fictional, always: record creates its users (and employees) in the session DB
 and logs each pane in as its member; no other account is logged into in a take. `cases` are
-the task's test cases as the ticket holds them; every case no step covers gets a line on the
-summary card, "Not covered in this video, and why", by the rules in NOT_COVERED below.
+the task's test cases as the ticket holds them; every case no step covers is listed on the
+summary's cards, "Not covered in this video, and why", with its reason by the rules of
+not_covered_line, the cases of one reason in one block; the voice reads one sentence of how many
+cases each reason holds (not_covered_cards).
 """
 
 import json
@@ -65,6 +67,8 @@ LAYOUTS = {
 }
 
 AUTOMATED_LINE = "Covered by an automated test"
+# Rows a not-covered card holds: a reason's line or a case's line (a case's is smaller).
+CARD_ROWS = 16
 
 
 class Refused(Exception):
@@ -130,6 +134,12 @@ def not_covered_line(case):
 def not_covered(steps, cases, written):
     """Every case no step covers, with its reason: a reason written by hand for the case first,
     else the rules of not_covered_line; then the items written by hand outside the task."""
+    found, outside = uncovered(steps, cases, written)
+    return found + outside
+
+
+def uncovered(steps, cases, written):
+    """not_covered's lines in two lists: the task's cases, and the items outside the task."""
     covered = {case_id for step in steps for case_id in step.get("cases", [])}
     by_hand = {}
     outside = []
@@ -156,7 +166,70 @@ def not_covered(steps, cases, written):
         line = not_covered_line(case)
         if line:
             lines.append({"what": case.get("name", ""), "why": line[0], "reference": line[1]})
-    return lines + outside
+    return lines, outside
+
+
+def reason_key(why):
+    """Reasons that differ only in case, spaces or a final period are one."""
+    return re.sub(r"\s+", " ", why).strip().rstrip(".").strip().casefold()
+
+
+def by_reason(lines, cases):
+    """The lines in one block per reason, in the order each reason first comes."""
+    blocks = {}
+    for line in lines:
+        block = blocks.setdefault(reason_key(line["why"]), {"why": line["why"].strip(), "cases": cases, "items": []})
+        block["items"].append({"what": line["what"], "reference": line["reference"]})
+    return list(blocks.values())
+
+
+def spoken_reason(why):
+    """A reason as the not-covered sentence reads it, after "Not shown in this video:": without
+    that tail of its own, a final period or a remark in brackets, its first letter small."""
+    text = re.sub(r",?\s*not shown in this video\s*$", "", why.strip().rstrip("."), flags=re.I)
+    text = re.sub(r"\s*\([^)]*\)", "", text).strip() or "not shown"
+    if len(text) > 1 and text[0].isupper() and text[1].islower():
+        text = text[0].lower() + text[1:]
+    return text
+
+
+def not_covered_cards(found, outside):
+    """What the summary says of the cases no step covers: the sentence the voice reads, the count
+    of cases per reason ("Not shown in this video: 12 cases checked by the acceptance judge, 1 left
+    for a decision."), and the cards, CARD_ROWS rows each (a reason's line, a case's line), every
+    block a reason with its count and its cases; a block too long for what is left of a card goes
+    on to the next under its reason again, marked continued."""
+    blocks = by_reason(found, True) + by_reason(outside, False)
+    if not blocks:
+        return "", []
+    parts = []
+    for block in (b for b in blocks if b["cases"]):
+        count = len(block["items"])
+        noun = "" if parts else (" case" if count == 1 else " cases")
+        parts.append(f"{count}{noun} {spoken_reason(block['why'])}")
+    more = sum(len(b["items"]) for b in blocks if not b["cases"])
+    if more:
+        parts.append(f"{'and ' if parts else ''}{more}{' more' if parts else ''} item{'' if more == 1 else 's'}, "
+                     "listed on screen")
+    cards, card, rows = [], [], 0
+    for block in blocks:
+        items, first = block["items"], True
+        while items:
+            room = CARD_ROWS - rows - 1
+            if card and room < min(2, len(items)):
+                cards.append(card)
+                card, rows = [], 0
+                continue
+            take, items = items[:room], items[room:]
+            card.append({"why": block["why"], "count": len(block["items"]), "cases": block["cases"],
+                         "continued": not first, "items": take})
+            rows, first = rows + 1 + len(take), False
+            if items:
+                cards.append(card)
+                card, rows = [], 0
+    if card:
+        cards.append(card)
+    return f"Not shown in this video: {', '.join(parts)}.", cards
 
 
 def prepare(data, blur_fields, env_slug="env"):
@@ -202,6 +275,8 @@ def prepare(data, blur_fields, env_slug="env"):
         for case_id in step.get("cases", []):
             if case_id not in case_ids:
                 raise Refused(f"step {number} covers case {case_id}, which is not among \"cases\"")
+    found, outside = uncovered(data["steps"], data["cases"], data.get("notCovered", []))
+    say, cards = not_covered_cards(found, outside)
     return {
         "title": data["title"],
         "program": {
@@ -215,7 +290,9 @@ def prepare(data, blur_fields, env_slug="env"):
         "panes": panes,
         "mailbox": mailbox,
         "castDomain": domain,
-        "notCovered": not_covered(data["steps"], data["cases"], data.get("notCovered", [])),
+        "notCovered": found + outside,
+        "notCoveredSay": say,
+        "notCoveredCards": cards,
         "blur": blur_fields,
     }
 
