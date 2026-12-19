@@ -274,8 +274,9 @@ fictional cast, each step's expected result checked where the user sees it.
 the scenario with its data, `<scenario>.json` beside it, and writes
 `.worktrees/_env/<slug>/browser/<KEY>_demo.mp4` (H.264, 25 fps). It prints `VIDEO:`,
 `FRAME:`, `DURATION:`, `SIZE:`, `VOICE:`, and `SHEET:` (`<KEY>_demo.png`,
-nine frames across the video in one image: Read it to check the take), and a `WARNING:`
-past 300 s (the target is 5 minutes).
+nine frames across the video in one image: Read it to check the take), and a `NOTE:` past
+300 s. Five minutes is a guideline, not a cap: a longer take is fine when the time goes to the
+steps; trim pauses before steps.
 
 - **Only fictional data is on screen.** A demo goes to the task and its release note, which
   every internal user reads. The data's `cast` names each role the test cases play, a
@@ -307,7 +308,9 @@ past 300 s (the target is 5 minutes).
   why)"; not applicable, left out. An automated case with no reference, and a Demo case no
   step covers, stop the take unless `notCovered` gives the case a reason (a separate
   scenario, shown in another video, not implemented yet), which replaces the derived one; a
-  `{ what, why }` adds an item outside the task.
+  `{ what, why }` adds an item outside the task. The cases of one reason share a block, the
+  reason with its count and the case names under it (reasons that differ only in case or a
+  final period are one); a block too long for a card goes on to the next, marked continued.
 - **The frame follows the cast on screen**: one user 1280x720; two panes side by side at
   1920x1080 (two users, or a user and the live mailbox, `"mailbox": true`); the 2x2 grid at
   1920x1080, each pane at 1280x720 shown at 960x540 (two users and the mailbox, the step
@@ -320,11 +323,16 @@ past 300 s (the target is 5 minutes).
   Kokoro v1.0, voice af_bella, through
   sherpa-onnx, the template flake's `session-browser-voice`, which record builds the first
   time from the template version the project is on (about 370 MB, kept at
-  `~/.local/state/wt-browser/session-browser-voice`). It reads the title; the program's why
-  and each step with its expected result, the line read pulsing and the others dimmed; each
-  step caption, the action starting when its sentence ends; the result line and each
-  not-covered line. Check plates are not read. Each line is made while the take waits, and
-  the wait is cut out of the video. A caption the voice gets wrong carries `{ say }`.
+  `~/.local/state/wt-browser/session-browser-voice`). It speaks where the screen moves: the
+  title; the program's why, pulsing; each step caption, the action starting a second into
+  its sentence and the step going on until both are done; the result line; one sentence of
+  how many cases each not-covered reason holds ("Not shown in this video: 12 cases checked
+  by the acceptance judge, 1 left for a decision."). The rest of a card stays on screen,
+  silent, a second per item (a step, a block of cases), at least two: a viewer who wants the
+  detail pauses. Check plates are not read. Each line is made while the take waits, and the
+  wait is cut out of the video. A caption names the action it runs (what was there before
+  goes in a step of its own with no action, `demo.step(text)`); one the voice gets wrong
+  carries `{ say }`.
 - A scenario is one function `async (page, demo) => { ... }`; `scripts/demo-scenario.js`
   is the reference, `scripts/demo-helpers.js` the `demo` it gets. `page` is the first cast
   member's ([`page.screencast`](https://playwright.dev/docs/api/class-screencast) draws the
@@ -335,13 +343,13 @@ past 300 s (the target is 5 minutes).
   | `demo.start()` | recording starts, the cursor and a mark where it clicks |
   | `demo.title()` | the title card: the key, the title, "Recorded on a test copy, with a fictional cast" |
   | `demo.program()` | the program card from the data: why, who (the cast), the steps with their expected results |
-  | `demo.begin(n)` | step n under way: "Step n/N · role" in the top corner, that role's pane framed, the step list and the mailbox brought up to date |
-  | `demo.step(text, action, ms, { say })` | a caption while the action runs; read first with the voice |
+  | `demo.begin(n)` | step n under way: "Step n/N · title · role" in the top corner (a long title cut short), that role's pane framed, the step list and the mailbox brought up to date |
+  | `demo.step(text, action, ms, { say })` | a caption while the action runs; read by the voice, the action starting a second in |
   | `demo.expect(locator, expected, { label })` | the check on the element: "Expected: … · On screen: … ✓"; expected is a text (`{ contains: true }` for a part), a RegExp, `{ count: n }` or `{ visible: true }` |
   | `demo.mailbox({ to, subject })` | the recipient's mailbox in Mailpit with the message, in the mailbox pane when there is one; `none: true` checks that no mail went out |
   | `demo.caption(text)`, `demo.callout(locator, text)`, `demo.unblur(name)` | a caption; a frame and a label on an element; a field shown unblurred |
   | `demo.page(role)`, `demo.member(role)` | that role's page; `{ role, name, login }`, the login being the address its mail goes to |
-  | `demo.summary()` | the result card (each step with its checks, ✓ or ✗, "N of N expectations met"), then the not-covered cards |
+  | `demo.summary()` | the result card (each step with its checks, ✓ or ✗, "N of N expectations met"), then the not-covered cards, a block per reason |
 
 - **Checks read what the user sees**, the screen or the mailbox, never RPC or the database.
   Every program step carries a check: `demo.summary()` fails a take whose step has none.

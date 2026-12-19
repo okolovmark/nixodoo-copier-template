@@ -135,6 +135,83 @@ def a_written_item_needs_a_why_and_a_case_or_a_what():
         assert word in message, (item, message)
 
 
+# --- the not-covered cards: a block per reason, one sentence for the voice ---
+
+def cards(cases, steps_cover=(1,), written=()):
+    spec = demo.prepare(data([{"id": 1, "name": "shown", "state": "passed", "kind": "manual"}] + cases,
+                             steps_cover, written), [])
+    return spec["notCoveredSay"], spec["notCoveredCards"]
+
+
+def judged(n, start=10):
+    return [{"id": i, "name": f"case {i}", "state": "passed", "kind": "judge"} for i in range(start, start + n)]
+
+
+@case
+def the_cases_of_one_reason_share_a_block_and_the_voice_counts_them():
+    say, got = cards(judged(9))
+    assert say == "Not shown in this video: 9 cases checked by the acceptance judge.", say
+    assert len(got) == 1 and len(got[0]) == 1, got
+    block = got[0][0]
+    assert block["why"] == "Checked by the acceptance judge, not shown in this video" and block["count"] == 9, block
+    assert [m["what"] for m in block["items"]] == [f"case {i}" for i in range(10, 19)] and not block["continued"], block
+
+
+@case
+def reasons_that_differ_in_case_or_a_final_period_are_one_block_and_the_sentence_names_each():
+    written = [{"case": 30, "why": "checked by the acceptance judge, not shown in this video."},
+               {"case": 31, "why": "Left for a decision"}]
+    say, got = cards(judged(12) + [{"id": 30, "name": "a", "state": "passed"}, {"id": 31, "name": "b", "state": "passed"}],
+                     written=written)
+    assert say == "Not shown in this video: 13 cases checked by the acceptance judge, 1 left for a decision.", say
+    assert [(b["why"], b["count"]) for b in got[0]] == [
+        ("Checked by the acceptance judge, not shown in this video", 13), ("Left for a decision", 1)], got
+
+
+@case
+def the_sentence_leaves_out_remarks_in_brackets_and_one_case_is_a_case():
+    say, _ = cards([{"id": 7, "name": "a", "state": "failed", "kind": "manual"},
+                    {"id": 8, "name": "b", "state": "passed", "kind": "automated", "reference": "/m:T.test_b"}])
+    assert say == "Not shown in this video: 1 case failed in testing, 1 covered by an automated test.", say
+
+
+@case
+def an_automated_case_keeps_its_reference_in_its_block():
+    _, got = cards([{"id": 8, "name": "Totals", "state": "passed", "kind": "automated", "reference": "/m:T.test_b"}])
+    assert got[0][0]["items"] == [{"what": "Totals", "reference": "/m:T.test_b"}], got
+
+
+@case
+def items_outside_the_task_are_counted_apart_in_the_sentence():
+    say, got = cards(judged(2), written=[{"what": "The ticket script", "why": "A one-off run with no screen"}])
+    assert say == ("Not shown in this video: 2 cases checked by the acceptance judge, "
+                   "and 1 more item, listed on screen."), say
+    assert [b["cases"] for b in got[0]] == [True, False], got
+    say, _ = cards([], written=[{"what": "A", "why": "x"}, {"what": "B", "why": "y"}])
+    assert say == "Not shown in this video: 2 items, listed on screen.", say
+
+
+@case
+def a_block_too_long_for_a_card_goes_on_to_the_next_under_its_reason_again():
+    written = [{"case": 90, "why": "Not implemented yet"}, {"case": 91, "why": "Shown in another video"}]
+    say, got = cards(judged(30) + [{"id": 90, "name": "x", "state": "passed"}, {"id": 91, "name": "y", "state": "passed"}],
+                     written=written)
+    rows = [sum(1 + len(b["items"]) for b in card) for card in got]
+    assert len(got) == 3 and all(r <= demo.CARD_ROWS for r in rows), rows
+    names = [m["what"] for card in got for b in card for m in b["items"]]
+    assert names == [f"case {i}" for i in range(10, 40)] + ["x", "y"], names
+    judge = [b for card in got for b in card if b["why"].startswith("Checked")]
+    assert len(judge) == 2 and not judge[0]["continued"] and judge[1]["continued"], judge
+    assert all(b["count"] == 30 for b in judge), judge
+    assert say == ("Not shown in this video: 30 cases checked by the acceptance judge, 1 not implemented yet, "
+                   "1 shown in another video."), say
+
+
+@case
+def nothing_uncovered_makes_no_card_and_no_sentence():
+    assert cards([]) == ("", []), cards([])
+
+
 # --- the rest of prepare ---
 
 @case

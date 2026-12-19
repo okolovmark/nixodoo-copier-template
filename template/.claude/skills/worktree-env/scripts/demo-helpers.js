@@ -16,8 +16,11 @@
 // filling a free quadrant). A card or a caption spans the whole frame, drawn on each pane with
 // its share of it.
 //
-// The voice (every take): every line it reads is made first, the wait cut out of the video
-// afterwards, then the clip laid under the moment the line shows.
+// The voice (every take) speaks where the screen moves: the title, the why, each step's caption
+// as its action runs, the result line and one sentence on what is not covered. The rest of a
+// card stays on screen, silent, a second per item: a viewer who wants the detail pauses. Every
+// line it reads is made first, the wait cut out of the video afterwards, then the clip laid
+// under the moment the line shows.
 async (page, env) => {
   // Single quotes only: it goes inside style="...".
   const sans = "font-family: system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -31,6 +34,8 @@ async (page, env) => {
   const pulseStyle = `<style>@keyframes wt-demo-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(58, 111, 247, 0); }
     50% { box-shadow: 0 0 0 6px rgba(58, 111, 247, .6); } }</style>`;
   const pulsing = 'animation: wt-demo-pulse 1.1s ease-in-out infinite;';
+  // How far into its spoken caption a step's action starts.
+  const leadMs = 1000;
 
   const frame = env.frame;
   // Card text grows with the frame: px at 1280x720, half as much again at 1920x1080.
@@ -180,25 +185,30 @@ async (page, env) => {
     return clip.ms;
   };
 
-  // A card whose lines the voice reads one by one: the line read pulses, the others dim. Without
-  // the voice the card shows whole for ms.
-  const readCard = async (render, lines, ms) => {
+  // A card whose lines the voice reads one by one, the line read pulsing and the other read lines
+  // dimmed; then the card whole, silent, a second per item on it (a step, a group of cases), at
+  // least two. Without the voice, or with nothing to read or count, it shows whole for ms.
+  const readCard = async (render, lines, items, ms) => {
     const clips = await synth(lines.map(l => l.say));
-    if (!env.voice || !lines.length) {
-      const shown = await showFrame(card(render(-1)));
+    let shown = null;
+    const swap = async html => {
+      const next = await showFrame(card(html));
+      if (shown)
+        await shown.dispose();
+      shown = next;
+    };
+    if (!env.voice || (!lines.length && !items)) {
+      await swap(render(-1));
       await hold(ms);
       await shown.dispose();
       return;
     }
-    let shown = null;
     for (let i = 0; i < lines.length; i++) {
-      const next = await showFrame(card(render(i)));
-      if (shown)
-        await shown.dispose();
-      shown = next;
+      await swap(render(i));
       await hold(play(clips[i]) + 350);
     }
-    await hold(800);
+    await swap(render(-1));
+    await hold(Math.max(2000, 1000 * items));
     await shown.dispose();
   };
   const line = (reading, i, html, style = '') => {
@@ -292,9 +302,10 @@ async (page, env) => {
     }
   };
 
-  // The closing cards: each step with its checks, expected against what was on screen; then, when
-  // the take went through, what this video does not show and why, seven lines a card, read by
-  // the voice.
+  // The closing cards: each step with its checks, expected against what was on screen, the voice
+  // reading the result line; then, when the take went through, what this video does not show and
+  // why, the cases of a reason in one block (wt-demo.py lays them out on cards), the voice reading
+  // one sentence of how many cases each reason holds over the first card.
   const resultCard = async (ms, read) => {
     if (chip) {
       await chip.dispose();
@@ -317,25 +328,24 @@ async (page, env) => {
       <div style="font-size: ${px(18)}; letter-spacing: .08em; text-transform: uppercase; opacity: .6;">Result</div>
       ${line(reading, 0, `<div style="font-size: ${px(36)}; font-weight: 700; color: ${failed ? '#ff8a8a' : '#7ee2a0'};">${escape(headline)}</div>`)}
       <ul style="list-style: none; font-size: ${px(22)}; margin: 12px 0 0; padding: 0;">${steps}</ul>`;
-    const show = async (render, lines, hold) => (read ? readCard(render, lines, hold) : readCard(render, [], hold));
-    await show(result, [{ say: `${headline}.` }], ms);
+    await readCard(result, read ? [{ say: `${headline}.` }] : [], read ? state.program.steps.length : 0, ms);
     if (!read)
       return;
-    const missing = env.notCovered || [];
-    const pages = [];
-    for (let i = 0; i < missing.length; i += 7)
-      pages.push(missing.slice(i, i + 7));
-    for (const [n, page] of pages.entries()) {
+    const cards = env.notCoveredCards || [];
+    for (const [n, blocks] of cards.entries()) {
       const render = reading => `
         <div style="border: 3px solid ${amber}; border-radius: 12px; padding: 22px 30px;">
           ${line(reading, 0, `<div style="font-size: ${px(28)}; font-weight: 700; color: ${amber};">Not covered in this video, and why${
-            pages.length > 1 ? ` <span style="opacity: .6; font-size: ${px(20)};">${n + 1}/${pages.length}</span>` : ''}</div>`, 'margin-bottom: 10px;')}
-          ${page.map((m, i) => line(reading, i + 1, `<div style="font-size: ${px(20)};"><b>${escape(m.what)}</b>: ${escape(m.why)}${m.reference
-            ? `<div style="font-size: ${px(14)}; opacity: .7; font-family: monospace;">${escape(shorten(m.reference, 110))}</div>` : ''}</div>`)).join('')}
+            cards.length > 1 ? ` <span style="opacity: .6; font-size: ${px(20)};">${n + 1}/${cards.length}</span>` : ''}</div>`, 'margin-bottom: 10px;')}
+          ${blocks.map(b => `<div style="margin: ${px(8)} 0 ${px(4)};">
+            <div style="font-size: ${px(20)};"><b>${escape(b.why)}</b>
+              <span style="opacity: .7;">(${b.count}${b.continued ? ', continued' : ''})</span></div>
+            ${b.items.map(m => `<div style="font-size: ${px(15)}; opacity: .8; margin-left: 1.2em;">${escape(shorten(m.what, 110))}${m.reference
+              ? ` <span style="font-size: ${px(13)}; opacity: .7; font-family: monospace;">${escape(shorten(m.reference, 80))}</span>` : ''}</div>`).join('')}
+          </div>`).join('')}
         </div>`;
-      const lines = [{ say: n ? 'Also not covered.' : 'Not covered in this video, and why.' },
-        ...page.map(m => ({ say: `${m.what}: ${m.why}.` }))];
-      await show(render, lines, 2500 + 900 * page.length);
+      const lines = n === 0 && env.notCoveredSay ? [{ say: env.notCoveredSay }] : [];
+      await readCard(render, lines, blocks.length, 2500 + 900 * blocks.length);
     }
   };
 
@@ -419,29 +429,29 @@ async (page, env) => {
 
     // The program card, right after the title: why the change was made, who takes part (the
     // cast), the steps and what each should show, as the demo's data file has them. The voice
-    // reads the why and each step, the line read pulsing, the others dimmed.
+    // reads the why, pulsing; the steps stay on screen, silent, a second each, at least two.
     async program(ms) {
       if (ms !== undefined && typeof ms !== 'number')
         throw new Error('demo.program() takes no program: it is in the demo\'s data file (<name>.json, "why" and "steps")');
       const program = state.program;
       const people = program.participants.map(p => `<div>${escape(p.role)} · ${escape(p.name)}</div>`).join('');
-      const lines = [{ say: `What this video shows. ${program.why}` },
-        ...program.steps.map((s, i) => ({ say: `Step ${i + 1}. ${s.title}. Expected: ${s.expected}` }))];
+      const lines = [{ say: `What this video shows. ${program.why}` }];
       const render = reading => `
         <div style="font-size: ${px(18)}; letter-spacing: .08em; text-transform: uppercase; opacity: .6;">What this video shows</div>
         ${line(reading, 0, `<div style="font-size: ${px(30)}; font-weight: 700;">${escape(program.why)}</div>`, 'margin-bottom: 18px;')}
         <div style="font-size: ${px(18)}; opacity: .6; margin-bottom: 4px;">Who</div>
         <div style="font-size: ${px(22)}; margin-bottom: 16px;">${people}</div>
         <div style="font-size: ${px(18)}; opacity: .6;">Steps</div>
-        ${program.steps.map((s, i) => line(reading, i + 1, `<div style="font-size: ${px(22)};"><b>${i + 1}. ${escape(s.title)}</b>${s.role
+        ${program.steps.map((s, i) => `<div style="padding: 4px 0; margin: 2px 0; font-size: ${px(22)};"><b>${i + 1}. ${escape(s.title)}</b>${s.role
           ? ` <span style="opacity: .6;">(${escape(s.role)})</span>` : ''}
-          <div style="opacity: .75; font-size: ${px(18)};">Expected: ${escape(s.expected)}</div></div>`)).join('')}`;
-      await readCard(render, lines, ms ?? 4000 + 1500 * program.steps.length);
+          <div style="opacity: .75; font-size: ${px(18)};">Expected: ${escape(s.expected)}</div></div>`).join('')}`;
+      await readCard(render, lines, program.steps.length, ms ?? 4000 + 1500 * program.steps.length);
       await markPanes();
     },
 
-    // Program step n (1-based) begins: the chip "Step n/N · role" in the top corner, the pane
-    // of that role framed, the step list and the mailbox brought up to date.
+    // Program step n (1-based) begins: the chip "Step n/N · title · role" in the top corner (a
+    // long title cut short), the pane of that role framed, the step list and the mailbox brought
+    // up to date.
     async begin(n) {
       if (!stepOf(n))
         throw new Error(`demo.begin(${n}): the program has no step ${n}`);
@@ -450,9 +460,13 @@ async (page, env) => {
         await chip.dispose();
       const step = stepOf(n);
       chip = await showFrame(`
-        <div style="position: absolute; top: 12px; right: 16px; padding: 6px 14px; border-radius: 6px;
-          background: rgba(16, 20, 28, .82); color: #fff; ${sans}; font-size: 16px; font-weight: 600;">
-          Step ${n}/${state.program.steps.length}${step.role ? ' · ' + escape(step.role) : ''}</div>`);
+        <div style="position: absolute; top: 12px; right: 16px; display: flex; gap: 6px;
+          max-width: ${Math.round(frame.width * 0.4)}px; padding: 6px 14px; border-radius: 6px;
+          background: rgba(16, 20, 28, .82); color: #fff; ${sans}; font-size: 16px; font-weight: 600;
+          white-space: nowrap;">
+          <span>Step ${n}/${state.program.steps.length}</span>
+          ${step.title ? `<span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 500;">· ${escape(step.title)}</span>` : ''}
+          ${step.role ? `<span style="opacity: .7; font-weight: 500;">· ${escape(step.role)}</span>` : ''}</div>`);
       await markPanes();
       await renderSteps();
       await refreshMailbox();
@@ -481,16 +495,24 @@ async (page, env) => {
     },
 
     // One action: the caption stays while it runs and for ms after it. With the voice the caption
-    // is read first, pulsing, and the action starts when the sentence ends; { say } reads other
-    // words than the caption shows (a name the voice gets wrong).
+    // is read, pulsing, and the action starts a second into the sentence: the viewer hears what
+    // happens as it happens. The step goes on until both the sentence and the action are done.
+    // A caption names the action it runs; what was there before goes in a step of its own with
+    // no action, demo.step(text), read and held without a click.
+    // { say } reads other words than the caption shows (a name the voice gets wrong).
     async step(text, action, ms = 1500, { say } = {}) {
       const [clip] = await synth([say || text]);
       const caption = await demo.caption(text, { pulse: Boolean(clip) });
+      const began = Date.now();
       const spoken = play(clip);
-      if (spoken)
-        await hold(spoken + 250);
-      if (action)
+      if (action) {
+        if (spoken)
+          await hold(Math.min(leadMs, spoken));
         await action();
+      }
+      const left = spoken ? spoken + 250 - (Date.now() - began) : 0;
+      if (left > 0)
+        await hold(left);
       await hold(ms);
       await caption.dispose();
       await refreshMailbox();

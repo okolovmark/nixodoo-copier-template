@@ -40,7 +40,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   UI validation, the phone check and a scripted, captioned demo video with no pane to
   keep visible: a recorded scenario test on a fictional cast whose program card lists the
   test cases, each expected result checked on screen, the cases it leaves out listed with
-  their reason, one to three users and a live mailbox in the frame, read aloud on request;
+  their reason, one to three users and a live mailbox in the frame, a voice that speaks
+  where the screen moves (the captions as their actions run) and leaves the cards to read;
   [ADR 0008](adr/0008-a-demo-shows-a-fictional-cast-only.md)) and their mail in a
   machine-wide Mailpit, an **assess** pass that decides whether an idea is worth
   building at all before anything is specified — go / clarify / kill, where a kill

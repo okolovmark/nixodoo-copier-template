@@ -26,8 +26,10 @@
 //   prints one for a snapshot ref). Wait for what the next step reads, not for a timeout.
 // - The data's texts and the captions are plain English for the people who asked for the
 //   change: what they see and why it matters, no model, field or module names. The
-//   voice reads the title, the program, each caption and the summary: a caption whose
-//   words it gets wrong carries { say: '...' }.
+//   voice reads the title, the why, each caption as its action runs, the result line and one
+//   sentence on what is not covered: a caption names the action it runs (what was there
+//   before goes in a step of its own with no action, demo.step(text)), and one whose words
+//   the voice gets wrong carries { say: '...' }.
 async (page, demo) => {
   await page.getByTitle('Home Menu').waitFor();
 

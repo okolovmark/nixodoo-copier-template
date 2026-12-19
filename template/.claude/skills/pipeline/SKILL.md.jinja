@@ -986,9 +986,9 @@ a demo" and "Mail".
 | Cast | one member per role the test cases name, with a made-up name and that role's groups; an admin-settings case gets a member with the settings group. Never a real user, never admin. Role not named in the test case: ask the user, never guess |
 | Panes | from the cast on screen: one user 1280x720; two side by side; three, or two and the live mailbox (`"mailbox": true`), in the 2x2 grid. More: `--append` parts |
 | Captions | English, non-technical, at the bottom of the frame (`demo.step`, `demo.caption`); a callout on the element a step is about (`demo.callout`); the cursor shows by itself |
-| Voice | always: the title, the program, the captions and the closing cards read aloud |
+| Voice | always, where the screen moves: the title, the why, each caption as its action runs, the result line, one sentence on what is not covered; the rest of a card silent, a second per item |
 | Left in frame | the "This database is neutralized." banner, placeholder app icons |
-| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 or 1920x1080; target under 5 min |
+| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 or 1920x1080; about 5 min, a guideline: longer is fine when the time goes to the steps |
 | Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, data, sheet, snapshots, a failed take): they go with the env |
 
 **Step 1: Write the data and the scenario**
@@ -1024,7 +1024,8 @@ bash "$B" <slug> record <part2.js> <TASK-KEY> --append
 
 Read the `SHEET:` image it prints (nine frames across the video): the title card, the
 program, every step with its check and caption, the closing cards, nothing the task is not
-about and no real person's data. Past 5 min, cut steps or pauses.
+about and no real person's data. Past 5 min (record prints a `NOTE:`), trim pauses before
+steps: a test case shown beats one listed as not covered.
 
 **A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
 Read the failed take's last frames, then decide which side is wrong. The change: run a fix
