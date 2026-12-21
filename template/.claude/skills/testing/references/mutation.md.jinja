@@ -1,0 +1,84 @@
+# Mutation check
+
+Do the tests of a change notice when its logic breaks? A mutant is one small break on a line the
+change wrote. The tests run against it. A test that fails kills the mutant. When every test
+passes, the mutant survives, and no test checks the behaviour it broke. Coverage cannot tell
+this: a covered line can be checked by no assertion.
+
+The pipeline runs it in the QC gate (Check 2, step 3b): the `review` agent picks the mutants, the
+session runs them, a survivor whose behaviour the spec states blocks the gate.
+
+## Picking mutants (the review agent)
+
+Three to five mutants on lines the change adds or changes, the riskiest behaviour first:
+
+| Operator | Examples |
+|---|---|
+| Access | drop `groups=` from a field, button or menu; drop or add `.sudo()`; drop a leaf of a record rule's domain; drop `check_company=True` |
+| Compute dependencies | drop a field from `@api.depends` (the test must change that field and read the compute again) |
+| Domains and conditions | `=` and `!=`, `in` and `not in`, `&` and `\|`, drop a leaf, negate an `if`, `and` and `or` |
+| Boundaries | `>` and `>=`, `<` and `<=`, drop a `+ 1`, `[:n]` and `[:n - 1]` |
+| Overrides | ignore the result of `super()`, return before it |
+| Guards | drop a `raise UserError` or `ValidationError`, an `ensure_one()`, the check of a `@api.constrains` |
+| Values | a returned value or default for its neighbour: `True` and `False`, `0` and `1`, the other selection key |
+| Side effects | drop a `write`, `create`, `unlink` or `message_post` call |
+
+Never mutated: logging, text users read, imports, comments, docs, the tests.
+
+One line per mutant in the review's `MUTANTS` block:
+
+```
+M<n> | <file>:<line> | <from> -> <to> | breaks: <the behaviour, a few words> | spec: <test case id, Alignment Summary line, or none> | tests: /<module>:<TestClass>[,...]
+```
+
+- `<file>` is relative to the worktree. `<from>` occurs once on that line; `<to>` replaces it and
+  may be empty. A Python line stays valid: a dropped statement becomes `pass`.
+- `tests` names the classes that must notice, the classes this change touches or adds.
+- `MUTANTS: none (no logic change)` when the change has no Python or XML logic: docs, data,
+  translations.
+
+## Running them (the session)
+
+```bash
+python3 "${{ project_dir_var }}/.claude/skills/testing/scripts/mutate.py" <slug> <file>:<line> '<from>' '<to>' --tests /<module>:<TestClass> --id M<n>
+```
+
+- One mutant per call, in the foreground, with the session's Odoo stopped. Never while a
+  `review`, `verify` or `judge` agent runs: the mutant is in the file while its tests run.
+- It saves the file, writes the mutant, runs the tests through `wt-test.sh` (with `-u <module>`
+  for a file that is not Python, or with `--update` for at_install tests) and puts the file back
+  byte for byte, also on TERM, INT or HUP. The tree is as it was after the call, so the gate's
+  pass and its green run stay valid.
+- Its output never carries Odoo's result line: a survivor's green run is not a green run of the
+  code. The run's log is `.worktrees/_env/<slug>/mutation/M<n>.log`.
+- Cost, measured on a restored production dump: a Python mutant against one class of two tests,
+  7 s; an XML mutant with `-u` and the module's 38 tests, 1 min 51 s.
+- A run killed outright leaves `.worktrees/_env/<slug>/mutation/pending.json`: the next mutant
+  refuses to start, and `mutate.py <slug> --restore` puts the file back.
+
+| Verdict | Exit | Meaning |
+|---|---|---|
+| KILLED | 0 | a test failed: the tests notice this break |
+| SURVIVED | 1 | every test passed |
+| STILLBORN | 2 | the module did not load: the break is not behaviour, pick another mutant |
+| NO-TESTS | 2 | 0 tests ran: the selector, or at_install tests that need `--update` |
+| TIMEOUT | 2 | no result within `--timeout` (540 s) |
+
+## Reading a survivor
+
+- **The spec states the behaviour** (a test case, the Alignment Summary): blocking, as a
+  CONFIRMED MAJOR. The fix adds a test that asserts what the spec states, and fixes the code
+  where it contradicts the spec.
+- **The spec is silent**: the user decides what must happen (one question, AskUserQuestion). The
+  answer becomes a new test case, then a test.
+- **Equivalent**: no input can change an outcome, for example a boundary value no record can
+  reach. The gate report names it with the reason; it does not block.
+- A test written to kill a mutant states the requirement. A test that only pins what the
+  mutated line did today keeps a bug as well as it keeps the fix.
+
+## The report
+
+`mutants <k> of <n> killed`, each survivor with its id, line and reading (blocking, question,
+equivalent: reason), stillborn and no-test mutants counted apart. From the second round: the
+survivors of the round before run again, each must be KILLED, plus at most three mutants on logic
+the round delta adds.

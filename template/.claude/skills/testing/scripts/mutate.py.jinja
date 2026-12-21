@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""One mutant: break one changed line, run the tests that must notice, put the line back.
+
+    python3 mutate.py <slug> <file>:<line> <from> <to> --tests /<module>:<TestClass>[,...]
+                      [--id M1] [--update] [--timeout SECONDS]
+    python3 mutate.py <slug> --restore
+
+<file> is relative to the session worktree .worktrees/<slug>/. <from> occurs once on line <line>,
+and <to> replaces it. The tests run through wt-test.sh, with -u <module> for a file that is not
+Python or with --update. The file is put back byte for byte afterwards, also on TERM, INT or HUP,
+so the tree is as it was and a QC pass stays valid. The output never carries Odoo's result line:
+a surviving mutant's green run is never read as a green run of the code.
+
+Verdict (the word after the id) and exit code:
+  KILLED     0  a test failed or erred
+  SURVIVED   1  every test passed
+  STILLBORN  2  the module did not load, or the run broke before Odoo's summary
+  NO-TESTS   2  0 tests ran: the selector, or at_install tests that need --update
+  TIMEOUT    2  the run took longer than --timeout
+A refusal exits 4. A file that could not be put back exits 5: --restore, then check git status.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJECT = Path(os.environ.get("{{ project_dir_var }}") or HERE.parents[3])
+WT_TEST = PROJECT / ".claude" / "skills" / "worktree-env" / "scripts" / "wt-test.sh"
+RESULT = re.compile(r"odoo\.tests\.result: (\d+) failed, (\d+) error\(s\) of (\d+) tests")
+# a failing test as Odoo names it, "FAIL: TestClass.test_method"; not a database error's "ERROR: null value"
+FAILED = re.compile(r"\b(?:FAIL|ERROR): (\w+\.test\w*)")
+EXIT = {"KILLED": 0, "SURVIVED": 1, "STILLBORN": 2, "NO-TESTS": 2, "TIMEOUT": 2}
+
+
+class Refused(Exception):
+    pass
+
+
+class Interrupted(Exception):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def state_dir(slug):
+    return PROJECT / ".worktrees" / "_env" / slug / "mutation"
+
+
+def manifest_of(slug):
+    return state_dir(slug) / "pending.json"
+
+
+def restore(slug):
+    """Put back the file of the pending mutant; the file, or None when nothing was pending."""
+    manifest = manifest_of(slug)
+    if not manifest.is_file():
+        return None
+    pending = json.loads(manifest.read_text())
+    target, backup = Path(pending["file"]), Path(pending["backup"])
+    shutil.copyfile(backup, target)
+    if target.read_bytes() != backup.read_bytes():
+        raise OSError(f"{target} still differs from {backup}")
+    backup.unlink()
+    manifest.unlink()
+    return target
+
+
+def resolve(slug, spec, old, new, tests):
+    worktree = (PROJECT / ".worktrees" / slug).resolve()
+    if not worktree.is_dir():
+        raise Refused(f"no session worktree at {worktree}")
+    if manifest_of(slug).exists():
+        raise Refused(f"a mutant of an interrupted run is still applied: mutate.py {slug} --restore")
+    path, _, line = spec.rpartition(":")
+    if not path or not line.isdigit():
+        raise Refused(f"'{spec}' is not <file>:<line>")
+    target = (worktree / path).resolve()
+    if worktree not in target.parents or not target.is_file():
+        raise Refused(f"{target} is not a file of the session worktree {worktree}")
+    module = target.relative_to(worktree).parts[0]
+    if not (worktree / module / "__manifest__.py").is_file():
+        raise Refused(f"{module} is not a module of the session worktree (no __manifest__.py)")
+    if not old or old == new:
+        raise Refused("<from> must be text of the line, and <to> something else")
+    if not all(selector.startswith("/") for selector in tests.split(",")):
+        raise Refused("--tests takes /<module>[:<Class>[.<method>]] selectors, comma separated")
+    raw = target.read_bytes()
+    lines = raw.decode("utf-8").splitlines(keepends=True)
+    number = int(line)
+    if not 1 <= number <= len(lines):
+        raise Refused(f"{target} has {len(lines)} lines, not {number}")
+    found = lines[number - 1].count(old)
+    if found != 1:
+        raise Refused(f"'{old}' occurs {found} times on line {number}: {lines[number - 1].strip()}")
+    lines[number - 1] = lines[number - 1].replace(old, new, 1)
+    where = f"{target.relative_to(worktree)}:{number}"
+    return target, module, where, raw, "".join(lines).encode("utf-8")
+
+
+def run_tests(slug, module, target, tests, update, timeout, log):
+    command = ["bash", str(WT_TEST), slug]
+    if update or target.suffix != ".py":
+        command += ["-u", module]
+    command += ["--test-enable", "--test-tags", tests]
+    with open(log, "w") as out:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            code = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop(process)
+            return "TIMEOUT", f"no result after {timeout} s"
+        except Interrupted:
+            stop(process)
+            raise
+    text = Path(log).read_text(errors="replace")
+    results = RESULT.findall(text)
+    if not results:
+        broke = [line for line in text.splitlines() if "Traceback" in line or " ERROR " in line or " CRITICAL " in line]
+        detail = (broke[-1] if broke else (text.strip().splitlines() or ["no output"])[-1]).strip()
+        return "STILLBORN", f"wt-test.sh exit {code}, no test summary: {detail[:200]}"
+    total = int(results[-1][2])
+    if total == 0:
+        return "NO-TESTS", "0 tests ran: check the selector, or --update for at_install tests"
+    failing = sum(int(failed) + int(errors) for failed, errors, _ in results)
+    if failing:
+        names = list(dict.fromkeys(FAILED.findall(text)))
+        return "KILLED", f"{failing} of {total} tests failing ({', '.join(names[:5]) or 'names not in the log'})"
+    return "SURVIVED", f"{total} tests ran, none failing"
+
+
+def stop(process):
+    """wt-test.sh ends Odoo's run on TERM and waits for it up to 30 s."""
+    process.terminate()
+    try:
+        process.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def on_signal(signum, _frame):
+    raise Interrupted(signum)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("slug")
+    parser.add_argument("spec", nargs="?", help="<file>:<line>, the file relative to .worktrees/<slug>/")
+    parser.add_argument("old", nargs="?", metavar="from")
+    parser.add_argument("new", nargs="?", metavar="to")
+    parser.add_argument("--tests", help="/<module>:<TestClass>[,...]: the tests that must notice")
+    parser.add_argument("--id", default="M", help="the mutant's id in the review's MUTANTS block")
+    parser.add_argument("--update", action="store_true", help="run with -u <module> for a Python file too")
+    parser.add_argument("--timeout", type=int, default=540, help="seconds (default 540: under the tool's 10 minutes)")
+    parser.add_argument("--restore", action="store_true", help="put back the file of an interrupted run")
+    args = parser.parse_args()
+
+    if args.restore:
+        try:
+            target = restore(args.slug)
+        except OSError as error:
+            print(f"MUTATE: could not put the file back: {error}", file=sys.stderr)
+            return 5
+        print(f"MUTATE: put back {target}" if target else "MUTATE: no mutant pending")
+        return 0
+    try:
+        if args.spec is None or args.old is None or args.new is None or not args.tests:
+            raise Refused("give <file>:<line> <from> <to> and --tests")
+        target, module, where, raw, mutated = resolve(args.slug, args.spec, args.old, args.new, args.tests)
+    except Refused as error:
+        print(f"MUTATE: refused: {error}", file=sys.stderr)
+        return 4
+
+    ident = re.sub(r"[^A-Za-z0-9_-]", "", args.id) or "M"
+    folder = state_dir(args.slug)
+    folder.mkdir(parents=True, exist_ok=True)
+    backup = folder / f"{ident}-{target.name}.orig"
+    log = folder / f"{ident}.log"
+    backup.write_bytes(raw)
+    manifest_of(args.slug).write_text(json.dumps({"file": str(target), "backup": str(backup), "id": ident}))
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, on_signal)
+    interrupted = failure = unrestored = None
+    try:
+        target.write_bytes(mutated)
+        verdict, detail = run_tests(args.slug, module, target, args.tests, args.update, args.timeout, log)
+    except Interrupted as error:
+        interrupted = error.signum
+    except Exception as error:  # wt-test.sh missing, a write that failed
+        failure = error
+    finally:
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(signum, signal.SIG_IGN)
+        try:
+            restore(args.slug)
+        except OSError as error:
+            unrestored = error
+    if unrestored:
+        print(f"MUTATE: could not put {target} back: {unrestored}; run mutate.py {args.slug} --restore", file=sys.stderr)
+        return 5
+    if failure:
+        print(f"MUTATE: the run failed: {failure}; {where} put back", file=sys.stderr)
+        return 4
+    if interrupted:
+        print(f"MUTANT {ident} INTERRUPTED by signal {interrupted}; {where} put back", file=sys.stderr)
+        return 128 + interrupted
+    print(f"MUTANT {ident} {verdict}: {detail} | {where} {args.old!r} -> {args.new!r} | log {log}")
+    print(f"MUTATE: {where} put back byte for byte")
+    return EXIT[verdict]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -30,9 +30,13 @@ FILES_CHANGED: <paths, or "none (read-only)">
 OPEN_THREADS: <list, or "none">
 DECISIONS: <scope expansions / severity calls, or "none">
 VERIFY: <one line per Critical / Major — "<C1|M1..> | <file:line> | <claim, one sentence> | <failure scenario> | <decisive files:lines>", or "none">
+MUTANTS: <QC gate only: one line per mutant, "M<n> | <file>:<line> | <from> -> <to> | breaks: <behaviour> | spec: <case id, summary line, or none> | tests: /<module>:<TestClass>", or "none (no logic change)">
 ```
 
 `VERIFY` drives the pipeline's verification pass (one `verify` agent per line).
+`MUTANTS` drives its mutation check: pick them by the `testing` skill's
+[references/mutation.md](../skills/testing/references/mutation.md), the riskiest behaviour
+of the change first (access, compute dependencies, domains, boundaries, guards).
 
 Never write memory (no kb writes) — the orchestrator records.
 
