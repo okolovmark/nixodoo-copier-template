@@ -1,6 +1,6 @@
 ---
 name: style
-description: "Odoo {{ odoo_version }} code style and conventions for {{ project_name }} project. Use when writing, reviewing, or linting Odoo code — naming conventions, class attribute order, anti-patterns, manifest structure."
+description: "Odoo {{ odoo_version }} code style and conventions for {{ project_name }} project. Use when writing, reviewing, or linting Odoo code — naming conventions, class attribute order, anti-patterns, manifest structure — and the prose of readme fragments, release notes, decision records and docstrings (STE-lite, references/ste-lite.md)."
 ---
 
 # Odoo {{ odoo_version }} Code Style & Conventions
@@ -147,6 +147,13 @@ sees — say that plainly when the change is reviewed, or it reads as churn.
 - Single backticks or no formatting in prose. No ALL-CAPS for emphasis.
 - When in doubt, delete the docstring/comment. Project favors no module
   docstring + brief inline comments at non-obvious points only.
+
+## Prose in docs
+
+Readme fragments, release notes, decision record text, docstrings and UI text follow STE-lite:
+the writing rules of ASD-STE100 without its dictionary, in
+[references/ste-lite.md](references/ste-lite.md). `scripts/ste-lint.py` checks the lines a
+change wrote; a hook runs it after each edit of a readme fragment or a release note.
 
 ## Model Class Attribute Order
 

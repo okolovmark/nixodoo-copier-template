@@ -1,0 +1,6 @@
+extends: occurrence
+message: "More than 25 words in this sentence. Split it: one idea per sentence."
+scope: sentence
+level: warning
+max: 25
+token: \b(\w+)\b

@@ -1,0 +1,12 @@
+extends: existence
+message: "'%s' is vague. State the fact, or use 'must' or 'can'."
+ignorecase: true
+level: warning
+tokens:
+  - should probably
+  - might want to
+  - probably
+  - perhaps
+  - maybe
+  - somewhat
+  - more or less

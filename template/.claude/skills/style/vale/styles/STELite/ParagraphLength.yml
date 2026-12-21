@@ -1,0 +1,6 @@
+extends: occurrence
+message: "More than 6 sentences in this paragraph. Split it by topic."
+scope: paragraph
+level: suggestion
+max: 6
+token: '[.!?](?:\s|$)'

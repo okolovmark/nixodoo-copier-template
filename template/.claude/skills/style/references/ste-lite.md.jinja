@@ -1,0 +1,55 @@
+# STE-lite: the writing rules of project docs
+
+The writing rules of ASD-STE100 (Simplified Technical English), without its controlled
+dictionary. For readers who are not native English speakers, and for one term to mean one
+thing everywhere.
+
+| Text | What applies |
+|---|---|
+| Readme fragments, release notes | All rules; `ste-lint.py` checks them |
+| Decision record text | Rules 1–4 and 7–10; no linter (the text lives in Odoo) |
+| Docstrings | Rule 6 for the first line: an imperative summary |
+| UI text | These rules, plus the `ui-design` skill's "Text on the screen" |
+| Code comments, skills, agent instructions | Not covered: comments follow the `style` skill |
+
+## Words
+
+1. **One term, one meaning.** The glossary term of `CONTEXT.md` where it has one. Never a
+   synonym for variety, never one word for two things.
+2. **The simple word**: `use`, `before`, `after`, `if`, `can`, `start` (Vale: `Wordy`).
+3. **No filler and no hedge**: `basically`, `simply`, `really`, `very`, `probably`, `maybe` (Vale:
+   `Filler`, `Hedge`). State the fact. Obligation is "must", possibility is "can".
+4. **A verb, not a noun made from it**: "configure the route", not "perform the
+   configuration of the route". A one-word verb before a phrasal verb when one exists.
+
+## Sentences
+
+5. **Procedures** (USAGE, CONFIGURE, "what to do"): one instruction per sentence, as an
+   imperative, at most 20 words. The condition first: "If the order has no address, add one
+   on the Delivery tab." A warning comes before the step it is about.
+6. **Descriptions**: one idea per sentence, present tense, at most 25 words (Vale:
+   `SentenceLength`).
+7. **Active voice**: name who or what acts. "The scheduler creates the order", not "The
+   order is created". Passive only when the actor is unknown or does not matter (Vale:
+   `Passive`, a suggestion).
+8. **No chains**: no colon or semicolon chains, no reduced relative clause with a thing as
+   its subject ("orders no line links": "orders that are not linked to a line"). Split into
+   sentences.
+9. **One topic per paragraph**, at most 6 sentences (Vale: `ParagraphLength`, a suggestion).
+10. **Parallel lists**: every item starts the same way, all verbs or all nouns.
+
+## Checking
+
+```bash
+python3 "${{ project_dir_var }}/.claude/skills/style/scripts/ste-lint.py" [--base <ref> | --all] [--min suggestion] <file>...
+```
+
+- Lines checked: those the working tree changed against HEAD; with `--base`, those changed
+  since the merge base of `<ref>` and HEAD; with `--all`, every line. It checks a file git does
+  not track whole. A change that touches old text rewrites it to these rules.
+- Fix every warning. Judge each suggestion (`--min suggestion`) on its own.
+- After an Edit or Write of a readme fragment or a release note, a PostToolUse hook runs it
+  on the lines written and returns the alerts.
+- Vale comes from the template's `vale` package, built on the first run (`--setup` builds it
+  now). Exit 3: Vale cannot run, and the message says why.
+- The glossary is not linted: its `_Avoid_` entries depend on context.
