@@ -64,7 +64,10 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   acceptance judged apart from the session that develops: a `judge` agent runs every test case and
   the hidden holdout scenarios a `scenario-writer` agent wrote at the end of task reading, see
   [ADR 0011](adr/0011-acceptance-is-judged-apart-from-the-session-that-develops.md), and a monthly
-  acceptance metric; a
+  acceptance metric; a mutation check in the QC gate: the review picks three to five Odoo-shaped
+  mutants of the changed logic (access, compute dependencies, domains, boundaries, guards), the
+  testing skill's `mutate.py` runs each against the classes that must notice and puts the line
+  back byte for byte, and a survivor of a behaviour the spec states blocks; a
   user-facing release note written after the docs as a file in the PR, which the deploy skill
   stamps with its deployer and gives the task's demo video), **release-note** (how that
   note is written, and the holder module

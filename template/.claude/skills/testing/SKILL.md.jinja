@@ -338,6 +338,14 @@ bash ${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh <slug
     --test-enable --test-tags=/{{ module_prefix }}_<module>:TestClassName
 ```
 
+## Mutation check
+
+Whether the tests notice a break of the change's logic: [references/mutation.md](references/mutation.md).
+The review picks three to five mutants on the changed lines; `scripts/mutate.py` writes one,
+runs the classes that must notice and puts the line back byte for byte. A survivor whose
+behaviour the spec states blocks the QC gate. Its fix is a test of the spec, never of what the
+mutated line did.
+
 ## Anti-Patterns
 
 1. Don't hardcode record IDs — use `self.env.ref()` or create in `setUpClass`

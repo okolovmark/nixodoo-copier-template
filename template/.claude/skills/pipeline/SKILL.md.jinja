@@ -94,8 +94,8 @@ Every `dev` / `review` / `documenter` subagent returns a structured closing bloc
 
 `documenter` additionally returns a `PR_DESCRIPTION:` block — hold it for Phase 6 (PR).
 `review` additionally returns a `VERIFY:` block — consumed by the Phase-3
-verification pass (Check 1b). `verify` agents return a one-word verdict line plus
-evidence, no closing block. `judge` ends with its `JUDGE:` line (Check 2, step 6);
+verification pass (Check 1b) — and a `MUTANTS:` block, run in Check 2, step 3b.
+`verify` agents return a one-word verdict line plus evidence, no closing block. `judge` ends with its `JUDGE:` line (Check 2, step 6);
 `scenario-writer` returns one line, `SCENARIOS: <n> task, <m> library` (plus
 `; decision records unavailable` when kb could not say, `; no store` on a database without the
 store), and nothing else.
@@ -737,6 +737,10 @@ subagent (local-diff mode):
 > SUMMARY, or "none">. A weakened existing test outside that list is CRITICAL.
 > Every CRITICAL / MAJOR carries a failure scenario and one VERIFY line —
 > the verification pass runs on those lines.
+> Pick the MUTANTS for the mutation check (testing skill,
+> references/mutation.md): three to five on the changed logic, each with its
+> spec line from these test cases and summary lines, or none: <EACH TEST CASE:
+> ID, NAME, EXPECTED RESULT; THE ALIGNMENT SUMMARY'S RULES, ONE LINE EACH>.
 > review is read-only; your FILES_CHANGED will be "none (read-only)".
 > Return OPEN_THREADS for anything worth filing separately, and DECISIONS for
 > any judgment calls on severity.
@@ -754,7 +758,8 @@ From round 2 the review gets the round delta, not the whole change again (round-
 > a test the reviewed tree had and the delta weakens is CRITICAL unless its
 > behaviour is on the round-1 list: <THAT LIST, or "none">.
 > Read unchanged code only where a changed line depends on it. Every CRITICAL /
-> MAJOR carries a failure scenario and one VERIFY line. Closing block as usual.
+> MAJOR carries a failure scenario and one VERIFY line. MUTANTS: at most three
+> on logic the delta adds, or none. Closing block as usual.
 
 **Check 1b — verification pass (Critical / Major only).** For every line of the
 review's `VERIFY:` block spawn one **`verify`** subagent — all in ONE message so
@@ -818,6 +823,19 @@ returns no closing block. The fix brief waits for every verdict.
    module is updated), and the whole suite runs in the background for the record, its result in
    the gate report. Two modules that pass 10 minutes together go one per call.
 3. Check for ERROR, CRITICAL, test failures, tracebacks.
+3b. **Mutation check**, Odoo still stopped, every review and verify agent done, no judge yet:
+   each line of the review's `MUTANTS:` block, one `mutate.py` call each in the foreground
+   (testing skill, [references/mutation.md](../testing/references/mutation.md)):
+   ```bash
+   python3 "${{ project_dir_var }}/.claude/skills/testing/scripts/mutate.py" <slug> <file>:<line> '<from>' '<to>' \
+       --tests /<MODULE_NAME>:<TestClass> --id M<n>
+   ```
+   It puts each file back byte for byte, so the tree, the review and the green run of step 2
+   stay as they were; `git -C <WT> status --short` after the last call matches the one before
+   the first. From round 2: the survivors of the round before, plus the delta's mutants.
+   A STILLBORN or NO-TESTS mutant is replaced once (another operator, or `--update`). A
+   survivor does not stop the steps below: the gate decision takes it with the rest.
+   `MUTANTS: none (no logic change)` skips the step, named in the report.
 4. Start this session's Odoo: `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`,
    also when step 2 or 3 failed and the gate loops back to `dev`
 5. **Browser UI testing** in the session's own browser (worktree-env skill, "The session
@@ -882,11 +900,14 @@ returns no closing block. The fix brief waits for every verdict.
 
 - **BLOCKING** — any CONFIRMED or PLAUSIBLE CRITICAL review finding, any
   CONFIRMED MAJOR (a PLAUSIBLE Major and a REFUTED finding never block), OR a
-  test/validation failure, OR a judge line that does not end `blocking: none` (a Not run
-  stops the run for the user instead, step 6): report to the user, spawn a **fresh** `dev`
+  test/validation failure, OR a SURVIVED mutant whose spec states the behaviour it broke,
+  OR a judge line that does not end `blocking: none` (a Not run stops the run for the user
+  instead, step 6): report to the user, spawn a **fresh** `dev`
   agent to fix (Agent economy). Its brief: `<PROJECT_RULES_BLOB>`,
   the "work in `<WT>`" instruction, the verified findings with their decisive lines, each
-  failed case as the judge reported it (steps, expected, what it saw),
+  failed case as the judge reported it (steps, expected, what it saw), each blocking
+  survivor (its line, the break, the spec line: the test asserts the spec, not the
+  mutated line's old behaviour),
   the Check 1 list of behaviour changed on purpose (the only tests it may edit),
   and `git -C <WT> diff --cached --stat <REVIEWED_TREE>` as what earlier rounds
   changed. Append its returns to the running lists, post a `Bug Fix` internal note,
@@ -896,6 +917,10 @@ returns no closing block. The fix brief waits for every verdict.
   coming back, and the choice — narrow the design, split the rest into a follow-up
   task, or more rounds. Recurring findings after three rounds point at the design,
   not at the last fix.
+- **A survivor the spec is silent on** — before the fix brief, ask the user what must happen
+  in that case (one AskUserQuestion per survivor). The answer becomes a new test case, and the
+  survivor blocks as above. An equivalent mutant is named in the report with its reason and
+  never blocks.
 - **NON-BLOCKING** — only PLAUSIBLE MAJOR / MINOR / low-confidence review findings: report
   them, add MINOR or low-confidence items to OPEN_THREADS instead of fixing them now
   (the user decides on each in Phase 7). Proceed.
@@ -907,7 +932,7 @@ a design call goes to the user. A fix is a code change: the round-delta review a
 foreground run of the classes it touches follow it before the pass, so the pass covers the code
 the PR carries and no fix after it voids it.
 
-Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · judge <the JUDGE: line> — PASS (after <k> fix loops)."
+Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · mutants <killed> of <total> killed (<survivors: id, reading>, or "none (no logic change)") · judge <the JUDGE: line> — PASS (after <k> fix loops)."
 With the pipeline-gates mod, record the decision with `mcp__pipeline-gates__qc_verdict`: `pass`
 with that report line, or `blocking` with the reason before the fix loop.
 

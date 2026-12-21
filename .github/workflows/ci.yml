@@ -21,6 +21,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: tests/test_wt_demo.py (the demo's rules, cast program, ffmpeg runs and voice service)
         run: uv run --no-project python tests/test_wt_demo.py
+      - name: tests/test_mutate.py (wt-test.sh stubbed; each verdict, refusals, the file put back)
+        run: uv run --no-project --with jinja2 python tests/test_mutate.py
 
   # Renders the project files it checks (pyproject.toml, addons.yaml, ...) itself, so once per push.
   queue-job-render:
