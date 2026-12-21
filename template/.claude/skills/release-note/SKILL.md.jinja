@@ -126,6 +126,8 @@ developer. English, whatever the conversation's language: it is prod content.
   database.
 - **Before/after** in a sentence when a behaviour changed ("Before, … Now, …").
 - Short. A note people read in 30 seconds beats a complete one nobody reads.
+- STE-lite (`style` skill, `references/ste-lite.md`): one idea per sentence,
+  active voice, "what to do" as an imperative.
 - No scripts, styles, images or iframes: the body goes through Odoo's HTML
   sanitizer, which keeps headings, paragraphs, lists, links and the `btn`
   classes.
@@ -155,4 +157,6 @@ these checks are the only ones it gets.
   each button. A manager gets the body in the text editor, where a click on a
   button shows its link and that link opens the screen; a user without the
   manager group clicks the button itself.
+- `python3 "${{ project_dir_var }}/.claude/skills/style/scripts/ste-lint.py" --all --min suggestion <WT>/{{ module_prefix }}_release_notes/notes/<key>.html`:
+  no warning; each suggestion fixed or kept for a reason.
 - The file is part of the PR's diff (`git -C <WT> status`).

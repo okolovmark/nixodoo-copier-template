@@ -1,0 +1,7 @@
+extends: existence
+message: "'%s' is passive. Name who or what does the action when it is known."
+ignorecase: true
+level: suggestion
+raw:
+  - \b(?:am|are|is|was|were|be|been|being)\s+
+  - (?:\w{2,}ed|built|chosen|done|drawn|found|given|hidden|kept|known|left|made|meant|paid|run|seen|sent|shown|sold|taken|thrown|told|written)\b

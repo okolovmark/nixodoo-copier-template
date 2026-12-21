@@ -24,6 +24,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   `playwright-cli` pinned by `nix/playwright-cli/package-lock.json`, Playwright's
   recording ffmpeg and an ffmpeg for the demo's mp4, installed once per machine; and the demo's voice (`session-browser-voice`: Kokoro v1.0 read by sherpa-onnx), built
   by the first demo recorded, read in every take
+- **Vale** (`vale`) from the same flake, with docutils' rst2html for readme fragments: the
+  prose linter of the style skill's `ste-lint.py`, built on its first run
 - Pinnable source management: `repos.yaml` (odoo) + `addons.yaml` (OCA/custom addon repos,
   branch- or commit-pinned) with an addons symlink farm builder
 - Generated configs: `.env`, `odoo.conf` (random master password), systemd user units incl.
@@ -31,7 +33,8 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   production keeps its own front end)
 - Python deps imported straight from Odoo's own `requirements.txt` and locked with `uv`
 - **Claude Code integration**: `CLAUDE.md`, guard hooks (read-only OCA/core,
-  dangerous-command blocker, ruff auto-format, and with a local Odoo MCP server no Odoo write
+  dangerous-command blocker, ruff auto-format, an STE-lite check of the readme fragments and
+  release notes an agent writes (ASD-STE100's writing rules without its dictionary), and with a local Odoo MCP server no Odoo write
   through any other MCP server), Odoo dev skills (code patterns, style,
   testing, commit conventions, pre-PR checklist, **semantic code navigation** over the
   official Odoo Language Server (`super()` chains across `_inherit`, XML `ref`/model

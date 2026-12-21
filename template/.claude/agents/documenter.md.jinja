@@ -123,6 +123,9 @@ Docs accrete lazily, module by module — there is no mass backfill:
   `python3` heredoc patch.
 - **Short beats complete.** A fragment nobody has to scroll gets read; cut
   filler and marketing tone.
+- **STE-lite** (`style` skill, `references/ste-lite.md`): one idea per
+  sentence, at most 25 words, active voice, steps as imperatives. Text you
+  touch is rewritten to it; text you do not touch stays as it is.
 - Scope = the modules changed in this run (plus a module whose docs the change
   invalidated). Documenting unrelated modules is scope creep — return it as an
   OPEN_THREAD instead.
@@ -135,4 +138,6 @@ Docs accrete lazily, module by module — there is no mass backfill:
 2. Every edited `__manifest__.py` still parses:
    `python3 -c "import ast; ast.literal_eval(open('<module>/__manifest__.py').read())"`.
 3. README.rst regenerated after the last fragment edit.
-4. Return the closing block, `PR_DESCRIPTION` included.
+4. `python3 "${{ project_dir_var }}/.claude/skills/style/scripts/ste-lint.py" --base origin/{{ odoo_version }} --min suggestion <changed readme fragments>`:
+   no warning left; each suggestion fixed or kept for a reason.
+5. Return the closing block, `PR_DESCRIPTION` included.

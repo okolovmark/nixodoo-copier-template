@@ -190,6 +190,13 @@
                     # Not in nixodoo-tools: only a project with worktree envs drives it
                     session-browser = (browserFor system pkgs).session-browser;
 
+                    # Vale with docutils' rst2html on its PATH, for the readme fragments: the
+                    # prose linter of the style skill's ste-lint.py, which builds it the first time
+                    vale = (wrapped "vale-${pkgs.vale.version}" ''
+                        makeWrapper ${pkgs.vale}/bin/vale $out/bin/vale \
+                            --prefix PATH : ${lib.makeBinPath [ pkgs.python3Packages.docutils ]}
+                    '').overrideAttrs { meta.mainProgram = "vale"; };
+
                     # The voice a demo speaks in: sherpa-onnx reading Kokoro v1.0 (Kokoro-82M,
                     # Apache-2.0) as the k2-fsa/sherpa-onnx release tts-models packs it, about
                     # 370 MB. Not in session-browser: wt-browser.sh record builds it the first

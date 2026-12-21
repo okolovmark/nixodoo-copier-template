@@ -83,6 +83,10 @@ End with one line: `✓ N/N items pass · M flagged · K fixed inline · J need 
 - [ ] One-line locals inlined when used only once (`partner_id = partner.id` immediately before `("res_id", "=", partner_id)` → just use `partner.id`)
 - [ ] No em-dash `—` in code/strings/labels/decorations — ASCII `-` only (see `style` skill)
 
+### Docs
+
+- [ ] Changed readme fragments and release notes pass `ste-lint.py --base origin/{{ odoo_version }}` (`style` skill, `references/ste-lite.md`): no warning on the lines the PR writes
+
 ### Comments
 
 - [ ] Comments explain **why**, not **what** — code with self-documenting names doesn't need narration
