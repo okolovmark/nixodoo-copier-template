@@ -78,7 +78,7 @@ judgement call.
 
 ## Writing to the ticket
 
-- `{{ 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' }}` = the estimate — **never a bucket value**.
+- `{{ 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' }}` = the estimate — **never a bucket value**.
 - `estimate_coefficient` = the written hours / the reconciled anchor price, in
   the same write: the coefficient applied after rounding, so a rounded estimate
   is measured against its own price. A re-estimate (scope grew, a rebalance)
