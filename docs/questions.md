@@ -9,6 +9,7 @@ Defaults in the table; anything you leave empty turns its feature off, except `c
 | `python_version` | per Odoo version (16→3.10, 17 to 20→3.12; 20 refuses < 3.12) |
 | `postgres_version` | 15 for Odoo 16, 17 for 17 to 20 (20 needs ≥ 16) |
 | ports (http / gevent / nginx / postgres) | derived from the Odoo major (`16.0` → 1669/1672/16069/16432) |
+| `session_port_base` (first of the hundred HTTP ports the session envs take on a developer machine, each session's gevent/longpolling port 1000 above; a second project on the same Odoo version on one machine takes another hundred, e.g. `3200` beside a 20.0 project on `3100`; `wt-start` warns when another project's ports overlap) | derived from the Odoo major: `(major + 11) × 100` (`16.0` → 2700, `20.0` → 3100) |
 | `db_name` / `db_user` / `db_password` | `develop` / `odoo` / `odoo` |
 | `project_dir_var` (project-root env var; make unique to run two projects on one Odoo version) | `ODOO<major>_PROJECT_DIR` |
 | `service_suffix` (systemd unit + nix profile suffix on a test or production server; set e.g. `-20` so a second generated project can coexist on one box — `odoo-20.service`, own profile `~/.local/state/nix/profiles/<project>`) | empty = classic names + `~/.nix-profile` |

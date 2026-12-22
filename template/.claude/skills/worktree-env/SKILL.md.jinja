@@ -19,7 +19,7 @@ proxy and no main database, only the shared postgres cluster
 | Service | `odoo{{ dev_service_suffix }}-wt@<slug>.service` |
 | DB | `wt_<slug>_<MMDDYY>`, written `<DB>` below: its own restore of the prod dump, `<MMDDYY>` the dump's day from its name (`odoo_2026-10-20-18-30-06.dump` -> `wt_{{ ticket_prefix | lower }}_1234_cash_in_cogs_102026`), recorded in `.worktrees/_env/<slug>/db`. An env restored before dated names keeps `wt_<slug>` |
 | Env repo | `.worktrees/_envrepo/<slug>`, only with `--env-repo`: this project's own repo on branch `<slug>`, off origin's default branch |
-| HTTP | `http://<DB>.localhost:<PORT>`, port auto-allocated in **{{ (odoo_major | int + 11) * 100 }}–{{ (odoo_major | int + 11) * 100 + 99 }}** (direct, no nginx) |
+| HTTP | `http://<DB>.localhost:<PORT>`, port auto-allocated in **{{ session_port_base }}–{{ session_port_base | int + 99 }}** (direct, no nginx; the answer `session_port_base`, so another project on the machine takes another hundred: `wt-start` warns when their ports overlap) |
 | Browser | `.worktrees/_env/<slug>/browser/`: what `wt-browser.sh` writes (page snapshots, console logs, saved logins, demo files) |
 | Vanilla | `--vanilla` only: no code worktree and no dump. `<DB>` is `wt_<slug>`, a fresh init of Odoo's own addons, marked by `.worktrees/_env/<slug>/vanilla` (see [A vanilla env](#a-vanilla-env)) |
 

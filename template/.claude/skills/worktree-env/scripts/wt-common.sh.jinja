@@ -44,8 +44,9 @@ WT_ENVREPO_ROOT="$WT_ROOT/_envrepo"                 # per-run worktrees of the p
 BACKUP_DIR="$PROJ/backup"                           # prod seed dump lives here
 LOCKFILE="$WT_ROOT/.wt.lock"                        # serializes port alloc + git worktree add
 
-PORT_BASE={{ (odoo_major | int + 11) * 100 }}                                      # session http ports live in [{{ (odoo_major | int + 11) * 100 }}, {{ (odoo_major | int + 11) * 100 + 99 }}]
-PORT_MAX={{ (odoo_major | int + 11) * 100 + 99 }}
+# session_port_base: two projects on one machine take a hundred each (wt-bootstrap names an overlap)
+PORT_BASE={{ session_port_base }}                                      # session http ports live in [{{ session_port_base }}, {{ session_port_base | int + 99 }}]
+PORT_MAX={{ session_port_base | int + 99 }}
 
 # Per-host overrides, read from WT_* lines in $PROJ/.env (no quotes, nothing else
 # from that file is read). Unset = local development, the defaults below. A shared
