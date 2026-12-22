@@ -10,11 +10,14 @@ yet addons.yaml linked it. What else follows the Odoo version is checked here fo
 0010): the timeline glue and the Timelog timer where their modules exist, the release note's links,
 a task's closing state and its Actual Hours. The Odoo service had no way to receive
 a secret such as an API key a module reads from its environment: odoo.service now reads the
-project's .odoo.env (optional), which git ignores. Each case renders a file with an answer set
-and reads it back. CI runs this file once per push (the queue-job-render job).
+project's .odoo.env (optional), which git ignores. The folder of the session seed dumps
+(seed_dump_dir) stays under backup/, which git ignores, and one of its own turns the pipeline and
+the bootstrap away from production's dump. Each case renders a file with an answer set and reads
+it back. CI runs this file once per push (the queue-job-render job).
 """
 
 import pathlib
+import re
 import sys
 import tomllib
 
@@ -26,7 +29,7 @@ BASE = dict(
     project_name="p", odoo_version="20.0", odoo_major="20", python_version="3.14",
     default_repo_pattern="https://github.com/OCA/{}.git", custom_repo_name="p-addons",
     custom_repo_pattern="git@example.com:acme/{}.git", use_timesheet_systray=False, use_team_dashboard=False,
-    service_suffix="", project_dir_var="P_DIR", nix_profile_rel=".nix-profile",
+    service_suffix="", project_dir_var="P_DIR", nix_profile_rel=".nix-profile", seed_dump_dir="backup",
 )
 CASES = []
 
@@ -36,9 +39,16 @@ def case(fn):
     return fn
 
 
+def copier_filters(env):
+    """The jinja2-ansible-filters copier renders with, as far as the template uses them."""
+    env.filters["regex_search"] = lambda value, pattern: re.search(pattern, value)
+    env.filters["regex_replace"] = lambda value, pattern, replacement="": re.sub(pattern, replacement, value)
+    return env
+
+
 def render(name, **answers):
-    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
-                             loader=jinja2.FileSystemLoader("."))
+    env = copier_filters(jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
+                                            loader=jinja2.FileSystemLoader(".")))
     return env.from_string((TEMPLATE / name).read_text()).render(**{**BASE, **answers})
 
 
@@ -56,7 +66,7 @@ def question(name):
 
 def expr(text, **answers):
     """A copier.yml expression (a Jinja string), rendered with these answers."""
-    return jinja2.Template(text).render(**answers)
+    return copier_filters(jinja2.Environment()).from_string(text).render(**answers)
 
 
 def dependencies(**answers):
@@ -130,6 +140,33 @@ def a_closing_write_carries_the_state_from_17_and_actual_hours_on_all():
         text = skill("odoo-tickets", **version(major))
         assert ('"state": "1_done"' in text) == (major >= 17), major
         assert "**Actual Hours go in the closing write**" in text, major
+
+
+@case
+def the_seed_dump_dir_stays_under_backup_which_git_ignores():
+    q = question("seed_dump_dir")
+    assert q["default"] == "backup", q
+    for answer in ("backup", "backup/rehearsal", "backup/odoo-20.0", "backup/a/b_c"):
+        assert expr(q["validator"], seed_dump_dir=answer) == "", answer
+    for answer in ("", "rehearsal", "backups", "/srv/dumps", "backup/", "backup/../x", "backup/.hidden", "backup/a b"):
+        assert expr(q["validator"], seed_dump_dir=answer), answer
+    assert "backup" in (TEMPLATE / ".gitignore").read_text().splitlines()
+
+
+@case
+def a_seed_dump_dir_of_its_own_turns_the_sessions_away_from_productions_dump():
+    # a project whose production still runs an older Odoo: no download-backup for the sessions
+    answers = {"seed_dump_dir": "backup/rehearsal", "backup_s3_bucket": "b", "custom_repo_name": "p-addons"}
+    pipeline = skill("pipeline", **answers)
+    assert "a dump of Odoo 20.0 in `backup/rehearsal/`" in pipeline and "`--fresh=<the task's modules>`" in pipeline
+    assert "download-backup" not in pipeline.split("(Prereq:", 1)[1].split("\n\n", 1)[0], pipeline
+    default = skill("pipeline", backup_s3_bucket="b")
+    assert "(Prereq: a seed dump in `backup/` — if `wt-start`" in default and "--fresh" not in default
+    bootstrap = render(".claude/skills/worktree-env/scripts/wt-bootstrap.sh.jinja", **answers)
+    assert "put a dump of Odoo 20.0 into backup/rehearsal/" in bootstrap and "download-backup" not in bootstrap
+    assert "wt-start.sh <slug> --fresh=<modules>" in bootstrap
+    assert "nix run .#download-backup" in render(".claude/skills/worktree-env/scripts/wt-bootstrap.sh.jinja",
+                                                 seed_dump_dir="backup", backup_s3_bucket="b")
 
 
 @case

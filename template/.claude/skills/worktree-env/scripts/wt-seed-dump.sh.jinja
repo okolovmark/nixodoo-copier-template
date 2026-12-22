@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The first seed dump of a project that has no production yet: a vanilla env's database (Odoo's
 # own addons and the modules it was made with, no production data) dumped into
-# backup/{{ prod_db_name }}_YYYY-MM-DD-HH-MM-SS.dump, the name a production dump has, so sessions
-# restore from it until a real dump{% if backup_s3_bucket %} (nix run .#download-backup){% endif %} replaces it.
+# {{ seed_dump_dir }}/{{ prod_db_name }}_YYYY-MM-DD-HH-MM-SS.dump, the name a production dump has, so sessions
+# restore from it until a real dump{% if backup_s3_bucket and seed_dump_dir == 'backup' %} (nix run .#download-backup){% endif %} replaces it.
 #   wt-seed-dump.sh <vanilla-slug> [--force]
-# Refuses an env that is not vanilla (exit 1), and a backup/ that already holds a dump unless
-# --force (exit 3): sessions restore the newest dump, so a seed would hide the production one.
+# Refuses an env that is not vanilla (exit 1), and a {{ seed_dump_dir }}/ that already holds a dump unless
+# --force (exit 3): sessions restore the newest dump, so a seed would hide the {% if seed_dump_dir == 'backup' %}production{% else %}real{% endif %} one.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 

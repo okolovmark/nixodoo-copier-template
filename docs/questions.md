@@ -27,6 +27,7 @@ Defaults in the table; anything you leave empty turns its feature off, except `c
 | `task_timeline` (prod Odoo runs OCA project_timeline: `planned_date_start` / `planned_date_end`; not asked with `use_team_dashboard`, which declares both: yes then, whether project_timeline runs or not) | `false` → a task is scheduled by `date_deadline` alone |
 | `extra_ticket_prefixes` (more ticket prefixes the pipeline takes as task keys, e.g. a second project's) | empty → `ticket_prefix` alone (and `KB` for a kb task) |
 | `backup_s3_bucket` | empty → no backup tooling |
+| `seed_dump_dir` (the folder of the dumps a new session env restores, the newest `*.dump` in it; a project whose production still runs an older Odoo version names a folder under `backup/` of its own, e.g. `backup/rehearsal`, for dumps of this version, the latest rehearsal result of its data migration, while `backup/` keeps production's dump for the migration alone; a restore refuses a dump of another Odoo version either way) | `backup` |
 | `prod_ssh_host` (+user/url; `prod_local_ssh_host` adds a `prod-local` alias for the office-LAN address), `test_ssh_hosts` (YAML mapping alias → host, +user/port/url pattern with `{alias}`) | empty → no SSH helpers |
 | `prod_remote_project_dir` / `prod_remote_odoo_conf` / `prod_db_name` / `prod_link_addons_cmd` (where this same project sits on the box, for the deploy and prod-ops skills) | `~/<project_name>` / `<that dir>/odoo.conf` / `odoo` / `nix run .#update-repos` |
 

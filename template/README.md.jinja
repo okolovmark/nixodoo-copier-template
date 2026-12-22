@@ -369,7 +369,12 @@ mkdir -p ~/.local/state/nix/profiles && nix profile add {{ dev_nix_profile_flag 
 systemctl --user enable --now postgres{{ dev_service_suffix }}.service
 {% if backup_s3_bucket %}
 
+{% if seed_dump_dir == 'backup' %}
 # Fetch the newest prod dump into backup/ (each worktree env restores its own copy)
+{% else %}
+# Fetch the newest prod dump into backup/: the data migration's source, which no worktree env
+# restores (they restore the newest dump of Odoo {{ odoo_version }} in {{ seed_dump_dir }}/)
+{% endif %}
 nix run .#download-backup
 {% endif %}
 
@@ -377,6 +382,7 @@ nix run .#download-backup
 bash .claude/skills/worktree-env/scripts/wt-start.sh <slug>     # prints URL, CONF, DB, PORT
 bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> --env-repo   # + this repo on branch <slug>
 bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> --vanilla=purchase,account --country=<code>   # standard Odoo, no prod data
+bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> --fresh={{ module_prefix }}_<module>   # the addons worktree, a new DB with demo data
 bash .claude/skills/worktree-env/scripts/wt-list.sh
 bash .claude/skills/worktree-env/scripts/wt-stop.sh <slug>
 

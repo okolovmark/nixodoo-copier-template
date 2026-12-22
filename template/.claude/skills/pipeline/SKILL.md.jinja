@@ -566,8 +566,15 @@ Before spawning any subagent:
    never in the base checkout, whose branch belongs to every session. A later re-run with
    the flag adds it to a running env. A ticket script is neither: it goes to the scripts
    repo, `scripts/<TICKET>/` in the base checkout, pushed straight to its
+{% if seed_dump_dir == 'backup' %}
    `main`{% if prod_ssh_host %} (`prod-ops` skill, "Ticket scripts"){% endif %}. (Prereq: a seed dump in `backup/` — if `wt-start`
    reports none, ask the user to {% if backup_s3_bucket %}run `nix run .#download-backup` once{% else %}drop a prod dump into `backup/`{% endif %} first.)
+{% else %}
+   `main`{% if prod_ssh_host %} (`prod-ops` skill, "Ticket scripts"){% endif %}. (Prereq: a dump of Odoo {{ odoo_version }} in `{{ seed_dump_dir }}/`, the latest
+   rehearsal result of the data migration — if `wt-start` reports none, start the env with
+   `--fresh=<the task's modules>` instead (a new DB with demo data, see the `worktree-env` skill) and
+   say so in the report. Never restore production's dump from `backup/`: it is Odoo of an older version.)
+{% endif %}
 
 Report: "Starting pipeline for: <TASK-KEY> — <task summary>". Add the grill-gate outcome: "Grill gate: Alignment Summary confirmed (N questions, M assumptions, R rule tables)" or "Grill gate: skipped (mechanical task; R rule tables confirmed)". If clarifying questions were asked, add "N clarifying Q&A captured to the Technical Solution tab." If Technical Solution was enriched, add "Technical Solution auto-generated and written to the task. Please review." If Test Cases were generated, add "N test cases written to Test Cases tab."
 
