@@ -3,7 +3,7 @@
 # touches nothing but the worktree envs' own units:
 #   - installs the systemd TEMPLATE unit odoo{{ dev_service_suffix }}-wt@.service, which keeps
 #     a session's crons to autovacuum and the mail queue before every start (wt-crons.sh)
-#   - checks the prod seed dump is present (sessions restore from it)
+#   - checks the {% if seed_dump_dir == 'backup' %}prod {% endif %}seed dump is present (sessions restore from it)
 # wt-start.sh calls this; cheap no-op after the first run.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
@@ -81,8 +81,14 @@ install_pre_commit_hook "$PROJ/scripts" ../.pre-commit-config.yaml
 SEED_DUMP="$(seed_dump)"
 if [ -n "${WT_VANILLA:-}" ]; then
     echo "STATUS: bootstrap-ok (vanilla env: no seed dump needed)"
+elif [ -n "${WT_FRESH:-}" ]; then
+    echo "STATUS: bootstrap-ok (fresh env: no seed dump needed)"
 elif [ -n "$SEED_DUMP" ]; then
     echo "STATUS: bootstrap-ok (seed dump: $(basename "$SEED_DUMP")${WT_DUMP:+, from WT_DUMP})"
 else
+{% if seed_dump_dir == 'backup' %}
     echo "STATUS: bootstrap-ok-NO-DUMP — {% if backup_s3_bucket %}run \`nix run .#download-backup\` once to fetch the prod seed{% else %}put a prod dump into backup/{% endif %} before starting sessions; with no production yet, seed from a vanilla env: wt-start.sh <slug> --vanilla=<modules>, then wt-seed-dump.sh <slug>"
+{% else %}
+    echo "STATUS: bootstrap-ok-NO-DUMP — put a dump of Odoo {{ odoo_version }} into {{ seed_dump_dir }}/ (the latest rehearsal result of the data migration; backup/ holds production's dump, which sessions do not restore) before starting sessions that restore one; until then start fresh envs: wt-start.sh <slug> --fresh=<modules>"
+{% endif %}
 fi

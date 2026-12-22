@@ -7,7 +7,8 @@
 #
 # Usage: [WT_DUMP=<dump>] wt-start.sh <slug> [--env-repo]   # <slug> = branch name, e.g. {{ ticket_prefix | lower }}-1234-cash-in-cogs
 #        wt-start.sh <slug> --vanilla[=<modules>] [--country=<code>] [--env-repo]
-#   WT_DUMP     restore that dump instead of the newest in backup/ (a new env's DB only;
+#        wt-start.sh <slug> --fresh[=<modules>] [--country=<code>] [--env-repo]
+#   WT_DUMP     restore that dump instead of the newest in {{ seed_dump_dir }}/ (a new env's DB only;
 #               it is named wt_<slug>_<MMDDYY> from the dump's name either way)
 #   --env-repo  also check out the project's own repo at .worktrees/_envrepo/<slug> on branch
 #               <slug> (off origin's default branch), for the task's ADRs, skill edits and
@@ -17,21 +18,28 @@
 #               addons only (the custom and third-party repos stay off the path), no demo data,
 #               neutralized; =<modules> (comma-separated) installs those, now or on a later run.
 #               Later runs keep the env vanilla, with the flag or without.
+#   --fresh     the addons worktree and farm as for a restore, and no dump: DB wt_<slug> is a
+#               fresh init with demo data, neutralized; =<modules> (comma-separated, modules of
+#               the worktree, of the repos addons.yaml links or of Odoo) installs those, now or on
+#               a later run, after their dependencies. Later runs keep the env fresh, with the flag
+#               or without.
 #   --country   the company's country (ISO code, e.g. PH) set before <modules> install, so an
 #               accounting module loads that country's chart; only when the DB is made.
 #   WT_SKIP_PIN_CHECK=1  start a new env though an addons.yaml repo under src/ is off its pin
 #               (without it: exit 3 before anything is made, naming the repos)
-# Prints WORKTREE / BRANCH (or VANILLA) / URL / CONF / DB / PORT (+ ENVREPO) for the orchestrator.
+# Prints WORKTREE / BRANCH (or VANILLA) (+ FRESH) / URL / CONF / DB / PORT (+ ENVREPO) for the orchestrator.
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt-common.sh"
 
-USAGE="usage: wt-start.sh <slug> [--env-repo] [--vanilla[=<modules>] [--country=<code>]]"
-SLUG="" WITH_ENVREPO="" VANILLA_FLAG="" MODULES="" COUNTRY=""
+USAGE="usage: wt-start.sh <slug> [--env-repo] [--vanilla[=<modules>] | --fresh[=<modules>]] [--country=<code>]"
+SLUG="" WITH_ENVREPO="" VANILLA_FLAG="" FRESH_FLAG="" MODULES="" COUNTRY=""
 for arg in "$@"; do
     case "$arg" in
         --env-repo) WITH_ENVREPO=1 ;;
         --vanilla) VANILLA_FLAG=1 ;;
         --vanilla=*) VANILLA_FLAG=1 MODULES="${arg#--vanilla=}" ;;
+        --fresh) FRESH_FLAG=1 ;;
+        --fresh=*) FRESH_FLAG=1 MODULES="${arg#--fresh=}" ;;
         --country=*) COUNTRY="${arg#--country=}" ;;
         -*) echo "ERROR: unknown option $arg; $USAGE" >&2; exit 2 ;;
         *) [ -z "$SLUG" ] || { echo "ERROR: one slug only; $USAGE" >&2; exit 2; }
@@ -39,11 +47,14 @@ for arg in "$@"; do
     esac
 done
 [ -n "$SLUG" ] || { echo "$USAGE" >&2; exit 2; }
+if [ -n "$VANILLA_FLAG" ] && [ -n "$FRESH_FLAG" ]; then
+    echo "ERROR: --vanilla or --fresh, not both: a vanilla env has no addons worktree; $USAGE" >&2; exit 2
+fi
 if [ -n "$MODULES" ] && ! [[ "$MODULES" =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]]; then
-    echo "ERROR: --vanilla=$MODULES: module names separated by commas, no spaces; $USAGE" >&2; exit 2
+    echo "ERROR: --${FRESH_FLAG:+fresh}${VANILLA_FLAG:+vanilla}=$MODULES: module names separated by commas, no spaces; $USAGE" >&2; exit 2
 fi
 if [ -n "$COUNTRY" ]; then
-    [ -n "$VANILLA_FLAG" ] || { echo "ERROR: --country goes with --vanilla; $USAGE" >&2; exit 2; }
+    [ -n "$VANILLA_FLAG" ] || [ -n "$FRESH_FLAG" ] || { echo "ERROR: --country goes with --vanilla or --fresh; $USAGE" >&2; exit 2; }
     [[ "$COUNTRY" =~ ^[A-Za-z]{2}$ ]] || { echo "ERROR: --country=$COUNTRY: a two-letter ISO code, e.g. PH" >&2; exit 2; }
     COUNTRY="${COUNTRY^^}"
 fi
@@ -60,6 +71,9 @@ CONF="$ENV_DIR/odoo.conf"
 
 # Vanilla: asked for now, or the env was made so. An env holding a restore stays one.
 VANILLA=""
+if [ -n "$VANILLA_FLAG" ] && is_fresh "$SLUG"; then
+    echo "ERROR: env $SLUG holds a fresh DB of the addons worktree's modules: a vanilla env needs a slug of its own" >&2; exit 2
+fi
 if [ -n "$VANILLA_FLAG" ] || is_vanilla "$SLUG"; then
     VANILLA=1
     if [ -n "$VANILLA_FLAG" ] && ! is_vanilla "$SLUG" && { [ -s "$ENV_DIR/db" ] || [ -d "$WT_PATH" ]; }; then
@@ -67,26 +81,44 @@ if [ -n "$VANILLA_FLAG" ] || is_vanilla "$SLUG"; then
     fi
     [ -z "${WT_DUMP:-}" ] || { echo "ERROR: WT_DUMP names a dump to restore, a vanilla env restores none" >&2; exit 2; }
 fi
+# Fresh: asked for now, or the env was made so; a vanilla env or one holding a restore stays one.
+# The worktree alone does not stop it: a fresh env checks the branch out as a restore does.
+FRESH=""
+if [ -n "$FRESH_FLAG" ] || is_fresh "$SLUG"; then
+    FRESH=1
+    if [ -n "$FRESH_FLAG" ] && is_vanilla "$SLUG"; then
+        echo "ERROR: env $SLUG is vanilla, with no addons worktree: a fresh env needs a slug of its own" >&2; exit 2
+    fi
+    if [ -n "$FRESH_FLAG" ] && ! is_fresh "$SLUG" && [ -s "$ENV_DIR/db" ]; then
+        echo "ERROR: env $SLUG holds a restore of a dump: a fresh env needs a slug of its own" >&2; exit 2
+    fi
+    [ -z "${WT_DUMP:-}" ] || { echo "ERROR: WT_DUMP names a dump to restore, a fresh env restores none" >&2; exit 2; }
+fi
 
-WT_VANILLA="$VANILLA" bash "$WT_SCRIPT_DIR/wt-bootstrap.sh"
+WT_VANILLA="$VANILLA" WT_FRESH="$FRESH" bash "$WT_SCRIPT_DIR/wt-bootstrap.sh"
 if [ -n "${WT_DUMP:-}" ]; then
     [ -f "$WT_DUMP" ] || { echo "ERROR: WT_DUMP=$WT_DUMP: no such dump" >&2; exit 1; }
     # Recorded for wt-restore, which may run from another cwd: made absolute, its file name
     # kept as given (a link's own name, as the dump's day is read from the name).
     WT_DUMP="$(CDPATH='' cd -- "$(dirname -- "$WT_DUMP")" && pwd)/$(basename -- "$WT_DUMP")"
 fi
-[ -n "$VANILLA" ] || [ -n "${WT_DUMP:-}" ] || ls "$BACKUP_DIR"/*.dump >/dev/null 2>&1 || {
+[ -n "$VANILLA" ] || [ -n "$FRESH" ] || [ -n "${WT_DUMP:-}" ] || ls "$BACKUP_DIR"/*.dump >/dev/null 2>&1 || {
+{% if seed_dump_dir == 'backup' %}
     echo "ERROR: no prod seed dump in $BACKUP_DIR — {% if backup_s3_bucket %}run \`nix run .#download-backup\`{% else %}put a prod dump into backup/{% endif %}, then retry" >&2; exit 1; }
+{% else %}
+    echo "ERROR: no seed dump in $BACKUP_DIR — put a dump of Odoo {{ odoo_version }} there (the latest rehearsal result of the data migration; backup/ holds production's dump, which sessions do not restore), then retry; or start a fresh env of the worktree's modules with --fresh=<modules>" >&2; exit 1; }
+{% endif %}
 
 # The shared repos the farm links, and Odoo itself, at their addons.yaml / repos.yaml pins, checked
 # before anything is made: a restore on a checkout behind its pin runs code older than the dump's, and one off its pin tests
 # code production does not run. Aligning them is update-repos' job, not this env's: every env
 # links them. An env keeping its DB gets a warning, as does a run with WT_SKIP_PIN_CHECK=1, and
-# so does a pinned repo not cloned at all: it has no code to be older than the dump's.
+# so does a pinned repo not cloned at all: it has no code to be older than the dump's. So does a
+# fresh env, which restores no dump: it installs its modules on the code as it is.
 if [ -z "$VANILLA" ]; then
     OFF_PIN="$(off_pin_repos)"
     PIN_DRIFT="$(pin_drift | sed 's/^/  /')"
-    if [ -n "$OFF_PIN" ] && [ -z "${WT_SKIP_PIN_CHECK:-}" ] && ! db_exists "$(db_name_for "$SLUG")"; then
+    if [ -n "$OFF_PIN" ] && [ -z "$FRESH" ] && [ -z "${WT_SKIP_PIN_CHECK:-}" ] && ! db_exists "$(db_name_for "$SLUG")"; then
         cat >&2 <<OFF_PIN_EOF
 ERROR: repos off their addons.yaml or repos.yaml pin, which this env would link and restore the dump on:
 $PIN_DRIFT
@@ -116,10 +148,12 @@ done
 
 # A DB this env already has (the recorded name, or an older env's undated wt_<slug>) is kept.
 # A new one is named after its dump, and the dump is recorded for wt-restore to take. A vanilla
-# env has no dump: its DB is the undated wt_<slug>, and the marker keeps later runs vanilla.
+# or fresh env has no dump: its DB is the undated wt_<slug>, and the marker keeps later runs so.
 DB="$(db_name_for "$SLUG")"
 if [ -n "$VANILLA" ]; then
     : > "$ENV_DIR/vanilla"
+elif [ -n "$FRESH" ]; then
+    : > "$ENV_DIR/fresh"
 elif ! db_exists "$DB"; then
     DUMP="$(seed_dump)"
     DB="$(dated_db_name "$SLUG" "$DUMP")"
@@ -231,7 +265,8 @@ is_loopback "$WT_HTTP_INTERFACE" || sed -i '/^admin_passwd = /a list_db = False'
     -e '/^\[queue_job\]$/,$d' "$CONF_TMP"
 mv "$CONF_TMP" "$CONF"
 
-if [ -n "$VANILLA" ]; then
+# wt-init reads the env's marker: Odoo's own addons without demo data, or the farm's with it.
+if [ -n "$VANILLA" ] || [ -n "$FRESH" ]; then
     bash "$WT_SCRIPT_DIR/wt-init.sh" "$SLUG" ${MODULES:+"--modules=$MODULES"} ${COUNTRY:+"--country=$COUNTRY"}
 else
     bash "$WT_SCRIPT_DIR/wt-restore.sh" "$SLUG"
@@ -273,6 +308,7 @@ if [ -n "$VANILLA" ]; then
 else
     echo "WORKTREE: $WT_PATH"
     echo "BRANCH: $SLUG"
+    [ -z "$FRESH" ] || echo "FRESH: a new DB of the modules installed in it, with demo data; no dump"
 fi
 echo "URL: http://$HOST:$PORT/web"
 echo "CONF: $CONF"

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Make a vanilla env's DB, or install more modules in it: a fresh init of Odoo's own addons,
-# no prod data. wt-start --vanilla runs it once the conf is written; the env has no addons
-# farm, so Odoo's default addons_path holds its own addons alone. A new DB:
-#   1. `odoo -i base` creates it, without demo data;
+# Make a vanilla or fresh env's DB, or install more modules in it: a fresh init, no prod data.
+# wt-start --vanilla or --fresh runs it once the conf is written; the env's marker says which.
+# A vanilla env has no addons farm, so Odoo's default addons_path holds its own addons alone;
+# a fresh env has the worktree's farm, and its DB gets demo data. A new DB:
+#   1. `odoo -i base` creates it, a vanilla env's without demo data, a fresh env's with it;
 #   2. --country sets the main company's country before anything else installs, so an
 #      accounting module loads that country's chart (with no country it loads none: no
 #      journals, so no invoices or bills);
 #   3. `-i <modules>`, each of which must come out installed (a name Odoo does not find,
-#      it only logs);
+#      it only logs). A fresh env installs them as the addons repo's CI makes its test database:
+#      first their dependencies outside <modules>{% if odoo_version != '16.0' %} with --skip-auto-install{% endif %}, then <modules>, which
+#      bring the auto_install modules their dependencies complete; it names a module missing from
+#      the addons path before anything is made, and installs none that is installed already;
 #   4. `odoo neutralize`: outgoing mail to a dead server, crons off, the banner on.
 # A failed step drops the new DB and its filestore. On a DB that exists, only step 3 runs.
 # The env's service is stopped first, one Odoo per DB; wt-start restarts it. The run holds the
@@ -41,18 +45,64 @@ ENV_DIR="$WT_ENVROOT/$SLUG"
 DB="$(db_name_for "$SLUG")"
 CONF="$ENV_DIR/odoo.conf"
 FILESTORE="$ENV_DIR/data/filestore"   # <data_dir>/filestore/<db>, data_dir as wt-start writes it
+FARM="$ENV_DIR/data/addons/{{ odoo_version }}"   # a fresh env's addons farm, which wt-start links
 INIT_LOG="$ENV_DIR/init.log"
 ODOO_BIN="$ODOO_PROFILE/bin/odoo"
-{# from 19.0 the flag is a boolean: --without-demo=all only warns #}
+{# from 19.0 the flag is a boolean: --without-demo=all only warns; demo data needs --with-demo #}
 {% if odoo_version in ['19.0', '20.0'] %}
 NO_DEMO=(--without-demo)
+WITH_DEMO=(--with-demo)
 {% else %}
 NO_DEMO=(--without-demo=all)
+WITH_DEMO=()   # Odoo loads demo data unless told not to
 {% endif %}
 
-[ -d "$ENV_DIR" ] || { echo "ERROR: no env $SLUG ($ENV_DIR) - wt-start --vanilla makes it" >&2; exit 1; }
-is_vanilla "$SLUG" || { echo "ERROR: env $SLUG is no vanilla env: its DB is a restore of the prod dump" >&2; exit 1; }
+[ -d "$ENV_DIR" ] || { echo "ERROR: no env $SLUG ($ENV_DIR) - wt-start --vanilla or --fresh makes it" >&2; exit 1; }
+MODE=""
+if is_vanilla "$SLUG"; then MODE=vanilla; elif is_fresh "$SLUG"; then MODE=fresh; fi
+[ -n "$MODE" ] || { echo "ERROR: env $SLUG is no vanilla env and no fresh env: its DB is a restore of the prod dump" >&2; exit 1; }
 [ -f "$CONF" ] || { echo "ERROR: $CONF missing - wt-start writes it before the init" >&2; exit 1; }
+if [ "$MODE" = fresh ]; then
+    DEMO=(${WITH_DEMO[@]+"${WITH_DEMO[@]}"})
+    DEMO_WORDS="with demo data"
+else
+    DEMO=("${NO_DEMO[@]}")
+    DEMO_WORDS="Odoo's own addons only, no demo data"
+fi
+
+# A fresh env's modules on its addons path, in the order wt-restore reads it (Odoo's package, the
+# farm, Odoo's addons), each line "depends <module>" for a dependency outside <modules> ($1, comma-separated),
+# "missing <module>" for one no folder holds, "uninstallable <module>" for one its manifest
+# says is not installable.
+MODULE_DEPENDENCIES='
+import ast, os, sys
+modules, paths = sys.argv[1].split(","), sys.argv[2:]
+depends = []
+for name in modules:
+    for path in paths:
+        manifest = os.path.join(path, name, "__manifest__.py")
+        if os.path.isfile(manifest):
+            with open(manifest) as handle:
+                data = ast.literal_eval(handle.read())
+            if not data.get("installable", True):
+                print("uninstallable", name)
+            depends += [d for d in data.get("depends", []) if d not in modules and d not in depends]
+            break
+    else:
+        print("missing", name)
+for name in depends:
+    print("depends", name)
+'
+DEPENDENCIES=""
+if [ "$MODE" = fresh ] && [ -n "$MODULES" ]; then
+    FOUND="$(python3 -I -c "$MODULE_DEPENDENCIES" "$MODULES" "$PROJ/src/odoo/odoo/addons" "$FARM" "$PROJ/src/odoo/addons")" \
+        || { echo "ERROR: cannot read the manifests of $MODULES in $FARM and Odoo's addons" >&2; exit 1; }
+    MISSING="$(sed -n 's/^missing //p' <<< "$FOUND" | paste -sd, -)"
+    [ -z "$MISSING" ] || { echo "ERROR: not on the env's addons path (the addons worktree, the repos addons.yaml links, Odoo's addons): $MISSING - check the names" >&2; exit 1; }
+    UNINSTALLABLE="$(sed -n 's/^uninstallable //p' <<< "$FOUND" | paste -sd, -)"
+    [ -z "$UNINSTALLABLE" ] || { echo "ERROR: not installable (their manifest says so): $UNINSTALLABLE" >&2; exit 1; }
+    DEPENDENCIES="$(sed -n 's/^depends //p' <<< "$FOUND" | paste -sd, -)"
+fi
 
 # The start lock for the whole run (wt-start holds it already around this one), then the test lock.
 LOCK_RC=0
@@ -98,8 +148,8 @@ if db_exists "$DB"; then
 else
     NEW_OPEN=1
     : > "$INIT_LOG"
-    echo "STATUS: creating $DB: Odoo's own addons only, no demo data (log: $INIT_LOG) …"
-    odoo_run -i base "${NO_DEMO[@]}" || fail "creating $DB failed"
+    echo "STATUS: creating $DB: $DEMO_WORDS (log: $INIT_LOG) …"
+    odoo_run -i base ${DEMO[@]+"${DEMO[@]}"} || fail "creating $DB failed"
     if [ -n "$COUNTRY" ]; then
         COUNTRY_ID="$($PSQL -d "$DB" -tAc "SELECT id FROM res_country WHERE code = '$COUNTRY'")" \
             || fail "cannot read the countries of $DB"
@@ -110,7 +160,34 @@ else
         echo "STATUS: company country $COUNTRY"
     fi
 fi
-if [ -n "$MODULES" ]; then
+installed_modules() {
+    $PSQL -d "$DB" -tAc "SELECT name FROM ir_module_module WHERE state = 'installed'"
+}
+# The comma-separated modules $1 that $2 (a module per line) does not hold, comma-separated.
+not_in() {
+    LC_ALL=C comm -23 <(tr , '\n' <<< "$1" | sed '/^$/d' | LC_ALL=C sort -u) <(LC_ALL=C sort -u <<< "$2") | paste -sd, -
+}
+if [ -n "$MODULES" ] && [ "$MODE" = fresh ]; then
+    # Up to 18.0 an -i of an installed module installs it again: only the others are named.
+    INSTALLED="$(installed_modules)" || fail "cannot read the installed modules of $DB"
+    TO_INSTALL="$(not_in "$DEPENDENCIES" "$INSTALLED")"
+    if [ -n "$TO_INSTALL" ]; then
+        echo "STATUS: installing the dependencies of $MODULES in $DB: $TO_INSTALL (log: $INIT_LOG) …"
+        odoo_run -i "$TO_INSTALL" ${DEMO[@]+"${DEMO[@]}"}{% if odoo_version != '16.0' %} --skip-auto-install{% endif %} \
+            || fail "installing $TO_INSTALL, the dependencies of $MODULES, failed"
+        INSTALLED="$(installed_modules)" || fail "cannot read the installed modules of $DB"
+    fi
+    TO_INSTALL="$(not_in "$MODULES" "$INSTALLED")"
+    if [ -n "$TO_INSTALL" ]; then
+        echo "STATUS: installing $TO_INSTALL in $DB (log: $INIT_LOG) …"
+        odoo_run -i "$TO_INSTALL" ${DEMO[@]+"${DEMO[@]}"} || fail "installing $TO_INSTALL failed"
+    else
+        echo "STATUS: $MODULES installed in $DB already"
+    fi
+    INSTALLED="$(installed_modules)" || fail "cannot read the installed modules of $DB"
+    MISSING="$(not_in "$MODULES" "$INSTALLED")"
+    [ -z "$MISSING" ] || fail "not installed: $MISSING"
+elif [ -n "$MODULES" ]; then
     echo "STATUS: installing $MODULES in $DB (log: $INIT_LOG) …"
     odoo_run -i "$MODULES" "${NO_DEMO[@]}" || fail "installing $MODULES failed"
     INSTALLED="$($PSQL -d "$DB" -tAc "SELECT name FROM ir_module_module WHERE state = 'installed'")" \
@@ -128,6 +205,6 @@ ACCOUNT="$($PSQL -d "$DB" -tAc "SELECT count(*) FROM ir_module_module WHERE name
 if [ "$ACCOUNT" = 1 ] && [ "$($PSQL -d "$DB" -tAc "SELECT count(*) FROM account_journal")" = 0 ]; then
     echo "WARNING: $DB has accounting and no chart of accounts (no journals: no invoices or bills), as its" \
          "company had no country when accounting installed: wt-stop.sh $SLUG, then wt-start.sh $SLUG" \
-         "--vanilla=<modules> --country=<code>" >&2
+         "--$MODE=<modules> --country=<code>" >&2
 fi
-echo "STATUS: db-ready ($DB, vanilla)"
+echo "STATUS: db-ready ($DB, $MODE)"

@@ -276,6 +276,23 @@ backup_s3_region:
   default: ""
   when: "{{ backup_s3_bucket != '' }}"
 
+# Where a new session env finds the dump it restores (worktree-env's wt-start, the newest *.dump
+# there). A project whose production still runs an older Odoo version (a project being ported to
+# this one) keeps the two apart: backup/ holds production's dump, which only its data migration
+# reads, and the sessions restore a dump of this version, the latest rehearsal result of that
+# migration, from a folder of its own. Under backup/, which .gitignore keeps out of git.
+seed_dump_dir:
+  type: str
+  help: >-
+    Folder, relative to the project root, of the dumps a new session env restores (the newest
+    *.dump in it; WT_DUMP names another for one env). backup/ by default, where download-backup
+    puts production's dump. A project whose production still runs an older Odoo version names
+    a folder under backup/ of its own, e.g. backup/rehearsal, for dumps of this version (the
+    latest rehearsal result of its data migration): backup/ then keeps production's dump for the
+    migration alone, and a restore refuses a dump of another Odoo version either way
+  default: backup
+  validator: "{% if not (seed_dump_dir | regex_search('^backup(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$')) %}backup, or a folder under it such as backup/rehearsal (letters, digits, . _ -){% endif %}"
+
 prod_ssh_host:
   type: str
   help: "Production server SSH host/IP, the `prod` alias of .ssh/config (empty = no SSH helper tooling; after changing a host answer, rerun `nix run .#setup-ssh-access`)"

@@ -22,7 +22,7 @@ import tempfile
 import jinja2
 
 SRC = pathlib.Path("template/nix/scripts/{% if backup_s3_bucket %}download-backup.sh{% endif %}.jinja")
-ANSWERS = dict(project_name="ci-backup", backup_s3_bucket="example-pgdump", service_suffix="")
+ANSWERS = dict(project_name="ci-backup", backup_s3_bucket="example-pgdump", service_suffix="", seed_dump_dir="backup")
 # A remote db_host keeps the script off the project-local cluster (pg_ctl start).
 ODOO_CONF = "db_host = 192.0.2.1\ndb_port = 5432\ndb_user = odoo\ndb_password = odoo\ndb_name = odoo\n"
 OLD, NEW = "backup/odoo_2026-10-29-18-30-00.dump", "backup/odoo_2026-11-18-18-30-00.dump"

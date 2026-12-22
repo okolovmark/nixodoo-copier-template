@@ -1,7 +1,15 @@
 # shellcheck shell=bash
+{% if seed_dump_dir == 'backup' %}
 # Download the latest prod backup from S3 into backup/. Development stops there:
 # every worktree env restores its own copy of it (worktree-env's wt-restore), and
-# there is no main database. Where an odoo.conf sits in the project (a test box),
+# there is no main database.
+{% else %}
+# Download the latest prod backup from S3 into backup/. Development stops there:
+# it is the data migration's source, as production runs an older Odoo version than
+# this project; the worktree envs restore dumps of {{ odoo_version }} from {{ seed_dump_dir }}/, and
+# there is no main database.
+{% endif %}
+# Where an odoo.conf sits in the project (a test box),
 # the dump is then restored into a local database and neutralized (native `odoo neutralize` — runs every installed module's
 # data/neutralize.sql) and apply dev fixups (admin/admin, requeue stuck jobs,
 # bump the document sequences past the dump's imported names). The restore and

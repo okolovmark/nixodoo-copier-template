@@ -47,7 +47,7 @@ def answers(**over):
     base = dict(project_name="acme-odoo-16", project_dir_var="ACME_DIR", service_suffix="",
                 odoo_version="16.0", odoo_major="16", custom_repo_name="acme-addons", module_prefix="acme",
                 db_user="odoo", db_password="odoo", postgres_port=16432, backup_s3_bucket="",
-                prod_db_name="odoo")
+                prod_db_name="odoo", seed_dump_dir="backup")
     base.update(over)
     base.setdefault("dev_service_suffix", default_of("dev_service_suffix", base))
     for key in ("nix_profile_rel", "dev_nix_profile_rel"):
