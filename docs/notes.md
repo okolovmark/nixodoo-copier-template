@@ -49,6 +49,9 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   updates never overwrite either. The estimate anchors ship as a **prior** from
   the project this skill came from — replace them with your own spread once the
   table has rows.
+- `.claude/skills/accounting-rules/references/project-policy.md` is generated once too
+  (`_skip_if_exists`): the company's accounting decisions go there. The standards beside it
+  come from the template.
 - `nudge-ui-design.py` (PreToolUse on Edit/Write) bounces the first edit of a
   view arch, an OWL template or a stylesheet in a session with a hint to load
   the `ui-design` skill; the retried edit passes, and the hook stays quiet for

@@ -51,7 +51,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   is a successful outcome — a **grill** requirements interview for what survives —
   one question at a time, decisions routed to their owner, every exemption and
   state rule confirmed by the requester as a table with real examples, the case
-  against, an appetite agreed before options are drawn — and
+  against, an appetite agreed before options are drawn — **accounting-rules**: what the
+  accounting standards say where Odoo work touches the books, as questions for the accountant,
+  with the company's own policy in a file the template never overwrites — and
   **domain-modeling**: a `CONTEXT.md` glossary of canonical terms mapped to Odoo
   models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
   in production Odoo (`project.decision.record`, keys `<project key>-ADR-<n>`) and agents read
