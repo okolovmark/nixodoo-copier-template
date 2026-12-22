@@ -97,6 +97,26 @@ postgres_port:
   help: PostgreSQL port
   default: "{{ (odoo_version | replace('.0', '') | int) * 1000 + 432 }}"
 
+# The session envs' HTTP ports on a developer machine (worktree-env's wt-start), a hundred from
+# this one; each session's gevent or longpolling port is its HTTP port + 1000. Its default follows
+# the Odoo major, as the ports above do. Two projects on one Odoo version and one machine need a
+# hundred each: wt-start skips a port that listens, but a stopped env of the other project keeps
+# its port in that project's own env root, where this one's wt-start does not look.
+session_port_base:
+  type: int
+  help: >-
+    First of the hundred HTTP ports this project's session envs take on a developer machine, each
+    session's gevent or longpolling port 1000 above its HTTP port. The default follows the Odoo
+    major: 2700 for 16.0, 3100 for 20.0. A second project on the same Odoo version on the same
+    machine takes another hundred, e.g. 3200 beside a 20.0 project on 3100; wt-start warns when
+    another project's ports overlap
+  default: "{{ (odoo_version | replace('.0', '') | int + 11) * 100 }}"
+  validator: >-
+    {% set base = session_port_base | int %}{% set pg = postgres_port | int %}{% if base < 1024 or base > 64436
+    %}Between 1024 and 64436: a session's ports go up to it + 1099{% elif (pg >= base and pg <= base + 99)
+    or (pg >= base + 1000 and pg <= base + 1099) %}postgres_port {{ pg }} is in its ports: take another
+    hundred{% endif %}
+
 db_name:
   type: str
   help: Development database name

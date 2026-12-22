@@ -50,7 +50,7 @@ STOP_SRC = SRC.with_name("wt-stop.sh.jinja")
 COMMON_SRC = SRC.with_name("wt-common.sh.jinja")
 
 BASE = dict(
-    odoo_version="16.0", odoo_major="16", db_user="odoo", db_password="odoo",
+    odoo_version="16.0", odoo_major="16", db_user="odoo", db_password="odoo", session_port_base=2700,
     postgres_port=16432, service_suffix="", dev_service_suffix="", backup_s3_bucket="bucket", queue_job_channels="root:3",
     seed_dump_dir="backup",
 )
@@ -1519,6 +1519,28 @@ def a_session_pool_is_capped_below_odoos_default():
     # every env, its test runs and its shells share one cluster; Odoo's own pool is 64 a process
     for major in ("16", "19"):
         assert conf(render(odoo_version=f"{major}.0", odoo_major=major))["db_maxconn"] == "32", major
+
+
+@case
+def the_session_ports_are_the_hundred_from_session_port_base():
+    # two projects on one Odoo version and one machine take a hundred each
+    for major in ("16", "20"):
+        base = (int(major) + 11) * 100
+        text = render_script(COMMON_SRC, odoo_version=f"{major}.0", odoo_major=major, session_port_base=base)
+        assert f"PORT_BASE={base}                                      # session http ports live in [{base}, {base + 99}]\n" \
+               f"PORT_MAX={base + 99}\n" in text, (major, text)  # the lines every project had, by its default
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        run_wt_start(root)  # lays the project out
+        (root / "scripts/wt-common.sh").write_text(render_script(COMMON_SRC, session_port_base=62000))
+        (root / "bin/ss").write_text("#!/usr/bin/env bash\necho 'LISTEN 0 128 [::1]:62000 [::]:*'\n")
+        (root / "bin/ss").chmod(0o755)
+        (root / ".worktrees/_env/x/port").unlink()
+        (root / ".worktrees/_env/other").mkdir()
+        (root / ".worktrees/_env/other/port").write_text("62001\n")
+        rc, out, conf_path = run_wt_start(root)
+        assert rc == 0 and "PORT: 62002\n" in out and parse_conf(conf_path.read_text())["options"]["http_port"] == "62002", out
+        assert (root / ".worktrees/_env/x/port").read_text() == "62002\n", out
 
 
 INOTIFY_COMMAND = ("echo 'fs.inotify.max_user_instances = 1024' | sudo tee /etc/sysctl.d/60-inotify-instances.conf"

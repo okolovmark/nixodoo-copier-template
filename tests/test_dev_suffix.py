@@ -5,6 +5,8 @@
   project_name.
 - wt-common.sh: sessions run odoo (and psql, pg_restore) from the dev profile, and from the server
   profile on a shared test server that has no dev profile.
+- session_port_base: a project's hundred session ports, by default the Odoo major's as before; wt-bootstrap
+  names another project on the machine whose session ports meet them.
 - migrate-dev-suffix: moves a machine set up with the server's names onto the developer ones, in
   an order that never leaves a unit pointing at a missing odoo, and changes nothing on a second run.
   systemctl and nix are stubs that keep the unit files and profiles in a scratch HOME and log
@@ -50,7 +52,7 @@ def answers(**over):
                 prod_db_name="odoo", seed_dump_dir="backup")
     base.update(over)
     base.setdefault("dev_service_suffix", default_of("dev_service_suffix", base))
-    for key in ("nix_profile_rel", "dev_nix_profile_rel"):
+    for key in ("nix_profile_rel", "dev_nix_profile_rel", "session_port_base"):
         base.setdefault(key, default_of(key, base))
     return base
 
@@ -317,6 +319,60 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(["bash", str(scripts / "wt-bootstrap.sh")], capture_output=True, text=True, env=env)
     check("a unit naming a folder that is gone (this project moved) is rewritten",
           r.returncode == 0 and str(proj) in (units / "odoo-acme-wt@.service").read_text(), r.stdout + r.stderr)
+
+print("session_port_base")
+for version, base in (("16.0", "2700"), ("17.0", "2800"), ("18.0", "2900"), ("19.0", "3000"), ("20.0", "3100")):
+    check(f"{version} keeps the hundred from {base}", default_of("session_port_base", dict(odoo_version=version)) == base)
+for value, refused in ((3200, False), (1024, False), (64436, False), (1023, True), (64437, True), (20400, True),
+                       (19400, True), (20333, True), (20433, False)):
+    said = validator_of("session_port_base", dict(session_port_base=value, postgres_port=20432))
+    check(f"{value} {'is refused' if refused else 'passes'} beside postgres_port 20432", bool(said) == refused, said)
+
+
+def bootstrap_beside(tmp, others, base=3100):
+    """Run wt-bootstrap.sh of acme-odoo-20 (session_port_base `base`) on a machine whose other projects
+    are `others`: name -> the lines of its .copier-answers.yml, each with a session unit naming its
+    checkout. Returns stderr."""
+    home, proj = tmp / "home", tmp / "acme"
+    units = home / ".config/systemd/user"
+    units.mkdir(parents=True)
+    for name, lines in others.items():
+        (tmp / name).mkdir()
+        (tmp / name / ".copier-answers.yml").write_text("".join(f"{line}\n" for line in [f"project_name: {name}", *lines]))
+        (units / f"odoo-{name}-wt@.service").write_text(f"[Service]\nEnvironment=\"PATH=/x\"\nEnvironment=X_DIR={tmp / name}\n")
+    # the project's own unit under an older name names its checkout too
+    (units / "odoo-old-wt@.service").write_text(f"[Service]\nEnvironment=ACME_DIR={proj}\n")
+    scripts = proj / "scripts"
+    scripts.mkdir(parents=True)
+    values = answers(project_name="acme-odoo-20", odoo_version="20.0", odoo_major="20", dev_service_suffix="-acme",
+                     session_port_base=base)
+    for name in ("wt-common.sh", "wt-bootstrap.sh"):
+        (scripts / name).write_text(ENV.from_string((WT / f"{name}.jinja").read_text()).render(**values))
+    (proj / ".claude/skills/worktree-env/scripts").mkdir(parents=True)
+    (proj / ".claude/skills/worktree-env/scripts/wt-crons.sh").write_text("")
+    write_exe(tmp / "bin/systemctl", "#!/bin/sh\n")
+    r = subprocess.run(["bash", str(scripts / "wt-bootstrap.sh")], capture_output=True, text=True,
+                       env={**os.environ, "HOME": str(home), "ACME_DIR": str(proj), "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"})
+    check("wt-bootstrap goes on", r.returncode == 0, r.stdout + r.stderr)
+    return r.stderr
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    err = bootstrap_beside(pathlib.Path(tmp), {"shop-odoo-20": ["odoo_version: '20.0'"]})
+    check("another 20.0 project on its default hundred is named, with the answer that moves one",
+          "WARNING: the session envs of shop-odoo-20" in err and "take ports 3100-3199 and 4100-4199" in err
+          and "copier update --data session_port_base=<port>" in err, err)
+with tempfile.TemporaryDirectory() as tmp:
+    err = bootstrap_beside(pathlib.Path(tmp), {"shop-odoo-20": ["odoo_version: '20.0'", "session_port_base: 3200"],
+                                               "acme-odoo-16": ["odoo_version: '16.0'"]})
+    check("a project on another hundred, and a 16.0 project on its default, are not", "WARNING" not in err, err)
+with tempfile.TemporaryDirectory() as tmp:
+    err = bootstrap_beside(pathlib.Path(tmp), {"acme-odoo-16": ["odoo_version: '16.0'"]}, base=3700)
+    check("a hundred on another project's gevent ports is named",
+          "WARNING: the session envs of acme-odoo-16" in err and "2700-2799 and 3700-3799" in err, err)
+with tempfile.TemporaryDirectory() as tmp:
+    err = bootstrap_beside(pathlib.Path(tmp), {})
+    check("the project's own units are not another project", "WARNING" not in err, err)
 
 print("wt-seed-dump.sh")
 with tempfile.TemporaryDirectory() as tmp:

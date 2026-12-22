@@ -78,6 +78,34 @@ install_pre_commit_hook() {  # <repo, its own top level> [<config, relative to t
 install_pre_commit_hook "$SRC_REPO"
 install_pre_commit_hook "$PROJ/scripts" ../.pre-commit-config.yaml
 
+# Another project's sessions on this machine (its session unit names its checkout) whose ports meet
+# this project's: its session_port_base, else the default of its Odoo version, a hundred HTTP ports
+# from there and their gevent or longpolling ports 1000 above. wt-start skips a port that listens,
+# but a stopped env keeps its port in its own project's env root, which the other's wt-start never
+# reads: either can take the other's port. Named, not refused.
+ports_meet() {  # <base> <base>: the two hundreds, or one's and the other's ports 1000 above, overlap
+    local gap=$(( $1 > $2 ? $1 - $2 : $2 - $1 ))
+    [ "$gap" -le 99 ] || { [ "$gap" -ge 901 ] && [ "$gap" -le 1099 ]; }
+}
+SEEN_PROJECTS=" $PROJ "
+for unit in "$HOME"/.config/systemd/user/odoo*-wt@.service; do
+    [ -f "$unit" ] || continue
+    other="$(sed -n 's/^Environment=[A-Z][A-Z0-9_]*=\(\/.*\)$/\1/p' "$unit" 2>/dev/null | head -n1 || true)"
+    [ -n "$other" ] && [[ "$SEEN_PROJECTS" != *" $other "* ]] && [ -f "$other/.copier-answers.yml" ] || continue
+    SEEN_PROJECTS+="$other "
+    other_base="$(sed -n 's/^session_port_base: *//p' "$other/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r" || true)"
+    if [ -z "$other_base" ]; then
+        other_version="$(sed -n 's/^odoo_version: *//p' "$other/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r" || true)"
+        [[ "$other_version" =~ ^([0-9]+)\.0$ ]] && other_base=$(( (BASH_REMATCH[1] + 11) * 100 ))
+    fi
+    [[ "$other_base" =~ ^[0-9]+$ ]] && ports_meet "$PORT_BASE" "$other_base" || continue
+    other_name="$(sed -n 's/^project_name: *//p' "$other/.copier-answers.yml" 2>/dev/null | tr -d "\"' \r" || true)"
+    echo "WARNING: the session envs of ${other_name:-another project} ($other) take ports $other_base-$((other_base + 99))" \
+         "and $((other_base + 1000))-$((other_base + 1099)), which meet this project's $PORT_BASE-$PORT_MAX and" \
+         "$((PORT_BASE + 1000))-$((PORT_MAX + 1000)): a stopped env of either can lose its port to the other." \
+         "Give one of them another hundred: copier update --data session_port_base=<port>" >&2
+done
+
 SEED_DUMP="$(seed_dump)"
 if [ -n "${WT_VANILLA:-}" ]; then
     echo "STATUS: bootstrap-ok (vanilla env: no seed dump needed)"
