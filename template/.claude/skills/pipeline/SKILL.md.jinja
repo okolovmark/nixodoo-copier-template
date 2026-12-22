@@ -1,6 +1,7 @@
-{% set hours = 'planned_hours' if odoo_version == '16.0' else 'allocated_hours' %}
+{# the production's task fields: odoo_prod_version, the Odoo at odoo_prod_url, not the project's own #}
+{% set hours = 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' %}
 {% set actual = ', "actual_hours": <focused hours>' %}
-{% set done = ', "state": "1_done"' if odoo_version != '16.0' else '' %}
+{% set done = ', "state": "1_done"' if odoo_prod_version != '16.0' else '' %}
 {% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
 ---
 name: pipeline

@@ -204,6 +204,28 @@ odoo_prod_url:
   default: ""
   validator: "{% if not odoo_prod_url %}Tickets live in the production Odoo: give its base URL{% endif %}"
 
+# The Odoo version of that production, which the ticket skills write task fields for. It is
+# odoo_version until a project's tickets live in an older production than its code runs on: a
+# project being ported to a new Odoo version keeps its tickets in the production it replaces until
+# the cutover. Everything about the project's own Odoo (its code, its envs, its deploys) stays on
+# odoo_version.
+odoo_prod_version:
+  type: str
+  help: >-
+    Odoo version of the production Odoo at odoo_prod_url, where the tickets and decision records
+    live. The ticket skills (odoo-tickets, pipeline, estimate, my-status) write the task fields of
+    that version: the estimate in planned_hours on 16.0 and in allocated_hours from 17.0,
+    date_deadline a Date on 16.0 and a Datetime from 17.0, a closing write with its state from 17.0.
+    The project's own code stays on odoo_version. A project whose tickets live in an older
+    production, such as one being ported to a new Odoo version, names that production's version
+  default: "{{ odoo_version }}"
+  choices:
+    - "16.0"
+    - "17.0"
+    - "18.0"
+    - "19.0"
+    - "20.0"
+
 # A machine can hold two projects whose production Odoos belong to different companies, and
 # every Claude Code session carries the claude.ai Odoo connector, signed in to one of them.
 # A project whose production is the other one names its own local server here.
@@ -235,7 +257,7 @@ odoo_mcp_profile:
 # Asked before task_timeline, which it answers: the module declares the planned dates.
 use_team_dashboard:
   type: bool
-  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 to 20.0)? Project > Planning > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Planning > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on 16.0 it becomes the date of the planned end in the saving user's time zone, from 17.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 to 19.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
+  help: The Team Dashboard in Odoo (project_team_dashboard from okolovmark/nixodoo-addons through addons.yaml, on top of project_ai_driven and hr_timesheet; branches 16.0 to 20.0)? Project > Planning > Team Dashboard shows workload cards by project, manager or department; its Gantt chart plots the tasks of several projects with their sub-tasks, dependency lags and baselines and exports them to Excel; Project > Planning > Backlog lists the tasks of Backlog stages, and a stage can be flagged In Progress or Backlog. It declares the planned dates of a task (planned_date_start / planned_date_end, under the names of OCA project_timeline, which it does not need) and rolls them up from sub-tasks (is_planned_from_subtasks); in a project flagged AI-driven the Deadline follows the planned end when the plan changes (on a 16.0 production, odoo_prod_version, it becomes the date of the planned end in the saving user's time zone, from 17.0 the planned end itself), and a Deadline set by hand stays until the next change. With it task_timeline is yes and not asked, and on 16.0 to 19.0 addons.yaml also lists project_team_dashboard_timeline, the glue module that installs itself where OCA project_timeline is installed too and stays out elsewhere (20.0 has no such module - OCA project_timeline has no 20.0 version). Without it the ticket skills read is_planned_from_subtasks only where fields_get lists it
   default: false
 
 use_timesheet_systray:
@@ -467,12 +489,12 @@ team_dashboard_deadline:
   when: false
   default: "{{ use_team_dashboard }}"
 
-# The words after the planned end that date_deadline is kept in sync with: its date part on
-# 16.0 (a Date), all of it from 17.0 (a Datetime).
+# The words after the planned end that date_deadline is kept in sync with: its date part on a
+# 16.0 production (a Date), all of it from 17.0 (a Datetime).
 deadline_of_end:
   type: str
   when: false
-  default: "{% if odoo_version == '16.0' %}its date part{% else %}the same date and time{% endif %}"
+  default: "{% if odoo_prod_version == '16.0' %}its date part{% else %}the same date and time{% endif %}"
 
 # The kb record holding the developer's Odoo identity (login, uid, partner, default project, stage
 # ids, chats), which the Odoo and Teams skills read. kb is user-level and a slug is unique across
