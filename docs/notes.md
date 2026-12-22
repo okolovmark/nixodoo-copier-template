@@ -49,10 +49,6 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   updates never overwrite either. The estimate anchors ship as a **prior** from
   the project this skill came from — replace them with your own spread once the
   table has rows.
-- `docs/accounting-policy.md` is generated once too (`_skip_if_exists`): the accountant's
-  decisions go there. There is no skill with the accounting standards on purpose: on three test
-  tasks, one run each way, agents without one raised the same accounting question. What they
-  could not know is what the company decided.
 - `nudge-ui-design.py` (PreToolUse on Edit/Write) bounces the first edit of a
   view arch, an OWL template or a stylesheet in a session with a hint to load
   the `ui-design` skill; the retried edit passes, and the hook stays quiet for

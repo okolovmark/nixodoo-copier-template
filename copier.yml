@@ -20,7 +20,6 @@ _skip_if_exists:
   - .claude/skills/estimate/references/calibration.md
   - .claude/skills/deploy-checks/tests/test_invariant_local.py
   - .kb/tags.toml
-  - docs/accounting-policy.md
   - nix/scripts/dev-fixup-project.sql
 
 _tasks:
