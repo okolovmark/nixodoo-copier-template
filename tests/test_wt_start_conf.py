@@ -17,7 +17,7 @@ The wt-restore.sh cases run it with psql, pg_restore and odoo stubbed on a
 worktree with a scripted git history. The wt-stop.sh cases share wt-test.sh's stubs.
 The --env-repo cases run wt-start.sh, wt-stop.sh and wt-list.sh on a project that is
 a real git repo, git stubbed for the addons repo only.
-The --vanilla cases run wt-start.sh with its helper scripts logging their calls, and
+The --vanilla and --fresh cases run wt-start.sh with its helper scripts logging their calls, and
 wt-init.sh with psql, systemctl and odoo stubbed.
 The wt-browser.sh cases run it with playwright-cli, Chrome, ffmpeg and ffprobe stubbed, on a
 PATH that holds nothing else of this machine.
@@ -52,6 +52,7 @@ COMMON_SRC = SRC.with_name("wt-common.sh.jinja")
 BASE = dict(
     odoo_version="16.0", odoo_major="16", db_user="odoo", db_password="odoo", session_port_base=2700,
     postgres_port=16432, service_suffix="", dev_service_suffix="", backup_s3_bucket="bucket", queue_job_channels="root:3",
+    seed_dump_dir="backup",
 )
 
 
@@ -1463,8 +1464,9 @@ def the_override_lets_a_claude_worktree_through():
     assert (rc, out.strip()) == (7, "BOOTSTRAP"), (rc, out)
 
 
-def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
-    """Run the rendered wt-start.sh with `argv` (slug `x`) in project `root` (made on the first call) with
+def run_wt_start(root, interface=None, argv=("x",), extra_env=None, answers=None):
+    """Run the rendered wt-start.sh with `argv` (slug `x`) in project `root` (made on the first call,
+    its scripts rendered with `answers` over render_script's) with
     WT_HTTP_INTERFACE=`interface` in .env when given; its helper scripts are no-ops, the worktree
     and port exist, psql and systemctl are stubs, and so is git for the addons repo (the project's
     own repo gets the real one). The helper scripts and the addons-repo git log their argv to
@@ -1476,9 +1478,10 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
         (root / "backup/odoo.dump").write_bytes(b"")
         (env_dir / "port").write_text("1700\n")
         for src in (SRC, COMMON_SRC):
-            (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
+            (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src, **(answers or {})))
         for name in ("wt-bootstrap.sh", "wt-link.sh", "wt-restore.sh", "wt-init.sh"):
-            (scripts / name).write_text(f'echo "{name} $*${{WT_VANILLA:+ (WT_VANILLA)}}" >> {root / "stubs.log"}\n')
+            (scripts / name).write_text(f'echo "{name} $*${{WT_VANILLA:+ (WT_VANILLA)}}${{WT_FRESH:+ (WT_FRESH)}}"'
+                                        f' >> {root / "stubs.log"}\n')
         # its own log: the stubs.log cases read which of the others ran last
         (scripts / "wt-mail.sh").write_text(f'echo "wt-mail.sh $*" >> {root / "mail.log"}\n')
         stubs = {"git": f'case "$*" in "-C {root}/src/acme-addons "*) echo "git $*" >> {root / "stubs.log"} ;;'
@@ -2090,6 +2093,104 @@ def vanilla_is_refused_on_a_restored_env_with_wt_dump_and_with_bad_options():
             assert not (root / ".worktrees/_env/y").exists(), argv
 
 
+@case
+def a_fresh_env_checks_out_the_worktree_and_inits_its_db_with_queue_job_and_no_dump():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        run_wt_start(root, argv=("--help",))  # lays the project out, refused
+        for dump in (root / "backup").glob("*.dump"):
+            dump.unlink()
+        rc, out, conf_path = run_wt_start(root, argv=("x", "--fresh=acme_a,acme_b", "--country=ph"))
+        log = stubs_log(root)
+        assert rc == 0 and log[-1] == "wt-init.sh x --modules=acme_a,acme_b --country=PH", (out, log)
+        assert any(line.startswith("wt-bootstrap.sh") and line.endswith(" (WT_FRESH)") for line in log), log
+        assert any(line.startswith("wt-link.sh") for line in log), log
+        assert any(line.startswith(f"git -C {root}/src/acme-addons fetch") for line in log), log
+        assert not any(line.startswith("wt-restore.sh") or "(WT_VANILLA)" in line for line in log), log
+        assert f"WORKTREE: {root}/.worktrees/x\n" in out and "BRANCH: x\n" in out and "FRESH: " in out, out
+        assert "VANILLA" not in out and "DB: wt_x\n" in out and "URL: http://wt_x.localhost:1700/web" in out, out
+        found = parse_conf(conf_path.read_text())
+        assert found["options"]["server_wide_modules"] == "base,web,queue_job" and "queue_job" in found, found
+        env_dir = conf_path.parent
+        assert (env_dir / "fresh").exists() and not (env_dir / "vanilla").exists(), sorted(env_dir.iterdir())
+        assert not (env_dir / "dump").exists() and (env_dir / "db").read_text() == "wt_x\n"
+
+
+@case
+def a_fresh_env_stays_fresh_and_installs_what_a_later_run_names():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        rc, out, _conf = run_wt_start(root, argv=("x", "--fresh"))
+        assert rc == 0 and stubs_log(root)[-1] == "wt-init.sh x", (out, stubs_log(root))
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and "FRESH: " in out and stubs_log(root)[-1] == "wt-init.sh x", (out, stubs_log(root))
+        rc, out, _conf = run_wt_start(root, argv=("x", "--fresh=acme_c"))
+        assert rc == 0 and stubs_log(root)[-1] == "wt-init.sh x --modules=acme_c", (out, stubs_log(root))
+        assert not any(line.startswith("wt-restore.sh") for line in stubs_log(root)), stubs_log(root)
+
+
+@case
+def fresh_is_refused_beside_vanilla_on_a_restored_or_vanilla_env_and_with_wt_dump():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0, out
+        rc, out, _conf = run_wt_start(root, argv=("x", "--fresh"))
+        assert rc == 2 and "env x holds a restore of a dump: a fresh env needs a slug of its own" in out, out
+        assert not (root / ".worktrees/_env/x/fresh").exists(), out
+        (root / ".worktrees/_env/v").mkdir()
+        (root / ".worktrees/_env/v/vanilla").write_text("")
+        rc, out, _conf = run_wt_start(root, argv=("v", "--fresh"))
+        assert rc == 2 and "env v is vanilla" in out and not (root / ".worktrees/_env/v/fresh").exists(), out
+        (root / ".worktrees/_env/f").mkdir()
+        (root / ".worktrees/_env/f/fresh").write_text("")
+        (root / ".worktrees/_env/f/db").write_text("wt_f\n")
+        rc, out, _conf = run_wt_start(root, argv=("f", "--vanilla"))
+        assert rc == 2 and "env f holds a fresh DB" in out and not (root / ".worktrees/_env/f/vanilla").exists(), out
+        dump = newest(root / "elsewhere/odoo_2026-10-21-08-52-07.dump")
+        for argv, extra, said in ((("y", "--fresh"), {"WT_DUMP": str(dump)}, "a fresh env restores none"),
+                                  (("y", "--fresh", "--vanilla"), {}, "--vanilla or --fresh, not both"),
+                                  (("y", "--fresh=Acme_a"), {}, "--fresh=Acme_a: module names separated by commas"),
+                                  (("y", "--country=PH"), {}, "--country goes with --vanilla or --fresh"),
+                                  (("y", "--fresh", "--country=PHL"), {}, "two-letter ISO code")):
+            rc, out, _conf = run_wt_start(root, argv=argv, extra_env=extra)
+            assert rc == 2 and said in out, (argv, rc, out)
+            assert not (root / ".worktrees/_env/y").exists(), argv
+
+
+@case
+def a_fresh_env_on_repos_off_their_pin_is_warned_and_made():
+    # no dump for the code to be older than: its modules install on the code as it is
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        pinned_repos(root)
+        rc, out, _conf = run_wt_start(root, argv=("x", "--fresh=acme_a"))
+        assert rc == 0 and "WARNING: repos off their addons.yaml or repos.yaml pin" in out, (rc, out)
+        assert "ERROR" not in out and stubs_log(root)[-1] == "wt-init.sh x --modules=acme_a", (out, stubs_log(root))
+
+
+@case
+def a_seed_dump_dir_of_its_own_is_what_a_new_env_restores_and_backup_stays_out():
+    # a project whose production runs an older Odoo: backup/ holds its dump, the migration's source
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        answers = {"seed_dump_dir": "backup/rehearsal"}
+        rc, out, _conf = run_wt_start(root, answers=answers)
+        assert rc == 1 and f"no seed dump in {root}/backup/rehearsal" in out and "--fresh=<modules>" in out, out
+        assert "download-backup" not in out and not (root / ".worktrees/_env/x/dump").exists(), out
+        newest(root / "backup/odoo_2026-12-20-18-30-06.dump")  # production's, the newest of all
+        rehearsal = root / "backup/rehearsal/odoo_2026-12-01-09-00-00.dump"
+        rehearsal.parent.mkdir(parents=True)
+        rehearsal.write_bytes(b"")
+        rc, out, _conf = run_wt_start(root, answers=answers)
+        assert rc == 0 and "wt-restore.sh x" in stubs_log(root), (out, stubs_log(root))
+        env_dir = root / ".worktrees/_env/x"
+        assert (env_dir / "dump").read_text() == f"{rehearsal}\n" and "DB: wt_x_120126\n" in out, out
+    # the default renders the line it always had
+    assert 'BACKUP_DIR="$PROJ/backup"                           # prod seed dump lives here\n' in render_script(COMMON_SRC)
+    assert 'BACKUP_DIR="$PROJ/backup/rehearsal"\n' in render_script(COMMON_SRC, seed_dump_dir="backup/rehearsal")
+
+
 RESTORE_SRC = SRC.with_name("wt-restore.sh.jinja")
 DUMP = "odoo_2026-10-13-18-30-06.dump"
 INSTALLED = ("base", *(f"acme_{name}" for name in "abcdefghi"))
@@ -2418,6 +2519,33 @@ def a_module_older_on_disk_than_in_the_dump_stops_the_restore_before_neutralize(
     assert "  short_older: 16.0.2.6.1 in the dump, 16.0.2.2.0 on disk (" in out, out
     assert "pinned_ahead" not in out and "nix run .#update-repos" in out and files == [], out
     assert "ERROR: modules older on disk" in out and "WT_SKIP_PIN_CHECK=1" in out, out
+
+
+@case
+def a_dump_of_another_odoo_version_stops_the_restore_before_neutralize():
+    # a project ported to a new version keeps production's dump of the old one for its migration alone
+    for extra in ({}, {"WT_SKIP_PIN_CHECK": "1"}):
+        rc, out, calls, files = run_wt_restore(versions={"base": ("15.0.1.3", None)}, odoo_files={"base": "odoo/addons"},
+                                               extra_env=extra)
+        assert rc == 1 and call_index(calls, "odoo", "neutralize") is None, (extra, rc, calls, out)
+        assert updated_modules(calls) is None and call_index(calls, "psql", "RENAME") is None, calls
+        assert "DROP DATABASE IF EXISTS wt_x_restoring" in calls[-1] and files == [], calls
+        assert f"ERROR: {DUMP} is a database of another Odoo version (base 15.0.1.3): sessions restore a dump of" \
+               " Odoo 16.0, or start fresh (wt-start.sh <slug> --fresh=<modules>)" in out, out
+    rc, out, calls, _files = run_wt_restore(versions={"base": ("16.0.1.3", None)}, odoo_files={"base": "odoo/addons"})
+    assert rc == 0 and "another Odoo version" not in out and "WARNING" not in out, (rc, out)
+
+
+@case
+def a_fresh_env_is_never_restored():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env, calls = wt_restore_project(root)
+        (root / ".worktrees/_env/x/fresh").write_text("")
+        run = subprocess.run(cmd, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60)
+        out = run.stdout + run.stderr
+        assert run.returncode == 1 and "env x is fresh (wt-start --fresh)" in out, out
+        assert not calls.exists(), calls.read_text()
 
 
 @case
@@ -2782,7 +2910,8 @@ INIT_SRC = SRC.with_name("wt-init.sh.jinja")
 
 
 def wt_init_project(root, exists=False, installed=("base", "purchase", "account"), country_id="7",
-                    account="0", journals="0", base_rc=0, install_rc=0, active=False, vanilla=True):
+                    account="0", journals="0", base_rc=0, install_rc=0, active=False, vanilla=True,
+                    fresh=False, manifests=None, track=False, major="16"):
     """Lay out a project at `root` with the rendered wt-init.sh for a vanilla env `x` (DB wt_x).
 
     psql, systemctl and the profile's odoo are stubs logging their argv, in call order, to one
@@ -2791,18 +2920,31 @@ def wt_init_project(root, exists=False, installed=("base", "purchase", "account"
     accounting check with `account` and the journal count with `journals`. odoo on `-i base` makes
     the DB, files an attachment in its filestore and exits `base_rc`; on another `-i` it exits
     `install_rc`. systemctl is-active says active when `active`. Without `vanilla` the env has no
-    marker. Returns the command of a run without options, its environment and the calls file."""
+    marker; with `fresh` its marker is a fresh env's. `manifests` maps a module to (its folder: farm,
+    odoo/addons or addons; its manifest dict). With `track` the installed modules are a file that
+    starts with `installed` and that each successful odoo -i adds its modules to. The scripts are
+    those of Odoo `major`. Returns the command of a run without options, its environment and the calls file."""
     scripts, bin_dir, odoo_bin, calls = root / "scripts", root / "bin", root / ".nix-profile/bin", root / "calls"
     env_dir = root / ".worktrees/_env/x"
     for d in (scripts, bin_dir, odoo_bin, env_dir):
         d.mkdir(parents=True)
     (env_dir / "odoo.conf").write_text("[options]\n")
     (env_dir / "db").write_text("wt_x\n")
-    if vanilla:
+    if fresh:
+        (env_dir / "fresh").write_text("")
+    elif vanilla:
         (env_dir / "vanilla").write_text("")
     for src in (INIT_SRC, COMMON_SRC):
-        (scripts / src.name.removesuffix(".jinja")).write_text(render_script(src))
+        (scripts / src.name.removesuffix(".jinja")).write_text(
+            render_script(src, odoo_version=f"{major}.0", odoo_major=major))
+    folders = {"farm": env_dir / f"data/addons/{major}.0", "odoo/addons": root / "src/odoo/odoo/addons",
+               "addons": root / "src/odoo/addons"}
+    for module, (folder, manifest) in (manifests or {}).items():
+        (folders[folder] / module).mkdir(parents=True)
+        (folders[folder] / module / "__manifest__.py").write_text(repr(manifest) + "\n")
     made, attachment = root / "made", root / FILESTORE / "wt_x/ab/ab12"
+    installed_file = root / "installed"
+    installed_file.write_text("".join(f"{name}\n" for name in installed))
     if exists:
         made.touch()
     stubs = {
@@ -2812,13 +2954,16 @@ def wt_init_project(root, exists=False, installed=("base", "purchase", "account"
                           f'  *res_country*) printf "%s" {shlex.quote(country_id)} ;;\n'
                           f'  *"name = \'account\'"*) echo {account} ;;\n'
                           f'  *account_journal*) echo {journals} ;;\n'
-                          f'  *ir_module_module*) printf "%s\\n" {shlex.join(installed)} ;;\n'
+                          + (f'  *ir_module_module*) cat {installed_file} ;;\n' if track else
+                             f'  *ir_module_module*) printf "%s\\n" {shlex.join(installed)} ;;\n') +
                           'esac\n',
         bin_dir / "systemctl": f'case "$*" in *is-active*) exit {0 if active else 3} ;; esac\n',
         odoo_bin / "odoo": 'case " $* " in\n'
                            f'  *" -i base "*) touch {made}; mkdir -p {attachment.parent}; echo new > {attachment}\n'
                            f'    exit {base_rc} ;;\n'
-                           f'  *" -i "*) exit {install_rc} ;;\n'
+                           '  *" -i "*) ' + (f'[ {install_rc} != 0 ] || {{ while [ "$1" != -i ]; do shift; done; '
+                                             f'tr , "\\n" <<< "$2" >> {installed_file}; }}; ' if track else '') +
+                           f'exit {install_rc} ;;\n'
                            'esac\n',
     }
     for path, body in stubs.items():
@@ -2920,6 +3065,81 @@ def the_init_refuses_an_env_that_is_not_vanilla_and_bad_options():
                        (("--force",), "unknown option")):
         rc, out, calls, _files = run_wt_init(args)
         assert rc == 2 and said in out and calls == [], (args, out, calls)
+
+
+FRESH_MANIFESTS = {"acme_a": ("farm", {"depends": ["sale_management", "acme_b"]}),
+                   "acme_b": ("farm", {"depends": ["stock", "base"]})}
+
+
+@case
+def a_new_fresh_db_gets_demo_data_then_the_dependencies_then_the_modules_then_neutralize():
+    # the dependencies first, as the addons repo's CI makes its test database: auto_install modules
+    # come with the modules named, not with their dependencies (no --skip-auto-install in Odoo 16)
+    for major, demo, skip in (("16", None, False), ("17", None, True), ("18", None, True),
+                              ("19", "--with-demo", True), ("20", "--with-demo", True)):
+        rc, out, calls, files = run_wt_init(("--modules=acme_a,acme_b", "--country=ph"), fresh=True,
+                                            manifests=FRESH_MANIFESTS, track=True, installed=("base",),
+                                            major=major)
+        assert rc == 0 and "STATUS: db-ready (wt_x, fresh)" in out and "WARNING" not in out, (major, out)
+        order = [call_index(calls, "systemctl", "stop", "odoo-wt@x.service"),
+                 call_index(calls, "odoo", "-i", "base", "--stop-after-init"),
+                 call_index(calls, "psql", "res_country", "'PH'"),
+                 call_index(calls, "odoo", "-i", "sale_management,stock"),
+                 call_index(calls, "odoo", "-i", "acme_a,acme_b"),
+                 call_index(calls, "odoo", "neutralize")]
+        assert None not in order and order == sorted(order), (major, order, calls)
+        installs = [calls[i].split() for i in order[1:2] + order[3:5]]
+        assert all(("--with-demo" in words) == bool(demo) and not any(w.startswith("--without-demo") for w in words)
+                   for words in installs), (major, installs)
+        assert ("--skip-auto-install" in installs[1]) == skip and "--skip-auto-install" not in installs[2], \
+            (major, installs)
+        assert files == ["wt_x/ab/ab12"], files
+
+
+@case
+def a_fresh_module_off_the_addons_path_or_not_installable_stops_before_anything_is_made():
+    manifests = {**FRESH_MANIFESTS, "acme_old": ("farm", {"installable": False}),
+                 "l10n_ph": ("addons", {"depends": ["account"]})}
+    for modules, said in (("acme_a,acme_zz,acme_b", "addons path (the addons worktree, the repos addons.yaml links,"
+                                                    " Odoo's addons): acme_zz - check the names"),
+                          ("acme_old", "not installable (their manifest says so): acme_old")):
+        rc, out, calls, files = run_wt_init((f"--modules={modules}",), fresh=True, manifests=manifests)
+        assert rc == 1 and said in out and calls == [] and files == [], (modules, out, calls)
+    # a module of Odoo's own addons is on the path too
+    rc, out, calls, _files = run_wt_init(("--modules=l10n_ph",), fresh=True, manifests=manifests, track=True,
+                                         installed=("base",))
+    assert rc == 0 and call_index(calls, "odoo", "-i", "account") is not None, (out, calls)
+    assert call_index(calls, "odoo", "-i", "l10n_ph") is not None, calls
+
+
+@case
+def on_an_existing_fresh_db_only_what_is_not_installed_installs():
+    # up to 18.0 an -i of an installed module installs it again
+    rc, out, calls, _files = run_wt_init(("--modules=acme_a,acme_b",), fresh=True, manifests=FRESH_MANIFESTS,
+                                         track=True, exists=True, installed=("base", "stock", "acme_b"))
+    dependencies, modules = call_index(calls, "odoo", "-i", "sale_management"), call_index(calls, "odoo", "-i", "acme_a")
+    assert rc == 0 and len([line for line in calls if line.startswith("odoo ")]) == 2, (out, calls)
+    assert None not in (dependencies, modules) and dependencies < modules, calls
+    assert call_index(calls, "odoo", "-i", "base") is None and call_index(calls, "odoo", "neutralize") is None, calls
+    rc, out, calls, _files = run_wt_init(("--modules=acme_b",), fresh=True, manifests=FRESH_MANIFESTS, track=True,
+                                         exists=True, installed=("base", "stock", "acme_b"))
+    assert rc == 0 and "acme_b installed in wt_x already" in out, out
+    assert not any(line.startswith("odoo ") for line in calls), calls
+    rc, out, calls, _files = run_wt_init(("--modules=acme_a",), fresh=True, manifests=FRESH_MANIFESTS, track=True,
+                                         exists=True, installed=("base",), install_rc=1, active=True)
+    assert rc == 1 and "the dependencies of acme_a, failed" in out and "started again" in out, out
+    assert not any("DROP DATABASE" in line for line in calls), calls
+
+
+@case
+def odoo_19_and_20_ask_for_demo_data_and_older_versions_load_it_unasked():
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    for major, flag in (("16", "()"), ("17", "()"), ("18", "()"), ("19", "(--with-demo)"), ("20", "(--with-demo)")):
+        text = env.from_string(INIT_SRC.read_text()).render(**{
+            **BASE, "odoo_version": f"{major}.0", "odoo_major": major, "project_dir_var": "P", "project_name": "p",
+            "custom_repo_name": "acme-addons", "nix_profile_rel": ".nix-profile", "dev_nix_profile_rel": ".nix-profile"})
+        assert [line.split()[0] for line in re.findall(r"^WITH_DEMO=.*$", text, re.M)] == [f"WITH_DEMO={flag}"], \
+            (major, text)
 
 
 BOOTSTRAP_SRC = SRC.with_name("wt-bootstrap.sh.jinja")
