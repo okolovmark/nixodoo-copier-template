@@ -43,7 +43,7 @@ SESSION_ID=${SESSION_ID:-}
 SOURCE=${SOURCE:-}
 TITLE=${TITLE:-}
 export KB_SESSION="$SESSION_ID"
-SCOPE="{{ project_name }}"
+SCOPE="{{ kb_scope }}"
 IDENTITY="{{ identity_slug }}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 

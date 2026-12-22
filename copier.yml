@@ -302,6 +302,21 @@ extra_ticket_prefixes:
   default: ""
   validator: "{% if extra_ticket_prefixes | regex_search('[^A-Za-z0-9 ,]') %}Letters and digits only, separated by spaces or commas{% endif %}"
 
+# The kb scope the project's records live in: its tickets' mirror, pinned rules, decision records,
+# sessions. Its own name by default. A project that replaces another (one being ported to a new
+# Odoo version, with the same tickets, rules and decision records) shares that project's scope:
+# its checkout becomes one more directory of it (kb 1.1.0 and later).
+kb_scope:
+  type: str
+  help: >-
+    The kb scope this project works in (kb-setup registers the checkout in it, the session start
+    and the skills read and write it). The project's own name by default. A project that replaces
+    another, such as one being ported to a new Odoo version with the same tickets, pinned rules and
+    decision records, names that project's scope: kb-setup adds this checkout as one more directory
+    of it (kb 1.1.0 or later), and the developer's Odoo identity record is the scope's
+  default: "{{ project_name }}"
+  validator: "{% if not (kb_scope | regex_search('^[A-Za-z0-9_-]+$')) %}Letters, digits, '_' and '-' only: a kb scope name{% elif kb_scope in ['global', 'personal', 'all'] %}kb keeps the scope {{ kb_scope }} for itself{% endif %}"
+
 use_entire:
   type: bool
   help: Sessions recorded by the Entire CLI (entire.io)? Documents it as a prerequisite; the hooks that call it skip silently when it is not installed.
@@ -518,12 +533,12 @@ deadline_of_end:
 
 # The kb record holding the developer's Odoo identity (login, uid, partner, default project, stage
 # ids, chats), which the Odoo and Teams skills read. kb is user-level and a slug is unique across
-# the machine, so each project keeps its own record, in its own scope: a second project on the
-# machine never reads another company's identity.
+# the machine, so each kb scope keeps its own record: a second project on the machine never reads
+# another company's identity, and a project sharing another's scope (kb_scope) reads that one's.
 identity_slug:
   type: str
   when: false
-  default: "user_identity_{{ project_name | replace('-', '_') }}"
+  default: "user_identity_{{ kb_scope | replace('-', '_') }}"
 
 # How the skills name the way to production Odoo: the claude.ai connector, or odoo_mcp_server.
 # odoo_channel follows an article ("the Odoo connector"), odoo_channel_noun stands alone ("the

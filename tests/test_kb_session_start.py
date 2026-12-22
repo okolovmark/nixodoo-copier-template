@@ -10,6 +10,8 @@ the hook never asks kb for them and never names them; a compacted session is tol
 its session note first, a stale schema says so, a missing kb or an unregistered checkout gets
 one line naming `nix run .#kb-setup`, a project whose own identity record (user_identity_<project>)
 is missing gets one line naming the kb add that creates it, and no kb error ever reaches the context.
+A project that shares another's kb scope (kb_scope) opens its session, checks its registration and
+looks its identity up in that scope.
 
 Run from the repo root: python3 tests/test_kb_session_start.py (needs jinja2, bash,
 python3, awk, sed, grep).
@@ -208,7 +210,8 @@ sys.exit(2)
 
 def render(**answers):
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
-    return env.from_string(SRC.read_text()).render(project_name=SCOPE, identity_slug=IDENTITY, **answers)
+    return env.from_string(SRC.read_text()).render(
+        **{"project_name": SCOPE, "kb_scope": SCOPE, "identity_slug": IDENTITY, **answers})
 
 
 class Rig:
@@ -660,6 +663,21 @@ def main():
     check("adr busy: the line and the rule inside the preview",
           0 <= out.find(ADR_UNAVAILABLE) and out.find(ADR_RULE) + len(ADR_RULE) < PREVIEW, out[:PREVIEW])
     check(f"adr busy: under {CONTEXT_CAP} characters", len(out) < CONTEXT_CAP, f"{len(out)} characters")
+    shutil.rmtree(rig.dir, ignore_errors=True)
+
+    # A project that replaces another (ported to a new Odoo version) works in that one's kb scope:
+    # its checkout is one more directory of it, and the identity record is the scope's
+    rig = Rig(project_name="acme-odoo-20", kb_scope=SCOPE, identity_slug=IDENTITY)
+    proc, calls = rig.run(payload())
+    check("shared scope: the session opens in the shared scope",
+          any(c[:2] == ["session", "open"] and c[c.index("--scope") + 1] == SCOPE for c in calls if "--scope" in c),
+          calls)
+    check("shared scope: registered there, no line", REGISTER_LINE not in proc.stdout, proc.stdout[:400])
+    check("shared scope: the scope's identity record", ["show", IDENTITY, "--scope", SCOPE] in calls, calls)
+    check("shared scope: nothing names the project's own name", "acme-odoo-20" not in json.dumps(calls), calls)
+    proc, _ = rig.run(payload(), KB_STUB_SCOPE="other")
+    check("shared scope: a checkout in another scope gets the line naming the shared one",
+          f"{REGISTER_LINE} {SCOPE}," in proc.stdout, proc.stdout[:400])
     shutil.rmtree(rig.dir, ignore_errors=True)
 
     print(f"{'FAIL' if fails else 'ok'}: kb-session-start corpus, {fails} failure(s)")

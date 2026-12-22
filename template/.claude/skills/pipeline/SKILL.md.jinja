@@ -281,7 +281,7 @@ Subagents spawn with fresh context and do NOT inherit the session's standup or f
 #### Steps 1–2: Read the rules and the identity
 
 The SessionStart hook printed `kb index` (the pinned records) into this session; without it, run
-`kb index --scope {{ project_name }} --kinds feedback`. Read these with `kb show <slug>`:
+`kb index --scope {{ kb_scope }} --kinds feedback`. Read these with `kb show <slug>`:
 
 - `user_role`
 - `{{ identity_slug }}` — needed for the Phase-1 start-work flow and chatter note authorship
@@ -352,7 +352,7 @@ kb show <TASK-KEY> --field id --field title --json
 
 None yet (`Error: no record <TASK-KEY>`: the ticket is not the user's yet, or the run starts from a
 description) →
-`kb add "<TASK-KEY or short title> — pipeline in progress" --scope {{ project_name }} --tag <area>  # user-picked-kb`, and
+`kb add "<TASK-KEY or short title> — pipeline in progress" --scope {{ kb_scope }} --tag <area>  # user-picked-kb`, and
 `kb promote <id> <TASK-KEY>` as soon as the key is known, so the next sync updates that record
 instead of adding a second one.
 
@@ -1284,7 +1284,7 @@ ask with AskUserQuestion, one question per thread, up to four per call, each wit
 A kb pick:
 
 ```bash
-kb add "<description — file:line>" --scope {{ project_name }} --tag <area> --link RELATED:<WIP_ID>  # user-picked-kb
+kb add "<description — file:line>" --scope {{ kb_scope }} --tag <area> --link RELATED:<WIP_ID>  # user-picked-kb
 ```
 
 `<area>` is the area the thread is about (`kb tags`), often the run's own. Exit 5 lists similar

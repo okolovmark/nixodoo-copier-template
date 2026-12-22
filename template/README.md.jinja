@@ -148,9 +148,19 @@ certificate, `server.crt` (kb's docs/server.md). The
 script installs `github:okolovmark/kb` into your user profile when kb is missing. Then it runs kb's
 own `kb-setup`, which connects kb to the server as you (asking for the password the first time)
 and puts kb's Claude Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
+{% if kb_scope == project_name %}
 `{{ project_name }}` with `kb scope add`, so records made here land in it and `.kb/tags.toml` is read.
 `kb scope glossary` makes this checkout the source of the scope's glossary: `kb sync git`, which the
 session start runs, reads `CONTEXT.md` on the default branch into one read-only kb record per term.
+{% else %}
+`{{ kb_scope }}` with `kb scope add`: the scope this project shares with the project it replaces
+(copier answer `kb_scope`), so records made here land in it. Where the other project's checkout is
+registered, this one becomes one more directory of the scope (kb 1.1.0 or later: the script asks for
+`--upgrade` on an older kb), and the other stays its primary directory: kb reads the scope's
+`.kb/tags.toml`, and through `kb scope glossary` its glossary, ADRs and team updates, from that
+checkout's repository. A checkout registered in another scope before (its own name) is not moved:
+the script says how to take it out.
+{% endif %}
 It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
 in one line.
 
