@@ -21,6 +21,10 @@ update-repos
 echo
 echo "=== Running setup-postgres ==="
 setup-postgres
+echo
+echo "=== Checking the inotify instance limit ==="
+{% from "includes/inotify-check.sh.jinja" import inotify_check with context %}
+{{ inotify_check(say_ok=True) }}
 {% if backup_s3_bucket %}
 echo
 echo "=== Running create-aws-config ==="

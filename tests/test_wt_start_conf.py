@@ -55,8 +55,12 @@ BASE = dict(
 )
 
 
+# the templates import macros from includes/, resolved from the repo root as copier does
+LOADER = jinja2.FileSystemLoader(".")
+
+
 def render(**answers):
-    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True, loader=LOADER)
     return env.from_string(SRC.read_text()).render(**{**BASE, **answers})
 
 
@@ -80,7 +84,7 @@ def conf(text):
 
 
 def render_script(src, **overrides):
-    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True)
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True, loader=LOADER)
     answers = dict(BASE, project_dir_var="WT_TEST_PROJECT_DIR", project_name="p", custom_repo_name="acme-addons",
                    nix_profile_rel=".nix-profile", dev_nix_profile_rel=".nix-profile", module_prefix="acme")
     return env.from_string(src.read_text()).render(**{**answers, **overrides})
@@ -1357,7 +1361,25 @@ def the_launcher_leaves_the_skipped_dev_modes_out_and_keeps_the_rest():
         assert launch(dev, skip) == ["-c", "odoo.conf", *flags], (skip, launch(dev, skip))
     # the production launcher has no dev flags to skip from
     assert launch("", "xml") == ["-c", "odoo.conf"]
-    assert launch(dev, "xml", args=("shell", "-d", "db")) == ["shell", "-d", "db", "--dev=reload,qweb,werkzeug"]
+    assert launch(dev, "xml", args=("shell", "-d", "db")) == ["shell", "-d", "db", "--dev=qweb,werkzeug"]
+
+
+@case
+def only_a_server_that_keeps_running_gets_the_file_watcher():
+    # each reload watcher holds one of the user's inotify instances (128 on a stock Ubuntu)
+    dev = "--dev=reload,qweb,werkzeug,xml"
+    for args in (("-c", "odoo.conf"), ("server", "-c", "odoo.conf"), ("--addons-path=/a", "-c", "odoo.conf"),
+                 ("--addons-path=/a", "server", "-c", "odoo.conf")):
+        assert launch(dev, args=args) == [*args, dev], (args, launch(dev, args=args))
+    for args in (("shell", "-c", "odoo.conf", "--no-http"), ("--addons-path=/a", "shell"),
+                 ("-c", "odoo.conf", "-u", "mod", "--stop-after-init"), ("neutralize", "-d", "db"),
+                 ("shell", "-c", "odoo.conf", "--stop-after-init")):
+        assert launch(dev, args=args) == [*args, "--dev=qweb,werkzeug,xml"], (args, launch(dev, args=args))
+    # a skip of the caller's own still applies, reload named twice included
+    assert launch(dev, "reload,xml", args=("shell",)) == ["shell", "--dev=qweb,werkzeug"]
+    # an argument that only looks like the flag is no stop
+    assert launch(dev, args=("-c", "odoo.conf", "--stop-after-init=1")) == ["-c", "odoo.conf", "--stop-after-init=1", dev]
+    assert launch("", args=("shell",)) == ["shell"]
 
 
 def dev_skip_of_run(args, major="16", skip=None):
@@ -1464,6 +1486,8 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
                         f'case "$*" in *"worktree list"*) echo "worktree {root}/.worktrees/x" ;; esac\n',
                  "psql": "", "systemctl": "", "getent": ""}
         (root / "osrelease").write_text("6.8.0-48-generic\n")
+        # the machine's own inotify limit stays out of the runs: one a case names wins
+        (root / "inotify_limit").write_text("8192\n")
         for name, body in stubs.items():
             (bin_dir / name).write_text(f"#!/usr/bin/env bash\n{body}")
             (bin_dir / name).chmod(0o755)
@@ -1472,7 +1496,7 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None):
                           stdin=subprocess.DEVNULL,
                           env={**os.environ, "HOME": str(root), "WT_TEST_PROJECT_DIR": str(root),
                                "PATH": f"{bin_dir}:{os.environ['PATH']}", "WT_OSRELEASE": str(root / "osrelease"),
-                               **(extra_env or {})})
+                               "INOTIFY_LIMIT_FILE": str(root / "inotify_limit"), **(extra_env or {})})
     return proc.returncode, proc.stdout + proc.stderr, env_dir / "odoo.conf"
 
 
@@ -1485,6 +1509,57 @@ def a_loopback_session_keeps_the_dev_conf():
             options = parse_conf(conf_path.read_text())["options"]
             assert options["admin_passwd"] == "odoo" and options.keys() == conf(render()).keys(), (interface, options)
             assert options["http_interface"] == (interface or "::1"), options
+
+
+@case
+def a_session_pool_is_capped_below_odoos_default():
+    # every env, its test runs and its shells share one cluster; Odoo's own pool is 64 a process
+    for major in ("16", "19"):
+        assert conf(render(odoo_version=f"{major}.0", odoo_major=major))["db_maxconn"] == "32", major
+
+
+INOTIFY_COMMAND = ("echo 'fs.inotify.max_user_instances = 1024' | sudo tee /etc/sysctl.d/60-inotify-instances.conf"
+                   " && sudo sysctl -p /etc/sysctl.d/60-inotify-instances.conf")
+
+
+def inotify_check_output(limit, say_ok=False):
+    """Run the inotify check macro with the limit file holding `limit` (None: no file); (stdout, stderr)."""
+    env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True, loader=LOADER)
+    script = env.from_string('{% from "includes/inotify-check.sh.jinja" import inotify_check with context %}\n'
+                             f'{{{{ inotify_check(say_ok={say_ok}) }}}}\n').render()
+    with tempfile.TemporaryDirectory() as tmp:
+        limit_file = pathlib.Path(tmp, "max_user_instances")
+        if limit is not None:
+            limit_file.write_text(f"{limit}\n")
+        proc = subprocess.run(["bash", "-c", "set -euo pipefail\n" + script], capture_output=True, text=True,
+                              env={**os.environ, "INOTIFY_LIMIT_FILE": str(limit_file)})
+        assert proc.returncode == 0, proc.stderr
+        return proc.stdout, proc.stderr
+
+
+@case
+def a_low_inotify_limit_is_named_with_the_command_that_raises_it():
+    for limit in (128, 1023):
+        out, err = inotify_check_output(limit)
+        assert out == "" and f"fs.inotify.max_user_instances is {limit}." in err and INOTIFY_COMMAND in err, err
+    for limit in (1024, 8192, None, "garbage"):
+        assert inotify_check_output(limit) == ("", ""), limit
+    # setup-dev's step says what it found either way
+    assert inotify_check_output(4096, say_ok=True) == ("fs.inotify.max_user_instances is 4096\n", "")
+    assert INOTIFY_COMMAND in inotify_check_output(128, say_ok=True)[1]
+    assert '{{ inotify_check(say_ok=True) }}' in pathlib.Path("template/nix/scripts/setup-dev.sh.jinja").read_text()
+
+
+@case
+def wt_start_warns_of_a_low_inotify_limit_and_goes_on():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "limit").write_text("128\n")
+        rc, out, _conf = run_wt_start(root, extra_env={"INOTIFY_LIMIT_FILE": str(root / "limit")})
+        assert rc == 0 and INOTIFY_COMMAND in out, out
+        (root / "limit").write_text("1024\n")
+        rc, out, _conf = run_wt_start(root, extra_env={"INOTIFY_LIMIT_FILE": str(root / "limit")})
+        assert rc == 0 and "inotify" not in out, out
 
 
 @case
@@ -2945,7 +3020,7 @@ DEMO_BLUR = SRC.with_name("demo-blur-fields.txt")
 BROWSER_URL = "http://wt_x_110526.localhost:2701"
 
 # playwright-cli: logs each call (argv, cwd, the two variables the script exports), answers
-# `--json list` from sessions.json, opens a session into it, and on run-code writes the WebM
+# `--json list` from sessions.json, opens a session into it, closes one out of it, and on run-code writes the WebM
 # the composed scenario names.
 PW_STUB = r'''
 import json, os, pathlib, re, sys
@@ -2960,6 +3035,8 @@ session = next((a[3:] for a in argv if a.startswith("-s=")), "default")
 command = next((a for a in argv if not a.startswith("-")), "")
 if command == "list":
     print(json.dumps({"browsers": [{"name": name, "status": "open"} for name in opened]}))
+elif command == "close":
+    sessions.write_text(json.dumps([name for name in opened if name != session]))
 elif command == "open":
     rc = int(os.environ.get("STUB_OPEN_RC", "0"))
     if rc == 0 or os.environ.get("STUB_OPEN_STARTS"):
@@ -3343,7 +3420,9 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
         # the host session opened for it, then the composed scenario run in it
         argvs = [c["argv"] for c in pw_calls(root) if "list" not in c["argv"]]
         assert argvs[0][:3] == ["-s=x", "open", "--browser=chrome"] and argvs[0][-1] == BROWSER_URL + "/web/login", argvs
-        assert argvs[-1] == ["-s=x", "--raw", "run-code", "--filename=PROJ-1_demo.run.js"], argvs
+        assert argvs[-2] == ["-s=x", "--raw", "run-code", "--filename=PROJ-1_demo.run.js"], argvs
+        # and closed with the take, which opened it: a headless Chrome left open holds inotify instances
+        assert argvs[-1] == ["-s=x", "close"] and json.loads((root / "sessions.json").read_text()) == [], argvs
         # the cast made in the session DB by odoo shell, as the superuser, from wt-demo.py's program
         (call,) = odoo_calls(root)
         assert call["argv"][:5] == ["shell", "-c", str(root / ".worktrees/_env/x/odoo.conf"), "-d", "wt_x_110526"], call
@@ -3390,9 +3469,44 @@ def record_runs_the_scenario_with_the_demo_helpers_and_converts_it_to_the_demo_f
         # a take that worked keeps what it checked and drops the file it ran, which held the passwords
         assert json.loads((browser_dir / "PROJ-1_demo.state.json").read_text()) == {"program": None, "results": []}
         assert not (browser_dir / "PROJ-1_demo.run.js").exists()
-        # a session that is open is kept: the next take opens none
+        # a session that is open is kept: the take opens none and leaves it open
+        assert subprocess.run([*cmd, "x", "open"], capture_output=True, env=env).returncode == 0
         record(root, env, cmd, "x", "record", "s.js", "PROJ-1")
-        assert len([c for c in pw_calls(root) if "open" in c["argv"]]) == 1, pw_calls(root)
+        assert len([c for c in pw_calls(root) if "open" in c["argv"]]) == 2, pw_calls(root)
+        assert json.loads((root / "sessions.json").read_text()) == ["x"], pw_calls(root)
+
+
+@case
+def a_take_that_fails_closes_the_session_it_opened():
+    for stub in ({"STUB_RUN_RC": "1"}, {"STUB_NO_VIDEO": "1"}):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cmd, env = browser_project(root)
+            proc = record(root, {**env, **stub}, cmd, "x", "record", "s.js", "PROJ-1")
+            assert proc.returncode == 1, (stub, proc.stdout + proc.stderr)
+            assert json.loads((root / "sessions.json").read_text()) == [], (stub, pw_calls(root))
+
+
+@case
+def a_label_closes_its_own_sessions_and_the_ones_under_it():
+    # the judge works as judge and judge-<role>: one call ends them all, the developer's stay open
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        cmd, env = browser_project(root)
+        opened = ["x", "x-judge", "x-judge-buyer", "x-judgement", "x-phone", "x-judge-2"]
+        (root / "sessions.json").write_text(json.dumps(opened))
+        proc = subprocess.run([*cmd, "x", "--as", "judge", "close"], capture_output=True, text=True, env=env)
+        assert proc.returncode == 0, proc.stderr
+        closed = [c["argv"] for c in pw_calls(root) if "close" in c["argv"]]
+        assert closed == [["-s=x-judge", "close"], ["-s=x-judge-buyer", "close"], ["-s=x-judge-2", "close"]], closed
+        assert json.loads((root / "sessions.json").read_text()) == ["x", "x-judgement", "x-phone"]
+        # none open: said, and no error
+        again = subprocess.run([*cmd, "x", "--as", "judge", "close"], capture_output=True, text=True, env=env)
+        assert again.returncode == 0 and "no session x-judge or x-judge-* is open" in again.stdout, again.stdout
+        # without a label close is the CLI's own, for this session alone
+        alone = subprocess.run([*cmd, "x", "close"], capture_output=True, text=True, env=env)
+        assert alone.returncode == 0 and pw_calls(root)[-1]["argv"] == ["-s=x", "close"], pw_calls(root)
+        assert json.loads((root / "sessions.json").read_text()) == ["x-judgement", "x-phone"]
 
 
 @case

@@ -49,6 +49,7 @@ import {
   isCodeRepo,
   isReadOnlyCommand,
   isWorktreeCode,
+  localCommitsCarryCode,
   isDocPath,
   isHandedOff,
   isKbKey,
@@ -168,6 +169,25 @@ async function codeStateOf($: EngineInterface, top: string, base: string): Promi
   if (present.length === 0) return codeState(files, [])
   const hashes = await $.process.run([...GIT, top, 'hash-object', '--', ...present], { timeoutMs: 10_000 })
   return hashes.exitCode === 0 ? codeState(files, hashes.stdout.split('\n')) : null
+}
+
+// a repository's HEAD now, null when git cannot tell
+async function headOf($: EngineInterface, top: string): Promise<string | null> {
+  const head = await $.process.run([...GIT, top, 'rev-parse', 'HEAD'], { timeoutMs: 5000 })
+  return head.exitCode === 0 ? head.stdout.trim() : null
+}
+
+// Whether the commits HEAD took going from `from` to `to` carry no code of the run: each is one a remote
+// has (a pull, a rebase onto the remote, a record commit pushed), or a local commit that changes no code
+// file (a run record not pushed yet). A local merge counts as code, and so does a range git cannot list.
+async function takesNoRunCode($: EngineInterface, top: string, from: string, to: string): Promise<boolean> {
+  const range = [to, '--not', from, '--remotes']
+  const merges = await $.process.run([...GIT, top, 'rev-list', '--merges', ...range], { timeoutMs: 10_000 })
+  if (merges.exitCode !== 0) return false
+  const files = await $.process.run([...GIT, top, 'log', '--no-merges', '--format=', '--name-only', '-z', ...range], {
+    timeoutMs: 10_000,
+  })
+  return files.exitCode === 0 && !localCommitsCarryCode(top, merges.stdout, files.stdout)
 }
 
 async function codeStatesOf($: EngineInterface, bases: Record<string, string>): Promise<Record<string, string>> {
@@ -736,6 +756,9 @@ export const register: Register = on => {
     // and the ones a command that writes names, before and after it runs.
     let bases: Record<string, string> = {}
     let before: Record<string, string> = {}
+    // a repository outside the session worktrees: its HEAD and its code against that HEAD, before the command
+    const beforeHeads: Record<string, string> = {}
+    const beforeOwn: Record<string, string> = {}
     if (shell !== '' && isActive(current)) {
       const own = Object.keys(current.codeStates ?? {})
       const named = isReadOnlyCommand(shell) ? [] : await Promise.all(commandDirs(shell, start).map(dir => codeRepoOf($, dir)))
@@ -768,6 +791,14 @@ export const register: Register = on => {
             else before[top] = state
           }
         }
+      }
+      for (const top of Object.keys(before)) {
+        if (isWorktreeCode(`${top}/`)) continue
+        const head = await headOf($, top)
+        const own = head === null ? null : head === bases[top] ? (before[top] ?? null) : await codeStateOf($, top, head)
+        if (head === null || own === null) continue
+        beforeHeads[top] = head
+        beforeOwn[top] = own
       }
     }
     const editedPath = path !== null && isCodeEdit(path) ? path : (bashWrites[0] ?? null)
@@ -829,7 +860,23 @@ export const register: Register = on => {
     if (Object.keys(before).length > 0 && ran.deny === undefined && isActive(await read($, run))) {
       const after = await codeStatesOf($, bases)
       // a state git could not take on either side tells nothing
-      const changedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
+      const movedTops = Object.keys(before).filter(top => after[top] !== undefined && before[top] !== after[top])
+      // A repository outside the session worktrees (the scripts repository, the base checkout) whose HEAD
+      // took only commits that carry no code of the run, its own uncommitted code unchanged, is no code
+      // change: a pull, prod-run-odoo-script.sh's rebase of a run record onto the remote, the base checkout
+      // brought up to the merged PR. Its base moves to that HEAD. A session worktree counts every move.
+      const rebased: Record<string, string> = {}
+      for (const top of movedTops) {
+        const from = beforeHeads[top]
+        if (from === undefined) continue
+        const to = await headOf($, top)
+        if (to === null || to === from || !(await takesNoRunCode($, top, from, to))) continue
+        const own = await codeStateOf($, top, to)
+        if (own === null || own !== beforeOwn[top]) continue
+        rebased[top] = to
+        after[top] = own
+      }
+      const changedTops = movedTops.filter(top => !(top in rebased))
       const at = await $.clock.now()
       // a command left running in the background writes after this look: the session worktrees it names
       // and the folders it enters (not the one it starts in) become the run's, so the next call compares them
@@ -841,9 +888,11 @@ export const register: Register = on => {
       await change($, r => {
         const states = { ...(r.codeStates ?? {}) }
         for (const top of Object.keys(after)) {
-          if (top in before && (top in states || isBackground(top) || changedTops.includes(top))) states[top] = after[top] ?? ''
+          if (top in before && (top in states || isBackground(top) || changedTops.includes(top) || top in rebased)) {
+            states[top] = after[top] ?? ''
+          }
         }
-        const seen = { ...r, codeStates: states }
+        const seen = { ...r, codeStates: states, codeBases: { ...(r.codeBases ?? {}), ...rebased } }
         // the documenter's own docstrings change no code the gates weigh
         return changedTops.length === 0 || caller === 'documenter' ? seen : withCodeChange(seen, at)
       })

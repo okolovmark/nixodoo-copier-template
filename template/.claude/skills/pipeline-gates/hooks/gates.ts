@@ -603,6 +603,17 @@ export function changedCodeFiles(top: string, nameStatus: string, untracked: str
     .sort((a, b) => a.path.localeCompare(b.path))
 }
 
+// Whether the commits a HEAD took that no remote has carry code: a merge among them (`git rev-list
+// --merges <to> --not <from> --remotes`, one sha a line), or a code file a commit of them changes (`git log
+// --no-merges --format= --name-only -z` over the same range); docs and tooling files are no code.
+export function localCommitsCarryCode(top: string, merges: string, names: string): boolean {
+  if (merges.trim() !== '') return true
+  return names
+    .split('\0')
+    .map(name => name.trim())
+    .some(name => name !== '' && isCodeEdit(`${top}/${name}`) && !isDocPath(`${top}/${name}`))
+}
+
 // a repository's code state: each changed code file with the hash of what it holds now
 export function codeState(files: readonly { path: string; exists: boolean }[], hashes: readonly string[]): string {
   let next = 0

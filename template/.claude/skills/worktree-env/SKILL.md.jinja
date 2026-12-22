@@ -91,6 +91,10 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
   launcher, which keeps the other `--dev` modes): views come from the DB, not their files, and
   Odoo caches views, QWeb templates, assets and record rules again. A view change reaches a test
   run through `-u` of its module.
+  Odoo's file watcher (the `reload` dev mode) runs in the env's service alone: the launcher
+  leaves it out of `odoo shell`, any other subcommand and every `--stop-after-init` run, test
+  runs and `-u` included. Each watcher holds one of the user's inotify instances, and a file
+  edit during a test run would restart it.
 {% if odoo_version == '16.0' %}
   A test run, `--test-file` included, also loads `scripts/test-addons/wt_test_browser_origin`
   server-wide: Odoo 16's test browser asks Chrome to clear storage for the origin `127.0.0.1`,
@@ -239,7 +243,10 @@ bash "$B" <slug> close
 - **Sessions.** A session is one browser with its own cookies: `<slug>` by default,
   `<slug>-<label>` with `--as <label>` (a second user, the phone). `open` on a session that
   is open keeps it, login included, and only goes to the URL given; `close` ends it,
-  `close-all` every session of the env. A headless session shuts down after an hour
+  with `--as <label>` also the sessions labelled under it (`--as judge close` ends `judge`
+  and every `judge-<role>`), and `close-all` every session of the env. Close what you opened
+  once you are done with it: each headless Chrome holds the user's inotify instances, and an
+  env's Odoo that finds none left does not start. A headless session shuts down after an hour
   without commands: `open` again and log in again. `list` shows the env's sessions.
 - **Phone.** `--as phone open --mobile`: 360x732, touch, a mobile user agent, the web
   client's phone layout.
@@ -276,7 +283,8 @@ the scenario with its data, `<scenario>.json` beside it, and writes
 `FRAME:`, `DURATION:`, `SIZE:`, `VOICE:`, and `SHEET:` (`<KEY>_demo.png`,
 nine frames across the video in one image: Read it to check the take), and a `NOTE:` past
 300 s. Five minutes is a guideline, not a cap: a longer take is fine when the time goes to the
-steps; trim pauses before steps.
+steps; trim pauses before steps. The host session (`<slug>`, or `<slug>-<label>` with `--as`)
+is closed after the take when the take opened it; one that was open stays open.
 
 - **Only fictional data is on screen.** A demo goes to the task and its release note, which
   every internal user reads. The data's `cast` names each role the test cases play, a
@@ -401,6 +409,18 @@ would. `wt-start` runs `scripts/wt-mail.sh` on every start:
 
 ## How it works / gotchas
 
+- **inotify instances run out:** every Odoo with its file watcher (each env's service), every
+  Claude Code session, editor, desktop app and headless browser holds instances of the user's
+  `fs.inotify.max_user_instances`. A stock Ubuntu's 128 runs out with a few sessions up, and an
+  Odoo that finds none left does not start (`OSError: inotify instance limit reached`, the
+  service in a restart loop). `wt-start` warns below 1024 and prints the one-time fix,
+  `echo 'fs.inotify.max_user_instances = 1024' | sudo tee /etc/sysctl.d/60-inotify-instances.conf && sudo sysctl -p /etc/sysctl.d/60-inotify-instances.conf`;
+  `close` the browser sessions you opened (above, "Sessions").
+- **The cluster's connections are shared:** each env's Odoo keeps a pool of up to 32
+  connections (`db_maxconn` in its conf), and its test runs and shells open more. The cluster
+  takes 300 (`max_connections` in `.postgres/connections.conf`, written by `setup-postgres`); a
+  cluster made before that keeps 100 until `setup-postgres` runs and the cluster restarts.
+  `sorry, too many clients already` means stop the services of envs no one works in.
 - **Why a per-session data_dir, not just `addons_path`:** Odoo's `initialize_sys_path`
   appends `data_dir/addons/{{ odoo_version }}` **before** `addons_path`, and `get_module_path`
   takes the first hit — so the main symlink farm would always shadow a worktree on

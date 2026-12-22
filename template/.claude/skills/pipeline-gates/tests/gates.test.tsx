@@ -73,13 +73,18 @@ let sessionCwd = '/p'
 // A fake git for the effect check: each file a test or a command changed, with the commit that took it in
 // (null while uncommitted), and each repository's HEAD as a count. A command's `# changes <path>` and an
 // edit change a file, `# commits <repo>` commits a repository's changes, `# breaks <repo>` and
-// `# mends <repo>` make git fail there and work again, as running them would.
+// `# mends <repo>` make git fail there and work again, as running them would. History is a line: the
+// remote holds every commit up to gitRemote; `# pulls <path>` takes in a commit of another's file from
+// the remote, `# records <path>` commits a file alone without pushing it, `# merges <repo>` makes a
+// local merge commit, `# pushes <repo>` gives the remote every commit.
 let gitFiles: Record<string, { content: number; commit: number | null; isTracked: boolean }> = {}
 let gitHeads: Record<string, number> = {}
+let gitRemote: Record<string, number> = {}
+let gitMerges = new Set<string>()
 let gitBroken = new Set<string>()
 let gitNested = new Set<string>()
 let gitWrites = 0
-const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p']
+const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p/scripts', '/p']
 const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
 let gitCalls: string[] = []
 function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; stderr?: string } {
@@ -100,6 +105,20 @@ function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; s
     const nested = gitNested.has(top) && !argv.includes('--ignore-submodules=all') ? 'A\0nest\0' : ''
     return { exitCode: 0, stdout: changed.map(([file]) => `M\0${file.slice(top.length + 1)}\0`).join('') + nested }
   }
+  // the commits from..to no remote has: `rev-list --merges <to> --not <from> --remotes`, and the files of
+  // the others through `log --no-merges --format= --name-only -z` over the same range
+  if (verb === 'rev-list' || verb === 'log') {
+    const range = argv.slice(5).filter(arg => !arg.startsWith('-'))
+    const [to, from] = range.map(rev => Number(rev.split('@')[1] ?? 0))
+    const local = (n: number) => n > (from ?? 0) && n <= (to ?? 0) && n > (gitRemote[top] ?? 0)
+    const isMerge = (n: number) => gitMerges.has(`${top}@${n}`)
+    if (verb === 'rev-list') {
+      const merges = Array.from({ length: to ?? 0 }, (_, i) => i + 1).filter(n => local(n) && isMerge(n))
+      return { exitCode: 0, stdout: merges.map(n => `${top}@${n}\n`).join('') }
+    }
+    const names = files.filter(([, file]) => file.commit !== null && local(file.commit) && !isMerge(file.commit))
+    return { exitCode: 0, stdout: names.map(([file]) => `\n${file.slice(top.length + 1)}\0`).join('') }
+  }
   if (verb === 'ls-files') return { exitCode: 0, stdout: files.filter(([, file]) => !file.isTracked).map(([file]) => `${file.slice(top.length + 1)}\0`).join('') }
   if (verb === 'hash-object' && argv.includes('nest')) return { exitCode: 128, stdout: '', stderr: 'fatal: Unable to hash nest' }
   if (verb === 'hash-object') return { exitCode: 0, stdout: argv.slice(6).map(rel => `h${gitFiles[`${top}/${rel}`]?.content ?? ''}`).join('\n') }
@@ -107,6 +126,14 @@ function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; s
 }
 function gitWrite(path: string): void {
   gitFiles[path] = { content: ++gitWrites, commit: null, isTracked: gitFiles[path]?.isTracked === true }
+}
+// a commit of one file alone: another's from the remote (pulled), or the run's own not pushed (recorded)
+function gitCommitOne(path: string, isRemote: boolean): void {
+  const top = repoOf(path) ?? ''
+  const head = (gitHeads[top] ?? 0) + 1
+  gitHeads[top] = head
+  gitFiles[path] = { content: ++gitWrites, commit: head, isTracked: true }
+  if (isRemote) gitRemote[top] = head
 }
 function gitCommit(top: string): void {
   const head = (gitHeads[top] ?? 0) + 1
@@ -169,6 +196,8 @@ function engine(
   gitFiles = {}
   gitCalls = []
   gitHeads = {}
+  gitRemote = {}
+  gitMerges = new Set()
   gitBroken = new Set()
   gitNested = new Set()
   on('process.run', (_$, e) => {
@@ -200,6 +229,14 @@ function engine(
     if (typeof e.command === 'string') {
       for (const match of e.command.matchAll(/# changes (\S+)/g)) gitWrite(match[1] ?? '')
       for (const match of e.command.matchAll(/# commits (\S+)/g)) gitCommit(match[1] ?? '')
+      for (const match of e.command.matchAll(/# pulls (\S+)/g)) gitCommitOne(match[1] ?? '', true)
+      for (const match of e.command.matchAll(/# records (\S+)/g)) gitCommitOne(match[1] ?? '', false)
+      for (const match of e.command.matchAll(/# merges (\S+)/g)) {
+        const top = match[1] ?? ''
+        gitHeads[top] = (gitHeads[top] ?? 0) + 1
+        gitMerges.add(`${top}@${gitHeads[top]}`)
+      }
+      for (const match of e.command.matchAll(/# pushes (\S+)/g)) gitRemote[match[1] ?? ''] = gitHeads[match[1] ?? ''] ?? 0
       for (const match of e.command.matchAll(/# breaks (\S+)/g)) gitBroken.add(match[1] ?? '')
       for (const match of e.command.matchAll(/# mends (\S+)/g)) gitBroken.delete(match[1] ?? '')
       for (const match of e.command.matchAll(/# nests (\S+)/g)) gitNested.add(match[1] ?? '')
@@ -1166,6 +1203,53 @@ test("code a shell command changes voids the pass, whatever its text says; reads
   // the documenter's call counts a change made before it
   gitWrite(`${WT}/m/h.py`)
   await $.tool.call({ tool: 'Bash', command: 'true', agentId: 'a-doc' })
+  expect(await prRefusal()).toContain('QC gate passes')
+})
+
+test("a repository outside the session worktrees that only takes others' commits keeps the pass; the run's own code there voids it", async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  let turn = 0
+  const pass = async () => {
+    await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call(JUDGE_SPAWN)
+    await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+    expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  }
+  const prRefusal = async () => (await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny
+  const scripts = '/p/scripts'
+  const addons = '/home/u/addons-wt/20.0-x'
+  // the run's ticket script, committed and pushed as the scripts repository takes one
+  await $.tool.call({ tool: 'Write', file_path: `${scripts}/${K}-9/fix.py`, content: 'x' })
+  await $.tool.call({ tool: 'Bash', command: `git -C ${scripts} add -A && git -C ${scripts} commit -m x && git -C ${scripts} push # commits ${scripts} # pushes ${scripts}` })
+  await $.tool.call({ tool: 'Bash', command: `git -C ${addons} fetch origin` })
+  await pass()
+  // prod-run-odoo-script.sh after the pass: its rebase onto the remote brings another ticket's script,
+  // and the run record it commits is pushed, or stays local while offline
+  await $.tool.call({ tool: 'Bash', command: `bash prod-run-odoo-script.sh prod ${scripts}/${K}-9/fix.py dry # pulls ${scripts}/${K}-8/other.py # records ${scripts}/${K}-9/runs/1.log # pushes ${scripts}` })
+  expect(await prRefusal()).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: `bash prod-run-odoo-script.sh prod ${scripts}/${K}-9/fix.py commit # pulls ${scripts}/${K}-7/more.py # records ${scripts}/${K}-9/runs/2.log` })
+  expect(await prRefusal()).toBeUndefined()
+  // another checkout brought up to its remote once the PR merged
+  await $.tool.call({ tool: 'Bash', command: `git -C ${addons} pull --ff-only # pulls ${addons}/m/merged.py` })
+  expect(await prRefusal()).toBeUndefined()
+  // the run's own code beside a pull counts, and so does a commit of it
+  await $.tool.call({ tool: 'Bash', command: `git -C ${scripts} pull --rebase --autostash # changes ${scripts}/${K}-9/fix.py # pulls ${scripts}/${K}-6/x.py` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  await $.tool.call({ tool: 'Bash', command: `git -C ${scripts} commit -am y # changes ${scripts}/${K}-9/fix.py # commits ${scripts}` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a local merge is code
+  await $.tool.call({ tool: 'Bash', command: `git -C ${scripts} pull --no-rebase # pulls ${scripts}/${K}-5/y.py # merges ${scripts}` })
+  expect(await prRefusal()).toContain('QC gate passes')
+  await pass()
+  // a session worktree counts every move, another's commits included
+  await $.tool.call({ tool: 'Bash', command: `git -C ${WT} pull # pulls ${WT}/m/theirs.py` })
   expect(await prRefusal()).toContain('QC gate passes')
 })
 

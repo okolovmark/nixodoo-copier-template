@@ -4,11 +4,28 @@
 # --dev flags (both injected by flake.nix); runtime tools are already on PATH.
 # ODOO_DEV_SKIP - optional, comma-separated --dev modes this run leaves out of
 # ODOO_DEV_FLAGS (a test run: xml). The flags go last: a --dev of the caller's own loses.
+# The reload mode (Odoo's file watcher) is left out of every run but a server that keeps running:
+# `odoo shell`, any other subcommand and a run with --stop-after-init end on their own, and each
+# watcher holds one of the user's inotify instances (fs.inotify.max_user_instances, 128 on a stock
+# Ubuntu), which desktop apps, editors and browsers share.
 if [ -z "${{ project_dir_var }}" ]; then {{ project_dir_var }}="$(pwd)"; fi
 dev_flags="$ODOO_DEV_FLAGS"
-if [ -n "${ODOO_DEV_SKIP:-}" ] && [ -n "$dev_flags" ]; then
+skip="${ODOO_DEV_SKIP:-}"
+# The subcommand is the first argument when it is no option; Odoo also takes an --addons-path=
+# before it.
+command=server
+case "${1:-}" in
+    --addons-path=*) case "${2:-}" in ""|-*) ;; *) command="$2" ;; esac ;;
+    ""|-*) ;;
+    *) command="$1" ;;
+esac
+for arg in "$@"; do
+    [ "$arg" != --stop-after-init ] || command=stop-after-init
+done
+[ "$command" = server ] || skip="${skip:+$skip,}reload"
+if [ -n "$skip" ] && [ -n "$dev_flags" ]; then
     modes=",${dev_flags#--dev=},"
-    for mode in ${ODOO_DEV_SKIP//,/ }; do
+    for mode in ${skip//,/ }; do
         modes="${modes//,$mode,/,}"
     done
     modes="${modes#,}"
