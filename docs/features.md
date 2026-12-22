@@ -32,6 +32,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   daily log rotation, and an nginx reverse proxy for test only (`prod-server` ships no proxy -
   production keeps its own front end)
 - Python deps imported straight from Odoo's own `requirements.txt` and locked with `uv`
+- **Accounting policy** (`docs/accounting-policy.md`): what the company's accountant decided
+  (freight in cost or expense, cost methods, closed periods), read before work that touches the
+  books. The template writes it once and never overwrites it.
 - **Claude Code integration**: `CLAUDE.md`, guard hooks (read-only OCA/core,
   dangerous-command blocker, ruff auto-format, an STE-lite check of the readme fragments and
   release notes an agent writes (ASD-STE100's writing rules without its dictionary), and with a local Odoo MCP server no Odoo write
@@ -51,9 +54,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   is a successful outcome — a **grill** requirements interview for what survives —
   one question at a time, decisions routed to their owner, every exemption and
   state rule confirmed by the requester as a table with real examples, the case
-  against, an appetite agreed before options are drawn — **accounting-rules**: what the
-  accounting standards say where Odoo work touches the books, as questions for the accountant,
-  with the company's own policy in a file the template never overwrites — and
+  against, an appetite agreed before options are drawn — and
   **domain-modeling**: a `CONTEXT.md` glossary of canonical terms mapped to Odoo
   models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
   in production Odoo (`project.decision.record`, keys `<project key>-ADR-<n>`) and agents read

@@ -18,9 +18,9 @@ _envops:
 _skip_if_exists:
   - odools.toml
   - .claude/skills/estimate/references/calibration.md
-  - .claude/skills/accounting-rules/references/project-policy.md
   - .claude/skills/deploy-checks/tests/test_invariant_local.py
   - .kb/tags.toml
+  - docs/accounting-policy.md
   - nix/scripts/dev-fixup-project.sql
 
 _tasks:
