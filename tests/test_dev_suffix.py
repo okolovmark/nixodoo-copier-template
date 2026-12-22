@@ -7,6 +7,8 @@
   profile on a shared test server that has no dev profile.
 - session_port_base: a project's hundred session ports, by default the Odoo major's as before; wt-bootstrap
   names another project on the machine whose session ports meet them.
+- kb_scope: a project's kb scope, its own name by default; a project that replaces another names that
+  one's, and its docs, skills and identity record follow.
 - migrate-dev-suffix: moves a machine set up with the server's names onto the developer ones, in
   an order that never leaves a unit pointing at a missing odoo, and changes nothing on a second run.
   systemctl and nix are stubs that keep the unit files and profiles in a scratch HOME and log
@@ -373,6 +375,29 @@ with tempfile.TemporaryDirectory() as tmp:
 with tempfile.TemporaryDirectory() as tmp:
     err = bootstrap_beside(pathlib.Path(tmp), {})
     check("the project's own units are not another project", "WARNING" not in err, err)
+
+print("kb_scope")
+check("the project's own name by default", default_of("kb_scope", dict(project_name="acme-odoo-20")) == "acme-odoo-20")
+for value, refused in (("acme-odoo-16", False), ("acme_16", False), ("", True), ("acme odoo", True),
+                       ("global", True), ("personal", True), ("all", True)):
+    said = validator_of("kb_scope", dict(kb_scope=value))
+    check(f"{value!r} {'is refused' if refused else 'passes'}", bool(said) == refused, said)
+check("the identity record is the scope's",
+      default_of("identity_slug", dict(project_name="acme-odoo-20", kb_scope="acme-odoo-16")) == "user_identity_acme_odoo_16")
+shared = dict(project_name="acme-odoo-20", kb_scope="acme-odoo-16", odoo_version="20.0", odoo_major="20",
+              session_port_base=3200, seed_dump_dir="backup")
+for path in ("template/CLAUDE.md.jinja", "template/README.md.jinja"):
+    text = ENV.get_template(path).render(**answers(**shared))
+    check(f"{path}: the shared scope, never the project's own name as one",
+          "acme-odoo-16" in text and "--scope acme-odoo-20" not in text and "scope `acme-odoo-20`" not in text,
+          [line for line in text.splitlines() if "scope" in line and "acme" in line][:4])
+claude = ENV.get_template("template/CLAUDE.md.jinja").render(**answers(**shared))
+check("CLAUDE.md: every kb command of the memory section in the shared scope",
+      claude.count("--scope acme-odoo-16") >= 9 and "one more directory of it" in claude, claude.count("--scope acme-odoo-16"))
+own = ENV.get_template("template/CLAUDE.md.jinja").render(**answers(project_name="acme-odoo-20", odoo_version="20.0",
+                                                                     odoo_major="20", kb_scope="acme-odoo-20"))
+check("CLAUDE.md: a project in its own scope reads as before", "--scope acme-odoo-20" in own
+      and "one more directory" not in own)
 
 print("wt-seed-dump.sh")
 with tempfile.TemporaryDirectory() as tmp:

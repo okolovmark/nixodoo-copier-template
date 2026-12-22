@@ -2,8 +2,9 @@
 """Decision records in production Odoo, read through kb (ADR 0006), and the kb setup behind them.
 
 - kb-setup: `kb scope add`, then `kb scope glossary <scope>`, then `kb status`; never `kb scope adr`,
-  Odoo issues the keys; a kb without `kb scope glossary` gets one line and the setup goes on. Run
-  on a stub kb.
+  Odoo issues the keys; a kb without `kb scope glossary` gets one line and the setup goes on. A
+  project sharing another's kb scope (kb_scope) adds its checkout to that scope, after checking
+  that kb can hold a second directory and that the checkout is in no other scope. Run on a stub kb.
 - domain-modeling: a record is a project.decision.record in production Odoo, read through kb, with
   the project roles that may accept one; the glossary is read through kb with its _Areas_.
 - every skill and agent that reads decision records names kb adr check and says an unreadable copy
@@ -42,6 +43,7 @@ def check(what, cond, detail=""):
 def render(path, **answers):
     base = dict(project_name="acme-odoo-16", project_dir_var="ACME_DIR", odoo_channel="Odoo connector", odoo_mcp="")
     base.update(answers)
+    base.setdefault("kb_scope", base["project_name"])
     return ENV.get_template(path).render(**base)
 
 
@@ -85,6 +87,56 @@ with tempfile.TemporaryDirectory() as tmp:
         said = "kb-setup: this kb cannot read the glossary yet: nix run .#kb-setup -- --upgrade"
         check(f"{label}: the glossary upgrade line {'printed' if old else 'absent'}",
               (said in proc.stdout) == old, proc.stdout)
+
+print("kb-setup: a kb scope shared with the project this one replaces")
+SHARED_STUB = """#!/usr/bin/env bash
+echo "$*" >> "$KB_LOG"
+case "$*" in
+  "scope add --help") echo "Usage: kb scope add [OPTIONS] NAME [PATH]"; [ -n "$KB_OLD" ] || echo "  --primary  Make PATH primary" ;;
+  "scope which "*) if [ -n "$KB_WHICH" ]; then echo "$KB_WHICH"; else exit 3; fi ;;
+esac
+exit 0
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    for name, body in (("kb", SHARED_STUB), ("kb-setup", "#!/usr/bin/env bash\nexit 0\n")):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    project = tmp / "acme-odoo-20"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (project / ".copier-answers.yml").write_text("project_name: acme-odoo-20\n")   # the checkout guard
+    script = tmp / "kb-setup.sh"
+    script.write_text(render(KB_SETUP, project_name="acme-odoo-20", kb_scope="acme-odoo-16"))
+    check("shared: bash -n", subprocess.run(["bash", "-n", str(script)]).returncode == 0)
+    check("shared: the default render keeps its one scope add, no check",
+          "scope which" not in render(KB_SETUP) and "--primary" not in render(KB_SETUP))
+
+    def setup(**extra):
+        log = tmp / "log"
+        log.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", KB_LOG=str(log), HOME=str(tmp), **extra)
+        proc = subprocess.run(["bash", str(script)], cwd=project, env=env, capture_output=True, text=True)
+        return proc, (log.read_text().splitlines() if log.exists() else [])
+
+    for which in ("", "acme-odoo-16"):
+        proc, calls = setup(KB_WHICH=which)
+        adds = [c for c in calls if c.startswith("scope add ") and not c.endswith("--help")]
+        check(f"shared, checkout {'new' if not which else 'there already'}: one scope add into the shared scope,"
+              " no --primary or --force", proc.returncode == 0 and adds == [f"scope add acme-odoo-16 {project}"],
+              (proc.stderr, calls))
+        check(f"shared, checkout {'new' if not which else 'there already'}: its glossary, then status",
+              "scope glossary acme-odoo-16" in calls and calls[-1] == "status", calls)
+    proc, calls = setup(KB_OLD="1")
+    check("shared, kb without several directories: stops before any scope add, naming --upgrade",
+          proc.returncode == 1 and "nix run .#kb-setup -- --upgrade" in proc.stderr
+          and not [c for c in calls if c.startswith("scope add ") and not c.endswith("--help")], (proc.stderr, calls))
+    proc, calls = setup(KB_WHICH="acme-odoo-20")
+    check("shared, checkout in its own scope from before: not moved, the way to move it said",
+          proc.returncode == 1 and f"kb scope remove acme-odoo-20 {project}" in proc.stderr
+          and not [c for c in calls if c.startswith("scope add ") and not c.endswith("--help")], (proc.stderr, calls))
 
 print("domain-modeling")
 for server in ("", "shop-odoo"):

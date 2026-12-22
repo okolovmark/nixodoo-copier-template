@@ -26,7 +26,7 @@ import jinja2
 SCRIPTS = pathlib.Path("template/nix/scripts")
 OURS, THEIRS = "kaertech-odoo-16", "ariel-odoo-20"
 ANSWERS = dict(
-    project_name=OURS, odoo_version="16.0", odoo_major="16", python_version="3.10", postgres_port="16432",
+    project_name=OURS, kb_scope=OURS, odoo_version="16.0", odoo_major="16", python_version="3.10", postgres_port="16432",
     db_user="odoo", db_password="odoo", db_name="develop", odoo_http_port="1669", odoo_gevent_port="1672",
     nginx_port="16069", project_dir_var="ODOO16_PROJECT_DIR", service_suffix="", nix_profile_rel=".nix-profile",
     nix_profile_flag="", queue_job_channels="root:1",

@@ -1,7 +1,13 @@
 # shellcheck shell=bash
 # kb for this project: install kb into your user profile when it is missing, connect it to
 # the team's kb server (kb-setup) and register this checkout as the kb scope
+{% if kb_scope == project_name %}
 # "{{ project_name }}", so records made here land in it and .kb/tags.toml is read.
+{% else %}
+# "{{ kb_scope }}" (kb_scope), the scope this project shares with the project it replaces: one more
+# directory of it, so records made here land in it. Its primary directory, where kb reads its
+# .kb/tags.toml and its git source, stays the other project's checkout where that is registered.
+{% endif %}
 # kb is user-level: one binary and one database on the team server for every project, and
 # this script only makes sure of them. Safe to re-run.
 #
@@ -11,7 +17,7 @@
 set -euo pipefail
 
 FLAKE="github:okolovmark/kb"
-SCOPE="{{ project_name }}"
+SCOPE="{{ kb_scope }}"
 UPGRADE=0
 # kb-setup's own options: the server, your handle, its CA (from the server's admin)
 SETUP_ARGS=()
@@ -59,9 +65,25 @@ echo "kb: $(readlink -f "$KB")"
 
 # the first run needs the server and your handle: kb-setup says so itself
 "$SETUP" "${SETUP_ARGS[@]}"
+{% if kb_scope != project_name %}
+# One more directory of a scope that exists, or a new scope: kb 1.1.0 and later. An older kb
+# refuses a second directory, and cannot read a config that holds one.
+if ! "$KB" scope add --help 2>/dev/null | grep -q -- '--primary'; then
+    echo "kb-setup: this kb cannot add a directory to the scope $SCOPE, which this project shares: nix run .#kb-setup -- --upgrade" >&2
+    exit 1
+fi
+# A checkout registered in another scope (its own name, by a kb-setup from before kb_scope) is
+# never moved by kb: its records stay there. Taking it out is the developer's call.
+CURRENT="$("$KB" scope which "$ROOT" 2>/dev/null || true)"
+if [ -n "$CURRENT" ] && [ "$CURRENT" != "$SCOPE" ]; then
+    echo "kb-setup: this checkout is a directory of the kb scope $CURRENT, and this project works in $SCOPE." >&2
+    echo "  Records made here so far stay in $CURRENT. To move the checkout: kb scope remove $CURRENT $ROOT, then nix run .#kb-setup" >&2
+    exit 1
+fi
+{% endif %}
 "$KB" scope add "$SCOPE" "$ROOT"
 # The glossary, CONTEXT.md on the default branch, one kb record per term (kb sync git): the
-# git source [sources.git.{{ project_name }}] reads it. A kb without `kb scope glossary` predates it.
+# git source [sources.git.{{ kb_scope }}] reads it. A kb without `kb scope glossary` predates it.
 if "$KB" scope glossary --help >/dev/null 2>&1; then
     "$KB" scope glossary "$SCOPE"
 else
