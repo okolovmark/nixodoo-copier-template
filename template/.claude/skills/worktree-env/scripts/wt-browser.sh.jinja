@@ -12,6 +12,9 @@
 #     that is open already is kept (playwright-cli would restart it, and the login is in
 #     its in-memory profile) and only taken to the URL given;
 #   - open, goto, tab-new: a URL starting with / is one on this env;
+#   - close with --as <label>: ends <slug>-<label> and every session labelled under it
+#     (<slug>-<label>-*), so `--as judge close` ends the judge's sessions in one call and leaves
+#     the env's others open; a headless Chrome left open holds the user's inotify instances;
 #   - a URL argument on another host is refused (exit 2): the env is
 #     http://<DB>.<WT_HOST_SUFFIX>:<PORT>, one extra label after the DB allowed
 #     (http://<DB>.<label>.<WT_HOST_SUFFIX>:<PORT>, worktree-env skill), and Mailpit is
@@ -42,7 +45,8 @@
 # own tests record without it (WT_DEMO_NO_VOICE=1): a demo is never silent. It prints VIDEO /
 # FRAME / DURATION / SIZE, and SHEET, nine frames across the video in one image
 # (<KEY>_demo.png), and a NOTE past 300 s, the 5-minute guideline. A take whose check failed, or that broke
-# off, is kept as <KEY>_demo.failed.mp4 (FAILED_VIDEO). --append adds the recording to the end
+# off, is kept as <KEY>_demo.failed.mp4 (FAILED_VIDEO). A browser session the take opened is closed
+# with it, one that was open stays. --append adds the recording to the end
 # of the <KEY>_demo.mp4 already there, the program and the checks carried on
 # (<KEY>_demo.state.json).
 #
@@ -201,6 +205,21 @@ sys.exit(0 if any(b.get("name") == sys.argv[1] and b.get("status") == "open" for
 ' "$SESSION"
 }
 
+# The open sessions of this workspace named $1 or labelled under it ($1-*), one a line.
+open_sessions_under() {
+    "$PW_CLI" --json list 2>/dev/null | python3 -c '
+import json, sys
+try:
+    browsers = json.load(sys.stdin).get("browsers", [])
+except ValueError:
+    sys.exit(0)
+for b in browsers:
+    name = b.get("name", "")
+    if b.get("status") == "open" and (name == sys.argv[1] or name.startswith(sys.argv[1] + "-")):
+        print(name)
+' "$1"
+}
+
 case "$COMMAND" in
     open|goto|tab-new)
         HAS_URL=""
@@ -239,6 +258,17 @@ case "$COMMAND" in
         # A browser that is up failed on the page (the env's Odoo is down, say): not the tool.
         ! session_open || exit "$RC"
         unavailable "the browser did not start (playwright-cli open exited $RC, its output is above): a Chrome newer than the pinned playwright-core drives is the usual cause" ;;
+    close)
+        # A label closes its family: --as judge ends judge and judge-<role>, the judge's own
+        # sessions, and leaves the developer's open. Without a label, this session alone.
+        [ -n "$LABEL" ] || exec "$PW_CLI" -s="$SESSION" "$@"
+        RC=0 CLOSED=""
+        while IFS= read -r name; do
+            "$PW_CLI" -s="$name" close || RC=$?
+            CLOSED="$CLOSED $name"
+        done < <(open_sessions_under "$SESSION")
+        [ -n "$CLOSED" ] || echo "STATUS: no session $SESSION or $SESSION-* is open"
+        exit "$RC" ;;
     record) ;;
     *)  exec "$PW_CLI" -s="$SESSION" "$@" ;;
 esac
@@ -311,9 +341,13 @@ if [ -n "$(spec mailbox)" ] || awk '!/^[[:space:]]*\/\// && /demo\.mailbox\(/ { 
         || unavailable "Mailpit does not answer at $WT_MAILPIT_URL (systemctl --user status mailpit.service; it comes with the session browser: $(browser_install))"
 fi
 
-# The voice service goes with the take.
-VOICE_PID=""
-cleanup() { [ -z "$VOICE_PID" ] || kill "$VOICE_PID" 2>/dev/null || true; }
+# The voice service goes with the take, and so does a host session the take opened: a headless
+# Chrome left open holds the user's inotify instances, which the env's own Odoo needs to start.
+VOICE_PID="" HOST_OPENED=""
+cleanup() {
+    [ -z "$VOICE_PID" ] || kill "$VOICE_PID" 2>/dev/null || true
+    [ -z "$HOST_OPENED" ] || "$PW_CLI" -s="$SESSION" close >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 # The voice: Kokoro through sherpa-onnx, the template's session-browser-voice package, built the
@@ -341,8 +375,11 @@ if [ -n "$VOICE" ]; then
 fi
 
 # The host session: the scenario runs in it, each pane in a context of its own.
-session_open || "$PW_CLI" -s="$SESSION" open --browser=chrome --config="$CONFIG" "$URL/web/login" >/dev/null \
-    || unavailable "the browser did not start (playwright-cli open): a Chrome newer than the pinned playwright-core drives is the usual cause"
+if ! session_open; then
+    HOST_OPENED=1
+    "$PW_CLI" -s="$SESSION" open --browser=chrome --config="$CONFIG" "$URL/web/login" >/dev/null \
+        || unavailable "the browser did not start (playwright-cli open): a Chrome newer than the pinned playwright-core drives is the usual cause"
+fi
 
 # The cast, made or brought up to date in the session DB as the superuser (wt-demo.py cast),
 # each member with a password of this take. The session's earlier mail to the cast goes: the

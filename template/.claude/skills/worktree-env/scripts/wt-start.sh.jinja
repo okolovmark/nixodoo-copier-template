@@ -101,6 +101,10 @@ OFF_PIN_EOF
     fi
 fi
 
+# The env's service runs Odoo's file watcher, which takes one of the user's inotify instances.
+{% from "includes/inotify-check.sh.jinja" import inotify_check with context %}
+{{ inotify_check() }}
+
 # 2 (stale): a wt-stop removed the env while this waited; it is made again.
 LOCK_RC=2
 while [ "$LOCK_RC" -eq 2 ]; do
@@ -179,6 +183,9 @@ is_loopback "$WT_HTTP_INTERFACE" || ADMIN_PASSWD="$(head -c 24 /dev/urandom | ba
 
 # It carries both passwords: written 0600 (mktemp) beside the conf and moved over it whole, so
 # no reader meets it half-written and a failed write leaves the previous one (list_db line included).
+# db_maxconn: the cluster is shared by every env, each Odoo keeps the connections its pool opened,
+# and its test runs and shells read this conf too; Odoo's own 64 a process ran the cluster out of
+# connections with a few envs up.
 CONF_TMP="$(mktemp "$CONF.XXXXXX")"
 trap 'rm -f "$CONF_TMP"' EXIT
 cat > "$CONF_TMP" <<EOF
@@ -187,6 +194,7 @@ admin_passwd = $ADMIN_PASSWD
 data_dir = $DATA_DIR
 logfile = $ENV_DIR/odoo.log
 db_host = $WT_DB_HOST
+db_maxconn = 32
 db_name = $DB
 db_password = $WT_DB_PASSWORD
 db_port = $WT_DB_PORT

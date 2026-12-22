@@ -26,6 +26,7 @@ SRC = pathlib.Path("template/nix/scripts/setup-postgres.sh.jinja")
 ANSWERS = dict(project_name="ci-postgres", postgres_port="5432", db_user="odoo", db_password="odoo", db_name="odoo",
                service_suffix="", nix_profile_rel=".nix-profile")
 INCLUDE = "include_if_exists = 'logging.conf'"
+CONNECTIONS = "include_if_exists = 'connections.conf'"
 # What a cluster made before this change carries at the end of postgresql.conf.
 OLD_BLOCK = """\
 log_destination = 'stderr'
@@ -40,7 +41,7 @@ log_truncate_on_rotation = on
 STUBS = {
     "initdb": 'mkdir -p "$PGDATA" && echo "# initdb" > "$PGDATA/postgresql.conf"',
     "pg_ctl": 'echo "pg_ctl $*" >> "$STUB_LOG"; [ "$1" = status ] && exit "${STUB_PG_STATUS:-3}"; exit 0',
-    "psql": 'echo "psql $*" >> "$STUB_LOG"',
+    "psql": 'echo "psql $*" >> "$STUB_LOG"; [ -z "${STUB_PSQL_OUT:-}" ] || echo "$STUB_PSQL_OUT"',
     "systemctl": 'echo "systemctl $*" >> "$STUB_LOG"',
 }
 CASES = []
@@ -99,7 +100,8 @@ def a_new_cluster_logs_through_logging_conf_and_gets_the_cap_timer():
         run(root)
         pgdata = root / "project/.postgres"
         conf = (pgdata / "postgresql.conf").read_text()
-        assert conf.splitlines()[-1] == INCLUDE and "log_statement" not in conf, conf
+        assert conf.splitlines()[-2:] == [INCLUDE, CONNECTIONS] and "log_statement" not in conf, conf
+        assert (pgdata / "connections.conf").read_text().splitlines()[-1] == "max_connections = 300"
         logging = (pgdata / "logging.conf").read_text()
         for line in ("log_filename = 'postgresql.log'", "log_statement = 'all'", "log_rotation_size = 0"):
             assert line in logging.splitlines(), logging
@@ -118,7 +120,9 @@ def an_old_cluster_gets_the_include_once_after_its_own_logging_lines():
         run(root)
         run(root)
         lines = (pgdata / "postgresql.conf").read_text().splitlines()
-        assert lines.count(INCLUDE) == 1 and lines[-1] == INCLUDE, lines
+        assert lines.count(INCLUDE) == 1 and lines.count(CONNECTIONS) == 1, lines
+        assert lines[-2:] == [INCLUDE, CONNECTIONS], lines
+        assert (pgdata / "connections.conf").read_text().splitlines()[-1] == "max_connections = 300"
         assert not any(c.startswith("pg_ctl reload") for c in calls(root)), calls(root)
         assert not any(c.startswith(("psql", "pg_ctl start")) for c in calls(root)), calls(root)
 
@@ -132,6 +136,26 @@ def a_running_old_cluster_is_reloaded():
         (pgdata / "postgresql.conf").write_text(OLD_BLOCK)
         out = run(root, STUB_PG_STATUS="0")
         assert "pg_ctl reload" in calls(root) and "Reloaded" in out, (calls(root), out)
+
+
+@case
+def a_running_cluster_on_another_max_connections_is_told_to_restart():
+    # max_connections takes a restart, which would drop every session env's connections mid-restore
+    with scratch() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "project/.postgres").mkdir(parents=True)
+        (root / "project/.postgres/postgresql.conf").write_text("max_connections = 100\n")
+        for shown, says in (("100", "max_connections is 100 in the running cluster and 300 once it restarts"),
+                            ("", "max_connections is unknown in the running cluster"), ("300", None)):
+            out = run(root, STUB_PG_STATUS="0", STUB_PSQL_OUT=shown)
+            assert "psql -X -d postgres -Atc SHOW max_connections" in calls(root), calls(root)
+            if says is None:
+                assert "max_connections" not in out, out
+            else:
+                assert says in out and "systemctl --user restart postgres.service" in out, out
+            assert not any(c.startswith(("systemctl --user restart", "pg_ctl restart", "pg_ctl stop")) for c in calls(root))
+        # a cluster that is not running reads the file when it starts: nothing to say
+        assert "max_connections" not in run(root, STUB_PSQL_OUT="100")
 
 
 @case
@@ -151,7 +175,7 @@ def the_cap_empties_a_log_past_1g_and_leaves_a_smaller_one():
 
 
 @case
-def live_an_old_clusters_settings_lose_to_logging_conf():
+def live_an_old_clusters_settings_lose_to_logging_conf_and_connections_conf():
     if not shutil.which("initdb"):
         print("    skipped: initdb not on PATH")
         return
@@ -169,11 +193,11 @@ def live_an_old_clusters_settings_lose_to_logging_conf():
             shown = subprocess.run(
                 ["psql", "-h", str(pgdata), "-d", "postgres", "-At", "-c",
                  "select string_agg(setting, ',' order by name) from pg_settings where name in "
-                 "('log_filename', 'log_rotation_size', 'log_statement')"],
+                 "('log_filename', 'log_rotation_size', 'log_statement', 'max_connections')"],
                 check=True, capture_output=True, text=True, timeout=30).stdout.strip()
         finally:
             subprocess.run([*ctl, "-m", "fast", "stop"], capture_output=True, timeout=60)
-        assert shown == "postgresql.log,0,all", shown
+        assert shown == "postgresql.log,0,all,300", shown
 
 
 if __name__ == "__main__":

@@ -44,13 +44,33 @@ EOF
     mkdir -p "$PGDATA/log"
 }
 
+# Connection settings the same way. Every worktree env is an Odoo with a pool of its own (its
+# conf's db_maxconn), and its test runs and shells are more, all on this one cluster: the
+# default 100 refused clients with a few envs up. A running cluster takes max_connections only
+# on a restart.
+MAX_CONNECTIONS=300
+write_connections_conf() {
+    cat > "$PGDATA/connections.conf" << EOF
+# Written by setup-postgres on every run: edits here are overwritten.
+max_connections = $MAX_CONNECTIONS
+EOF
+    grep -qxF "include_if_exists = 'connections.conf'" "$PGDATA/postgresql.conf" \
+        || echo "include_if_exists = 'connections.conf'" >> "$PGDATA/postgresql.conf"
+}
+
 # Setup PostgreSQL
 if [ -d "$PGDATA" ]; then
     write_logging_conf
-    # A running cluster takes the logging settings on a reload.
+    write_connections_conf
+    # A running cluster takes the logging settings on a reload, max_connections on a restart.
     if pg_ctl status > /dev/null 2>&1; then
         pg_ctl reload > /dev/null
         echo "Reloaded the running cluster's logging settings"
+        RUNNING_MAX="$(psql -X -d postgres -Atc 'SHOW max_connections' 2>/dev/null || true)"
+        if [ "$RUNNING_MAX" != "$MAX_CONNECTIONS" ]; then
+            echo "max_connections is ${RUNNING_MAX:-unknown} in the running cluster and $MAX_CONNECTIONS once it restarts:" \
+                "systemctl --user restart postgres{{ dev_service_suffix }}.service while no restore runs (the session envs' Odoo reconnect)"
+        fi
     fi
 else
     echo "Initializing PostgreSQL database in $PGDATA"
@@ -60,6 +80,7 @@ unix_socket_directories = '$PGHOST'
 listen_addresses = 'localhost'
 EOF
     write_logging_conf
+    write_connections_conf
 
     # initdb creates exactly one role, named after the OS user. Everything in
     # this project connects as $PGUSER instead, so the cluster that owns the

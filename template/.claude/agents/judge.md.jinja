@@ -117,6 +117,11 @@ scenario you could not run is copied like a failed one, as a visible case "from 
 state `not_run` and what is missing, and its id goes into `blocking:` as `not run <id>`. Waiting and
 Disputed never block.
 
+Before that line, close your browser sessions:
+`bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh" <slug> --as judge close`
+ends `judge` and every `judge-<role>` in one call. A headless Chrome left open holds the user's
+inotify instances, and the env's own Odoo then cannot start.
+
 The last line of your answer, alone:
 
 ```

@@ -1,0 +1,30 @@
+{#
+The inotify instance check of setup-dev and worktree-env's wt-start. Each Odoo run with the reload
+dev mode holds one of the user's inotify instances (fs.inotify.max_user_instances), as do desktop
+apps, editors, every Claude Code session and every headless browser. An Odoo that finds none left
+does not start ("inotify instance limit reached"), the env's own service included. A stock
+Ubuntu's 128 runs out with a few sessions and browsers up. The limit is the machine's: the check
+prints the command that raises it for good, and never runs sudo itself.
+
+Outside template/, so copier renders it only where a script imports it, inline:
+
+    {% from "includes/inotify-check.sh.jinja" import inotify_check with context %}
+    {{ inotify_check() }}
+
+say_ok: also say so when the limit is enough (setup-dev's step). INOTIFY_LIMIT_FILE names another
+file to read the limit from, for tests.
+#}
+{% macro inotify_check(say_ok=False) -%}
+# fs.inotify.max_user_instances: every Odoo with the reload watcher, desktop app, editor, Claude
+# Code session and headless browser holds instances of it, and an Odoo that finds none left does
+# not start. The limit is the machine's; the command below raises it for good.
+INOTIFY_LIMIT="$(cat "${INOTIFY_LIMIT_FILE:-/proc/sys/fs/inotify/max_user_instances}" 2>/dev/null || true)"
+if [[ "$INOTIFY_LIMIT" =~ ^[0-9]+$ ]] && [ "$INOTIFY_LIMIT" -lt 1024 ]; then
+    echo "WARNING: fs.inotify.max_user_instances is $INOTIFY_LIMIT. Odoo's file watcher, desktop apps, Claude Code sessions and headless browsers share it, and an Odoo that finds none left does not start. Raise it once on this machine:" >&2
+    echo "  echo 'fs.inotify.max_user_instances = 1024' | sudo tee /etc/sysctl.d/60-inotify-instances.conf && sudo sysctl -p /etc/sysctl.d/60-inotify-instances.conf" >&2
+{% if say_ok %}
+else
+    echo "fs.inotify.max_user_instances is ${INOTIFY_LIMIT:-unknown}"
+{% endif %}
+fi
+{%- endmacro %}
