@@ -53,7 +53,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   state rule confirmed by the requester as a table with real examples, the case
   against, an appetite agreed before options are drawn — and
   **domain-modeling**: a `CONTEXT.md` glossary of canonical terms mapped to Odoo
-  models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
+  models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve, the accountant's decisions included (titled `Accounting: ...`); the records live
   in production Odoo (`project.decision.record`, keys `<project key>-ADR-<n>`) and agents read
   them through kb; see [ADR 0004](adr/0004-decision-records-live-where-the-project-chooses-and-agents-read-them-through-kb.md)
   and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`judge`/`scenario-writer`/`documenter` agents,

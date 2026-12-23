@@ -1,6 +1,6 @@
 ---
 name: domain-modeling
-description: "Maintain the project domain model: CONTEXT.md glossary (canonical business terms mapped to Odoo models) and the decision records in production Odoo (project.decision.record). Use when pinning down terminology, recording a hard-to-reverse decision, or when the grill/pipeline skills resolve terms or decisions."
+description: "Maintain the project domain model: CONTEXT.md glossary (canonical business terms mapped to Odoo models) and the decision records in production Odoo (project.decision.record). Use when pinning down terminology, recording a hard-to-reverse decision or an answer of the company's accountant, or when the grill/pipeline skills resolve terms or decisions."
 ---
 
 # Domain Modeling
@@ -75,5 +75,11 @@ Write it in production Odoo, over the {{ odoo_channel }} with the quiet context 
 3. **A real trade-off** — genuine alternatives existed; one won for specific reasons
 
 Qualifies: architectural shape, integration patterns between modules/companies, technology choices with lock-in, boundary and scope no-s, deliberate deviations from the obvious Odoo path, constraints invisible in the code, rejections that would otherwise be re-proposed in six months.
+
+**An accountant's decision always gets a record**, without the three-part test: freight in the product cost or an expense, a cost method, the amount from which equipment is an asset, the date that gives the exchange rate, who may correct a closed period. The answer cannot be read from the code, and the next task asks again.
+
+- Title `Accounting: <the decision>`, so a search for `accounting` finds it.
+- The body names the company it holds for, who decided and when, the accounts, and the start date.
+- Only a decision is Accepted. What the system does today and nobody confirmed is a question for the accountant, not a record.
 
 Division of labor: `readme/*.puml` diagrams state what the system IS (pure facts, no decision history); decision records are where the WHY lives.
