@@ -1,0 +1,118 @@
+# Step 2b — Exclusive locks: stop the service first
+
+Use this instead of Step 2 whenever Step 1's exclusive-lock check says
+`STEP_2B=yes`: a migration's `DROP TABLE` / `DROP COLUMN` / `ALTER TABLE` /
+`TRUNCATE` / `LOCK TABLE`, the column of a removed field, or the NOT NULL
+churn of a module that extends a widely inherited model. A core re-pin runs
+its own variant of it (A core re-pin, below).
+
+**Why.** Those statements need an AccessExclusiveLock while a live worker holds
+an AccessShareLock on a related relation, and Postgres resolves it by killing
+the migration with `DeadlockDetected`, or the statement waits out the lock
+timeout and fails. Odoo commits **per module**, so the failure does not roll
+the deploy back to the start: the earlier modules stay
+migrated while the running service keeps the OLD registry in memory — a table
+already dropped under a service that still has the model, so the next write to
+it raises. There is no "retry and hope"; a busy service will collide again.
+
+The service is down for the whole update (minutes, not seconds){% if status_mcp == 'teams' %}, so say so in
+the Step-4 START message{% endif %}. Three **separate** SSH calls, and the update runs
+detached — a dropped SSH connection must never leave prod stopped:
+
+```bash
+# the pull first, service still up. On a re-pin (Step 1) also fast-forward this
+# project's checkout and re-link: the re-link checks each pinned repo out at its
+# new revision. A module added or removed needs the re-link too. Drop the lines
+# a deploy does not need.
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'set -euo pipefail
+export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"
+cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }} && git pull origin {{ odoo_version }}
+git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>   # re-pin only
+cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}             # re-pin, or a module added/removed
+git -C {{ prod_remote_project_dir }}/<checkout> rev-parse HEAD              # re-pin: each moved pin (Step 1, the pin check)'
+
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> stopped
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user stop odoo{{ service_suffix }}.service'
+
+# -i <new modules> and -u <modules> in one run; drop the flag a deploy has no modules for
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; rm -f /tmp/deploy-pr<PR>.log; setsid nohup bash -c "python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} -i <new modules> -u <modules> --stop-after-init --dev=xml --logfile=/tmp/deploy-pr<PR>.log; echo RETRY_EXIT=\$? >> /tmp/deploy-pr<PR>.log" > /dev/null 2>&1 < /dev/null & echo LAUNCHED'
+
+# poll until the marker lands, then read the result
+until ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'grep -q "RETRY_EXIT=" /tmp/deploy-pr<PR>.log 2>/dev/null'; do sleep 20; done
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'grep -aE "RETRY_EXIT=|Modules loaded" /tmp/deploy-pr<PR>.log; grep -acE " (ERROR|CRITICAL) " /tmp/deploy-pr<PR>.log'
+
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'systemctl --user start odoo{{ service_suffix }}.service'
+bash "${{ project_dir_var }}/.claude/skills/deploy/scripts/prod-deploy-lock.sh" prod phase <PR> up
+```
+
+The two `phase` calls stamp the lock (`stopped` with its eta before the stop,
+`up` after the start) and record the downtime for the next eta. `phase … up`
+first waits for Odoo to serve `/web/login`, as Step 2 does; no answer within
+180 s → `ODOO_NOT_ANSWERING`, exit 6, nothing stamped: a failed deploy (Step 7).
+A failed update keeps `stopped` until Step 7 marks the lock failed.
+
+`RETRY_EXIT=0` + `Modules loaded.` is the success pair. **Non-zero → prod is
+down and half-migrated**: do not start the service on old code, fix forward or
+restore, tell the user immediately, and mark the lock failed (Step 7) so nobody
+deploys on top of it.
+
+The pin check of the first call: each moved pin's commit must start with its
+new `revision:`. One that does not → stop there, before the `stopped` stamp:
+a failed deploy (Step 7: the ❌ message, the lock marked failed, STOP). The
+service still serves the old code, but the pull and the re-link have run; the
+report names the cause Step 1's pin check gives.
+
+Odoo drops a removed model's table only while the model is still in the
+registry, so a retirement PR must drop it in its own migration — expect these
+statements whenever a model or field goes away.
+
+## A core re-pin
+
+A `repos.yaml` move of the Odoo core (Step 1) runs the sequence above with the
+service stopped for longer, and with a dump before anything changes. In order:
+
+1. **Service still up.** The first call without its re-link and pin check
+   (the core checkout must not move under the running service), plus a fetch
+   of the new core commit so the later checkout downloads nothing:
+   `git -C {{ prod_remote_project_dir }}/src/odoo fetch --depth 1 origin <new revision>`.
+2. **Stop.** The `phase <PR> stopped` stamp and the stop, as above.
+3. **Re-link and pin check, in the foreground.** The first call's re-link and
+   pin-check lines (with its `set -euo pipefail` and `PATH` lines) as a call of
+   their own, `ssh -A` like the others and never detached: the re-link fetches
+   the `addons.yaml` pins over SSH on your forwarded key, which a detached run
+   has lost once the call returns. The pin check reads `./src/odoo` and every
+   other moved pin. The re-link checks the core out first, then empties the
+   symlink folder `{{ prod_remote_project_dir }}/.local/share/Odoo/addons/{{ odoo_version }}`
+   and links every pinned repo into it again. A re-link that fails, or a pin
+   off its revision, leaves the service stopped with that folder half-built
+   and the core perhaps on the new commit: run the re-link again until it
+   exits 0 with every pin right, and never start the service on a half-built
+   folder. If it cannot get there, tell the user at once, go to Step 7's
+   failure path, and leave the service stopped for whoever repairs it.
+4. **Dump and update — one detached run.** The update call above, its
+   `bash -c` command led by the dump, the dump's `&&` before the update, so a
+   failed dump updates nothing. The dump gets a name of its own per attempt: a
+   retry never meets the directory of an earlier one, and never writes over
+   what may be the only copy from before the update. Inside that call `$` is
+   escaped as its `\$?` is, and no single quote may appear:
+
+   ```sh
+   D=~/predeploy-pr<PR>-\$(date -u +%Y%m%dT%H%M%SZ).dump && echo DUMP=\$D >> /tmp/deploy-pr<PR>.log && pg_dump -Fd -j 4 -f \$D {{ prod_db_name }} >> /tmp/deploy-pr<PR>.log 2>&1 && python ... -u <the core's modules, or all> ...
+   ```
+
+   `pg_dump` connects as Odoo does: set `PGHOST`, `PGPORT`, `PGUSER`,
+   `PGPASSWORD` from `{{ prod_remote_odoo_conf }}`'s `db_host`, `db_port`,
+   `db_user`, `db_password` when it names them. The dump needs the free disk
+   of a copy of the database; its `DUMP=` line in the log names it. A non-zero
+   `RETRY_EXIT` with no update in the log stopped at the dump: the database is
+   untouched, the checkout and the symlink folder already hold the new pins;
+   fix what stopped the dump and run this call again, the service stopped
+   meanwhile.
+5. **Poll, read, start, `phase <PR> up`**, as above, and the deploy goes on
+   from Step 5's result rules, with the T+0 and T+60 checks of a high blast
+   radius. The dump stays on the box until the T+60 check passed; deleting it
+   is the user's call.
+
+The window is the re-link, the dump and an update of every module the core
+diff touches, `-u all` most often: say so in the plan{% if status_mcp == 'teams' %} and in the START message{% endif %}, with
+the last durations if the box has done one before.

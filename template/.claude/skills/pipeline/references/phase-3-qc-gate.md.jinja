@@ -1,0 +1,236 @@
+# Phase 3: QC Gate (review + validation, then the judge; loops back to dev)
+
+The quality gate. Three checks run here, in this order: the review, the validation and the judge's acceptance run. The judge goes last: it starts only on code that the review, the tests and the mutants no longer block. A blocking result of any of them sends the code back to `dev`, then the gate re-runs. This is the only quality gate — the code is reviewed here, before the PR, so there is no review agent after the PR; a reviewer's comment or a red check on the PR is a fix round of this gate (Phase 6, After the PR).
+
+Before each review, snapshot the tree it will see:
+`git -C <WT> add -A && git -C <WT> write-tree` → `<REVIEWED_TREE>`. The next round's delta is
+`git -C <WT> add -A && git -C <WT> diff --cached <REVIEWED_TREE>`.
+
+**Check 1 — code review.** Round 1 reviews the whole change. When it spans several modules or more
+than about 1,500 changed lines, split it by module over parallel `review` agents in ONE message,
+each with its own file list: small contexts cost less than one large one. Spawn the **`review`**
+subagent (local-diff mode):
+
+> <PROJECT_RULES_BLOB>
+>
+> Review ONLY these changed files (local diff, not a PR): <LIST OF CHANGED FILES>.
+> They live in the worktree `<WT>` — read them there and diff with
+> `git -C <WT> diff --merge-base origin/{{ odoo_version }}` (not the user's main checkout
+> `src/{{ custom_repo_name }}`).
+> Your goal here is COVERAGE: report every issue you find — including low-severity
+> ones and ones you are unsure about — each tagged with a severity (CRITICAL /
+> MAJOR / MINOR) and a confidence (high / medium / low). Cover TEST COVERAGE too:
+> flag missing tests for computed fields, constraints, state transitions, access
+> rights, error branches, and the regression case (old behavior still works).
+> Do not self-filter; this orchestrator is the ranking/filter stage.
+> For every new or changed test answer the three test-validity questions
+> (reaches the branch / fails on the pre-fix code / assertions can fail).
+> Behaviour this task changes on purpose: <ONE LINE EACH FROM THE ALIGNMENT
+> SUMMARY, or "none">. A weakened existing test outside that list is CRITICAL.
+> Every CRITICAL / MAJOR carries a failure scenario and one VERIFY line —
+> the verification pass runs on those lines.
+> Pick the MUTANTS for the mutation check (testing skill,
+> references/mutation.md): three to five on the changed logic, each with its
+> spec line from these test cases and summary lines, or none: <EACH TEST CASE:
+> ID, NAME, EXPECTED RESULT; THE ALIGNMENT SUMMARY'S RULES, ONE LINE EACH>.
+> review is read-only; your FILES_CHANGED will be "none (read-only)".
+> Return OPEN_THREADS for anything worth filing separately, and DECISIONS for
+> any judgment calls on severity.
+
+The `review` agent has `style` + `testing` preloaded. It is read-only.
+
+From round 2 the review gets the round delta, not the whole change again (round-delta mode):
+
+> <PROJECT_RULES_BLOB>
+>
+> Round-delta review in the worktree `<WT>`. The diff since the last review:
+> `git -C <WT> add -A && git -C <WT> diff --cached <REVIEWED_TREE>`. Re-check
+> these findings and say for each fixed / still open / regressed: <IDS + ONE
+> LINE EACH>. Report new issues in the delta with severity and confidence;
+> a test the reviewed tree had and the delta weakens is CRITICAL unless its
+> behaviour is on the round-1 list: <THAT LIST, or "none">.
+> Read unchanged code only where a changed line depends on it. Every CRITICAL /
+> MAJOR carries a failure scenario and one VERIFY line. MUTANTS: at most three
+> on logic the delta adds, or none. Closing block as usual.
+
+**Check 1b — verification pass (Critical / Major only).** For every line of the
+review's `VERIFY:` block spawn one **`verify`** subagent — all in ONE message so
+they run in parallel (cap 6: verify Criticals first, then Majors by the
+review's confidence, high first; carry the rest as PLAUSIBLE). Prompt = the VERIFY line verbatim (id, file:line, claim, failure
+scenario, decisive lines) + "the code is in the worktree `<WT>`". Read the
+first-line verdicts:
+
+- **REFUTED** → drop from the gate; list it in the gate report with the
+  refuting line, so the author sees why it is gone.
+- **PLAUSIBLE** → keep the severity, set confidence low, append the verifier's
+  precondition to the finding.
+- **CONFIRMED** → keep; the verifier's decisive lines go into the `dev` fix prompt.
+
+Minor findings and Nits are not verified. A `verify` agent is read-only and
+returns no closing block. The fix brief waits for every verdict.
+
+**Check 2 — validation.** Steps 0–5 run directly (NOT via subagent): they need this session's running Odoo and its browser; the judge is Check 3, after the gate decision. Everything here targets THIS session (`<CONF>` / `<DB>` / `<URL>`), never another session.
+
+0. Backend checks run against THIS session from its conf — `{{ dev_odoo_cmd }} shell -c <CONF> --no-http`
+{% if odoo_mcp_server %}
+   with the check on stdin, or `psql -d <DB>` for plain reads — never over the
+   `{{ odoo_mcp_server }}` MCP server, which is production.
+{% else %}
+   with the check on stdin, or `psql -d <DB>` for plain reads — never over the Odoo
+   connector, which is production.
+{% endif %}
+1. Refresh the env (picks up any module added during dev) and stop its Odoo:
+   ```bash
+   bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-start.sh" <slug>
+   systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service
+   ```
+   (only THIS session's Odoo stops; other sessions keep running)
+2. Update and run tests against this session:
+   ```bash
+   bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh" <slug> \
+       -u <MODULE_NAME> --test-enable --test-tags /<MODULE_NAME> \
+       > "${{ project_dir_var }}/.worktrees/_env/<slug>/test.log" 2>&1; \
+     grep -E "odoo\.tests\.result|ERROR|CRITICAL|FAIL" "${{ project_dir_var }}/.worktrees/_env/<slug>/test.log"
+   ```
+   On a failure, `grep -n -A40 -E "^(FAIL|ERROR):|Traceback"` the log; the whole log never
+   enters the context.
+   `wt-test.sh` runs on a free port, so a browser tab left on `<URL>` by step 5
+   of an earlier loop cannot send its requests into the tests' transaction; on
+   the IPv4 loopback HttpCase talks to (the session listens on `::1`); and with
+   a dbfilter naming `<DB>` (the session's `^%d$` maps `127.0.0.1` to no
+   database). Never call `odoo` on `<CONF>` for tests by hand (worktree-env
+   skill, "Running tests, reading a session, the env-repo worktree").
+   The leading `/` in `--test-tags /<MODULE_NAME>` is mandatory — a bare
+   name selects a (nonexistent) TAG, runs 0 tests and goes false-green.
+   Confirm the log reports a **non-zero test count** (`odoo.tests.result:
+   … of N tests`).
+   Run it in the **foreground**: the Bash call itself with `timeout` 600000, never
+   `run_in_background`. With the pipeline-gates mod a test run counts only when its result line is
+   in the Bash tool's own output, from a command that enables the tests or a wrapper that runs them;
+   a command that only reads a log (`cat`, `tail`, `grep`, …), a run in the background, read later
+   from its log or its notification, never counts, and `qc_verdict` `pass` is refused. A call that passes 10 minutes
+   is moved to the background at the limit and does not count either. So when the suite takes
+   longer: the gate gets a foreground run of the test classes the change touches
+   (`--test-tags /<MODULE_NAME>:<TestClass>,/<MODULE_NAME>:<OtherClass>`, without `-u` once the
+   module is updated), and the whole suite runs in the background for the record, its result in
+   the gate report. Two modules that pass 10 minutes together go one per call.
+3. Check for ERROR, CRITICAL, test failures, tracebacks.
+3b. **Mutation check**, Odoo still stopped, every review and verify agent done, no judge yet:
+   each line of the review's `MUTANTS:` block, one `mutate.py` call each in the foreground
+   (testing skill, [references/mutation.md](../../testing/references/mutation.md)):
+   ```bash
+   python3 "${{ project_dir_var }}/.claude/skills/testing/scripts/mutate.py" <slug> <file>:<line> '<from>' '<to>' \
+       --tests /<MODULE_NAME>:<TestClass> --id M<n>
+   ```
+   It puts each file back byte for byte, so the tree, the review and the green run of step 2
+   stay as they were; `git -C <WT> status --short` after the last call matches the one before
+   the first. From round 2: the survivors of the round before, plus the delta's mutants.
+   A STILLBORN or NO-TESTS mutant is replaced once (another operator, or `--update`). A
+   survivor does not stop steps 4 and 5: the gate decision takes it with the rest.
+   `MUTANTS: none (no logic change)` skips the step, named in the report.
+4. Start this session's Odoo: `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`,
+   also when step 2 or 3 failed and the gate loops back to `dev`
+5. **The changed screens open.** In the session's own browser (worktree-env skill, "The session
+   browser") every screen the change touches opens as the right role, with no error in the
+   browser console. No more than that: the UI scenarios are the judge's.
+   ```bash
+   B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
+   bash "$B" <slug> open     # then log in as a user of the role; admin only for an admin's screen
+   ```
+   → the menu or record of each changed view, wizard or report → `snapshot` shows it rendered →
+   `bash "$B" <slug> console error` lists no JS error.
+   - **Exit 5** (the tool cannot run here): do this step in the built-in browser on
+     `<URL>` and name the reason in the gate report. With the built-in browser's pane
+     hidden (`tabs_context`) the web client renders nothing: stop and report, never pass
+     the gate on a page that did not render.
+   - Never the Chrome extension for a session env.
+
+**Gate decision**, on Check 1 and steps 0–5, before any judge:
+
+- **BLOCKING** — any CONFIRMED or PLAUSIBLE CRITICAL review finding, any
+  CONFIRMED MAJOR (a PLAUSIBLE Major and a REFUTED finding never block), OR a
+  test/validation failure, OR a SURVIVED mutant whose spec states the behaviour it broke:
+  no judge yet. Report to the user, spawn a **fresh** `dev`
+  agent to fix (Agent economy). Its brief: `<PROJECT_RULES_BLOB>`,
+  the "work in `<WT>`" instruction, the verified findings with their decisive lines, after a
+  judge each failed case as it reported it (steps, expected, what it saw), each blocking
+  survivor (its line, the break, the spec line: the test asserts the spec, not the
+  mutated line's old behaviour),
+  the Check 1 list of behaviour changed on purpose (the only tests it may edit),
+  and `git -C <WT> diff --cached --stat <REVIEWED_TREE>` as what earlier rounds
+  changed. Append its returns to the running lists, post a `Bug Fix` internal note,
+  then **loop back and re-run this whole gate**.
+- **STOP after 3 fix rounds** that still leave it blocking (every `dev` round after a
+  review or a judge counts, whatever it fixes): report to the user what still blocks, what keeps
+  coming back, whether a judge has run at all, and the choice — narrow the design, split the
+  rest into a follow-up task, or more rounds. Recurring findings after three rounds point at the design,
+  not at the last fix.
+- **A survivor the spec is silent on** — before the fix brief, ask the user what must happen
+  in that case (one AskUserQuestion per survivor). The answer becomes a new test case, and the
+  survivor blocks as above. An equivalent mutant is named in the report with its reason and
+  never blocks.
+- **NON-BLOCKING** — only PLAUSIBLE MAJOR / MINOR / low-confidence review findings: report
+  them, add MINOR or low-confidence items to OPEN_THREADS instead of fixing them now
+  (the user decides on each in Phase 7). Proceed to the checklist, then the judge.
+
+**Pre-PR checklist, before the judge.** Once nothing blocks, walk the `pre-pr-checklist` skill
+over the full diff (`git -C <WT> diff --merge-base origin/{{ odoo_version }}`), the repo's reviewer standard; its commit-message and
+PR-description items wait for Phase 6, whose commit and PR body follow them. Fix one-line items by hand;
+a design call goes to the user. A fix is a code change: the round-delta review and a short
+foreground run of the classes it touches follow it before the judge, so the judge and the pass
+cover the code the PR carries and no fix after them voids them.
+
+**Check 3 — acceptance: the judge**, once nothing above blocks and the checklist is walked; no QC
+pass without it. A **`judge`** agent, which neither wrote nor steered the code, runs every test
+case of the run's tasks, their holdout scenarios and the library scenarios of the changed modules
+on this env, and records each result. This session marks no case: the pipeline-gates mod refuses
+it.
+
+- **Modules**: the top-level directories of the change that hold a `__manifest__.py`
+  (`git -C <WT> diff --name-only origin/{{ odoo_version }}` plus untracked files), or `none`.
+- **Spawn** it in the foreground with this prompt and nothing else (the mod refuses any other;
+  no finding, diff or hint goes to it):
+  ```
+  Judge the acceptance of a pipeline run.
+  slug: <slug>
+  url: <URL>
+  tasks: <TASK-KEYS, space-separated>
+  modules: <module names, space-separated, or none>
+  ```
+- **Every judge run is a full run**: after a fix round, once the checks no longer block, a fresh
+  judge runs everything again (a fix can break what passed). Nothing is sent into a judge.
+- **Read its last line**, `JUDGE: <p> passed · <f> failed · <r> not run · <w> waiting ·
+  <d> disputed · from holdout <h> · blocking: <none | ids>`: the mod takes the QC pass only
+  after a judge whose line ends `blocking: none`, since the last code change.
+- **Record the run** on production, right after it returns: `create` `project.judge.run`
+  `{"task_ids": [[6, 0, <task ids>]], "session_id": "<$CLAUDE_CODE_SESSION_ID>",
+  "is_round_first": <true for the first judge after a dev round>, "passed": <p>, "failed": <f>,
+  "not_run": <r>, "waiting": <w>, "disputed": <d>, "from_holdout": <h>, "tokens": <the agent's
+  total tokens>, "duration_seconds": <its duration>}` (`project_ai_driven` 16.0.2.34.0 or
+  later; skipped where the model is missing). The monthly acceptance metric reads these rows
+  ([acceptance-metric.md](acceptance-metric.md)).
+- **What blocks** (the judge applies it): a visible case Failed or Not run; a "from holdout"
+  case Failed, a failed scenario or a scenario Not run only while
+  `project_ai_driven.holdout_scenarios_block` is `True`. Before that (the shadow weeks) a failed
+  scenario comes back as advice, in full, as a visible case "from holdout": fix it within the
+  round budget if it is a real fault; the gate does not wait for it. Waiting and Disputed
+  never block.
+- **Not run** (the judge could not do a step as written: no browser, data it cannot make)
+  blocks the pass without a dev round: stop and tell the user what the judge lacked.
+- **A dispute**: a failed case that contradicts the confirmed Alignment Summary or a live
+  decision record may be disputed once, as a `Dispute` internal note on its task quoting the
+  case id and the decision line with its source; the next judge, a fresh one, rules on it by
+  the same precedence. No other appeal, and no human arbiter.
+- **A requirement that changed mid-run** (a child question answered, Sessions: mother and
+  child): create a replacement case; the judge sets the old one Disputed, citing the question
+  row or the `Design Decision` note.
+- **Post a `Progress` note** (per `odoo-tickets`): "<p><b>Progress</b> — Judge: <the JUDGE:
+  line>.</p>", the failed cases named; nothing about scenarios beyond the "from holdout" cases.
+
+**After the judge.** A line that ends `blocking: none` closes the gate. Any other is BLOCKING as
+above: a fix round, then this whole gate again, its judge last. A Not run stops the run for the
+user instead.
+
+Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · mutants <killed> of <total> killed (<survivors: id, reading>, or "none (no logic change)") · judge <the JUDGE: line> — PASS (after <k> fix loops)."
+With the pipeline-gates mod, record the decision with `mcp__pipeline-gates__qc_verdict`: `pass`
+with that report line, or `blocking` with the reason before the fix loop.

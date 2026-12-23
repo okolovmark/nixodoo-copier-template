@@ -1,0 +1,92 @@
+# Pull requests, resolution, modules, sessions
+
+`<quiet>` is the quiet context of SKILL.md, "Connection & context flags".
+
+## Pull requests (`project.pull.request`) and resolution
+
+A pull request is a record of its own, linked to every task it belongs to.
+
+| Field on `project.pull.request` | Holds |
+|---|---|
+| `url` | The link, stored canonical, unique. |
+| `repository`, `number` | Read from `url`. |
+| `state` | `open` / `merged` / `closed`. |
+| `merge_date`, `deploy_date` | Datetime, UTC, `"YYYY-MM-DD HH:MM:SS"`. |
+| `task_ids` | The tasks it belongs to (many2many; the task's side is `pull_request_ids`). |
+
+Project users may read, create and write these records, not delete them.
+
+- **Link a pull request to a task** right after it is opened, in any repository:
+  `write` `project.task` `[<task_id>]` `{"pr_uri": "<PR URL>"}` with `<quiet>`. The write
+  finds the record of that link, or creates it in state `open`, and links it to the task.
+  It adds, it does not replace: a second link written to the same task is a second pull
+  request on it. One link per write, one write per task the pull request belongs to.
+- **Accepted links**: `.../pull/N`, `.../merge_requests/N`, `.../pull-requests/N`,
+  `.../pulls/N`. Any other value is refused with a ValidationError: `memory://...`, `N/A`,
+  plain text, a link that is not a pull request, two links in one write.
+- **Read** a task's pull requests: `read` `project.task` `["pull_request_ids"]`, then
+  `read` `project.pull.request` `["url", "state", "merge_date", "deploy_date"]`. `pr_uri`
+  reads the first one's link only; `pr_legacy` is read-only old text.
+- **State and dates** follow the pull request: `merged` and `merge_date` once it is merged,
+  `deploy_date` once it is deployed.{% if prod_ssh_host %} The `deploy` skill writes them (Step 8).{% endif +%}
+
+**The closing rule.** In a project flagged AI-driven, a task enters a stage the project
+lists under "Stages Requiring a Resolution" only with a `resolution`:
+
+| `resolution` | Label | Means | Pull request |
+|---|---|---|---|
+| `code` | Code | The task was resolved by a code change. | At least one on the task. A task with a pull request and no `resolution` gets `code` from the rule. |
+| `data` | Data | The fix was a data change: a script or records edited. | Not needed. |
+| `configuration` | Configuration | Settings changed, no code. | Not needed. |
+| `no_change` | No change | Nothing changed: answered, duplicate, not reproducible, declined. | Not needed. |
+
+A task with no pull request and no `resolution` does not enter such a stage: the write
+that moves it carries `resolution` (see [Lifecycle](stage-moves.md)).
+
+## Modules of a task (`module_ids`)
+
+The installed modules a task touches (`project_ai_driven` 16.0.2.10.0 or later): `module_ids`,
+many2many to `ir.module.module`, read and written by project users. `module_names` gives their
+technical names in one read, sorted and joined with ", " (`"project_ai_driven, sale_stock"`),
+`false` on a task without modules.
+
+They belong to the one AI-driven project that develops this Odoo database: the project flag
+`develops_this_odoo` (Develops This Odoo), at most one project per database, set by a Settings
+administrator. The task reads it too (`read` `project.task` `[<id>]` `["develops_this_odoo"]`):
+`false` → leave its Modules alone, the form hides them there.
+
+- **Fill from a pull request**, on a task whose `develops_this_odoo` is true: the top-level
+  directory of each file the pull request changes is a candidate name:
+  `gh api repos/<owner>/<repo>/pulls/<n>/files --paginate --jq '.[].filename | split("/")[0]' | sort -u`.
+  `search_read` `ir.module.module`
+  `[["name", "in", [<names>]], ["state", "in", ["installed", "to upgrade", "to remove"]]]`
+  fields `["id", "name"]`, then `write` `project.task` `[<task_id>]`
+  `{"module_ids": [[4, <id>], ...]}` with `<quiet>`, one `[4, id]` per module found. `[4, id]`
+  only adds: what is on the task stays. A name that is no installed module (`docs`, a file at
+  the root, a module not installed yet) is left out.
+- **Correct by hand**: the Modules tags on the task form. Adding a module that is not installed
+  is refused; a module uninstalled after it was added stays on the task. A module a person
+  removed comes back when a later fill names it again.
+- **Read**: `read` `project.task` `[<id>]` `["module_names"]`.
+
+## Sessions of a task (`session_ids`)
+
+The agent sessions that worked on a task, one row each (`project_ai_driven` 16.0.2.12.0 or later):
+`project.task.session`, read and written by whoever can read its task; the Sessions tab of the form
+on an AI-driven project.
+
+| Field | Holds |
+|---|---|
+| `task_id` | The task (required). |
+| `session_id` | The agent session id (required): `echo $CLAUDE_CODE_SESSION_ID`; where `entire` records sessions, `entire session info <id>` opens it. No link is stored. |
+| `date` | When the row was written last (default now). |
+| `user_id` | Who worked (default the writer). |
+| `outcome` | One line: what the session did for the task. |
+
+- **Write** when a session closes (`pipeline` Phase 7 Step 0b, a mother at its hand-off):
+  `create` `project.task.session` `{"task_id": <id>, "session_id": "<id>", "outcome": "<line>"}`
+  with `<quiet>`. One row per task and session: a `create` naming a task and session that already
+  have a row updates that row with the values given (`date` now unless given) and returns it. Editing a
+  row by hand (`write`) changes only what it names.
+- **Read**: `search_read` `project.task.session` `[["task_id", "=", <id>]]`
+  fields `["date", "user_id", "session_id", "outcome"]`.

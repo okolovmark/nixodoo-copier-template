@@ -120,8 +120,15 @@ def the_timelog_timer_is_asked_and_linked_up_to_18():
             assert "project_timesheet_systray" in addons_modules("nixodoo-addons", **answers), major
 
 
+def skill_text(name):
+    """The template of a whole skill: SKILL.md, then the files of its references/."""
+    folder = TEMPLATE / ".claude/skills" / name
+    return "\n".join(path.read_text() for path in (folder / "SKILL.md.jinja", *sorted(folder.glob("references/*.jinja"))))
+
+
 def skill(name, **answers):
-    return render(f".claude/skills/{name}/SKILL.md.jinja", **{
+    env = copier_filters(jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True))
+    return env.from_string(skill_text(name)).render(**{**BASE,
         "module_prefix": "acme", "ticket_prefix": "ACME", "status_mcp": "", "odoo_prod_url": "https://o.example.com",
         "team_dashboard_deadline": False, "task_timeline": False, "deadline_of_end": "x", "prod_ssh_host": "",
         "odoo_channel": "Odoo connector", "odoo_channel_noun": "connector", "odoo_mcp": "", "identity_slug": "u",
@@ -190,7 +197,7 @@ def ticket_skill(name, **answers):
     env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True,
                              loader=jinja2.FileSystemLoader("."))
     env.filters["regex_replace"] = lambda value, pattern, replacement="": re.sub(pattern, replacement, value)
-    return env.from_string((TEMPLATE / f".claude/skills/{name}/SKILL.md.jinja").read_text()).render(**{
+    return env.from_string(skill_text(name)).render(**{
         **BASE, "module_prefix": "acme", "ticket_prefix": "ACME", "status_mcp": "teams",
         "odoo_prod_url": "https://o.example.com", "prod_ssh_host": "", "odoo_channel": "Odoo connector",
         "odoo_channel_noun": "connector", "odoo_mcp": "", "identity_slug": "u", **answers})

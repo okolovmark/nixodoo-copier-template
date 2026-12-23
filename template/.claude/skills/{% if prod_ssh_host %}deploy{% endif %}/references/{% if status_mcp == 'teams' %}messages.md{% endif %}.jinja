@@ -1,0 +1,35 @@
+# The maintenance chat's messages: Steps 4 and 7
+
+Every template below is **HTML**, and `{...}` marks a placeholder to fill.
+HTML-escape `<` and `&` in the values you substitute in.
+
+## START (Step 4)
+
+```html
+<p>🟡 <strong>Deploying: {PR title}</strong></p>
+<p><strong>Modules:</strong> <code>{modules}</code><br>
+<strong>Blast radius:</strong> {high|medium|low}<br>
+<strong>PR:</strong> <a href="{pr url}">#{n}</a><br>
+<strong>Task:</strong> <a href="{task _url}">{task key}</a></p>
+<p><strong>What changed:</strong> {plain 2-4 sentence summary, what + why}</p>
+<p>Starting deploy on {% if test_ssh_hosts %}{host}{% else %}prod{% endif %}.</p>
+```
+
+The Task line carries one `<a>` per task Step 1 resolved, comma-separated
+(`Tasks:` when there are several); no task key → drop the line.
+
+## DONE (Step 7, deploy exit 0)
+
+```html
+<p>✅ <strong>Deployed: {PR title}</strong></p>
+<p><code>{modules}</code> updated on {% if test_ssh_hosts %}{host}{% else %}prod{% endif %}.{% if prod_web_url %} <a href="{{ prod_web_url }}">Odoo</a>{% endif %}</p>
+```
+
+## FAILED (Step 7, non-zero deploy exit)
+
+```html
+<p>❌ <strong>Deploy FAILED: {PR title}</strong></p>
+<p><strong>Step:</strong> {git pull | link-addons | pin check | module update | restart}</p>
+<p>{last error lines, HTML-escaped}</p>
+<p>Prod may be in a partial state and needs a manual look.</p>
+```

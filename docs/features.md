@@ -63,7 +63,9 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   carries it to its close, see [ADR 0009](adr/0009-a-pipeline-run-is-handed-over-one-way.md);
   acceptance judged apart from the session that develops: a `judge` agent runs every test case and
   the hidden holdout scenarios a `scenario-writer` agent wrote at the end of task reading, see
-  [ADR 0011](adr/0011-acceptance-is-judged-apart-from-the-session-that-develops.md), and a monthly
+  [ADR 0011](adr/0011-acceptance-is-judged-apart-from-the-session-that-develops.md), last in the QC
+  gate, once the review, the tests and the mutants no longer block, see
+  [ADR 0012](adr/0012-the-judge-runs-last-and-the-ui-scenarios-are-its-own.md), and a monthly
   acceptance metric; a mutation check in the QC gate: the review picks three to five Odoo-shaped
   mutants of the changed logic (access, compute dependencies, domains, boundaries, guards), the
   testing skill's `mutate.py` runs each against the classes that must notice and puts the line

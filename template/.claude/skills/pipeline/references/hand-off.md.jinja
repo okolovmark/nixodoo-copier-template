@@ -1,0 +1,77 @@
+# Hand-off: the brief and the child (mother)
+
+In a split run the mother's Phase 1 ends here and a child carries the run from Phase 2 to
+Phase 7; a single session goes on to Phase 2.
+
+**Group the tasks.** Tickets on the same module or the same files are one group: one child,
+one worktree env, one PR. An independent ticket is a group of its own. Several groups start
+in parallel, one brief each.
+
+**Write the brief**, one per child, in these sections and this order. A child knows only what
+its brief says and what it reads itself, so the brief carries the decisions, not the
+conversation:
+
+    # Pipeline child: <TASK-KEYS> <one-line goal>
+    You are a child session of the pipeline: you carry this run from your env to
+    Phase 7. Load the pipeline skill with `child <TASK-KEYS>` and follow its
+    "Child session" part. Questions go first to the mother, the session that
+    started you, with SendMessage; never guess the user's call.
+
+    ## Task
+    <each key with its ticket link and title>; the goal in two to four sentences;
+    slug <{{ ticket_prefix.lower() }}-key-lower>-<short-kebab-desc>; the group's kb task [<id>]
+    (its first ticket's kb record, with the mother's hours for the group).
+    <the Phase-1 scope summary: modules, Technical Solution highlights>
+
+    ## Alignment Summary
+    <the confirmed Alignment Summary verbatim, or "Mechanical: grill skipped, <why>" and the rule tables confirmed for it>
+
+    ## Rules
+    - [<id>] <one line: what the record's body requires of this task>
+    (each knowledge record of the latest `kb context` of each task's record and each pinned
+    rule whose body bears on the task; written from the bodies read in Phase 1, step 0,
+    never from the lines)
+
+    ## Acceptance and test cases
+    <the acceptance bar in one to three lines>; <N> test cases (the ticket's Test Cases tab):
+    in Phase 3 the judge runs every one, with hidden holdout scenarios, and records each
+    result; you write no result and never look for the scenarios.
+
+    ## Do not
+    - <scope cuts, modules and files not to touch, decisions not to re-open,
+      what the grill ruled out>
+
+    ## Report
+    End with the pipeline's final summary.
+
+**Start the child** with `mcp__ccd_session__start_session`, one call per child:
+
+- `title`: `[child] <TASK-KEYS> <short title>`, under 60 characters. The `[child] ` prefix tells
+  the user and the child which session this is; the SessionStart hook never sees it (the app
+  passes no title) and prints the same output for every session.
+- `prompt`: the brief. `background`: one paragraph on the run (the tickets, the grill's
+  outcome, where the tickets stand); the tool wants at least 80 characters of it.
+- `context: "fresh"` and `use_worktree: false`: addons work runs in this base checkout, in the
+  child's own worktree env, never in a Claude worktree of it, whose guard refuses every edit
+  under `.worktrees/`.
+- `initiation: "own_initiative"`, so the user starts the child from its card and the click is
+  their go for development; `"user_asked"` when they said in words to start it now.
+
+Report "Hand-off: child <name> for <TASK-KEYS> (card shown / started)".
+
+**End the mother** once its children are started (or their cards shown):
+
+1. `mcp__pipeline-gates__hand_off` (with the mod): it ends the mother's run, and the children
+   take its {% if status_mcp == 'teams' %}status and {% endif %}grill gates.
+2. The session row on each task of the block (Phase 7 Step 0b), its outcome line about the
+   mother's part: the grill, the ticket, the brief, the children.
+3. On each group's kb task, `kb append <id> "mother <session id>: <h>h; child <session id> for <TASK-KEYS>"`:
+   the mother's focused hours, split over the groups by their tickets' anchor prices (Phase 7
+   Step 1); the child adds them to its tickets' actual hours.
+4. The open threads of its own part, asked as Phase 7 Step 2 asks, then its session record
+   (`kb session close`, in Phase 7 Step 3's shape): the grill, the ticket, the brief, the
+   children.
+
+From then on the mother only answers its children's questions (Sessions: mother and child), and
+waits for nothing: it never polls a child, opens no PR, edits no worktree, merges and deploys
+nothing.

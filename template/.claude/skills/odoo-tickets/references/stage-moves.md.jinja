@@ -1,0 +1,147 @@
+{# the production's task fields: odoo_prod_version, the Odoo at odoo_prod_url, not the project's own #}
+{% set hours = 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' %}
+{% set actual = ', "actual_hours": <focused hours>' %}
+{% set done = ', "state": "1_done"' if odoo_prod_version != '16.0' else '' %}
+{% set canceled = ', "state": "1_canceled"' if odoo_prod_version != '16.0' else '' %}
+# Stage moves: start of work, title and description before Delivered, closing
+
+`<quiet>` is the quiet context of SKILL.md, "Connection & context flags".
+
+## Lifecycle / stage moves
+
+- **Start of work** (the user says to start / take into work a ticket or
+  a memory item with `[odoo:ID]`):
+  1. `write {"stage_id": <Development>}` (`<quiet>` + `tracking_disable`);
+     before it the task has a `task_type` and `{{ hours }}` above zero (`read` both),
+     or this same write sets the missing one (`task_type`: the honest pick,
+     `{{ hours }}`: the `estimate` skill, with its `estimate_coefficient`). A stage under
+     [the type and estimate rule](creating-a-task.md) refuses the
+     move without both;
+  2. assign the owner if not yet assigned (`user_ids`, `<quiet>`);
+{% if task_timeline %}
+  3. **set the Planned Dates window** so the ticket lands on the schedule:
+     `planned_date_start` = now, `planned_date_end` = now + the estimate
+     (`{{ hours }}` at ~6 focused h/day). A ticket taken into
+     work with no Planned Dates is invisible on the Gantt/dashboard.
+     A task whose `is_planned_from_subtasks` is true gets no window of its own
+     (the write is refused): its open sub-tasks get theirs (see
+     [Sub-tasks & blockers](creating-a-task.md)).
+{% if team_dashboard_deadline %}
+     In a project flagged AI-driven `date_deadline` follows `planned_date_end`
+     on its own (a rolled-up parent's, the latest end of its sub-tasks): leave
+     it out of the write. Elsewhere write it by hand, in sync with that end
+     ({{ deadline_of_end }}).
+{% else %}
+     Write `date_deadline` by hand, in sync with `planned_date_end`
+     ({{ deadline_of_end }}); on a rolled-up parent, with the latest end of its
+     sub-tasks.
+{% endif %}
+  4. **rebalance the user's other deadlines** — the new in-scope work pushes
+     existing tickets out: run `my-status` `rebalance` (shifts their Planned
+     Dates windows). See `feedback_rebalance_deadlines_on_scope_growth`.
+{% else %}
+  3. **set the deadline**: `date_deadline` = today + the estimate
+     (`{{ hours }}` at ~6 focused h/day).
+  4. **rebalance the user's other deadlines** — the new in-scope work pushes
+     existing tickets out: run `my-status` `rebalance` (shifts their
+     `date_deadline`). See `feedback_rebalance_deadlines_on_scope_growth`.
+{% endif %}
+  5. **send the Teams status** — run the `my-status` skill `send` flow (current
+     ticket + ETA + next up, draft → explicit go → IT team chat). In the
+     `pipeline` Phase 2 waits for it: if Teams isn't authenticated, pause,
+     run the re-auth yourself (never hand the command to the user), send, then
+     proceed.
+  6. **load what kb knows** about the ticket's areas. Its kb record is the one `kb sync odoo`
+     made, with the key as `external_id`:
+     `kb show <KEY> --field id --json`. Then
+     `kb context <id>`: the record's area tags, the knowledge records that share them
+     (`[id] kind title — summary`; `kb show <id>` reads one in full) and the other open
+     tasks there. The sync tags a ticket with what Odoo already says: an area for each module of
+     the task's Modules named like an area of the vocabulary, and the type `bug` or `feature`
+     from its task type. `kb sync odoo --dry-run` prints what a sync would change,
+     record by record, and writes nothing.
+     - **Exit 4: the record has no area tag yet**: its task has no Modules, or none named like an
+       area. Choose the area from the ticket: the module or subsystem its title and
+       description are about, from the vocabulary `kb tags` lists (the project's
+       `.kb/tags.toml` plus kb's built-in areas). `kb edit <id> --tag <area>`, then
+       `kb context <id>` again. When no area fits, ask the user: a new area is a line in
+       `.kb/tags.toml`, added through a PR.
+     - A task that an open task blocks is silent: `kb today` and `kb next` leave it out,
+       `kb next --all` lists it, and `kb why <id>` names the blocker.
+     - A kb without the `context` command: say so in one line and go on.
+  Stage-move + {% if task_timeline %}Planned Dates{% else %}deadline{% endif %} + rebalance + sent status are a mandatory set;
+  don't do one without the others.
+{% if odoo_prod_version != '16.0' %}
+- **A closing write carries `state`.** From Odoo 17 a task is closed by its `state`
+  (`1_done`, `1_canceled`) alone: a move into Delivered or Canceled keeps it
+  "In Progress", so the task stays open in Odoo's lists and in `kb sync odoo`.
+{% endif %}
+- **Close as done** → [revise the title and description](#revise-title-and-description-before-delivered)
+  to what the work found, then the closing write (`<quiet>` + `tracking_disable`).
+  Before closing a task that ran prod shell / bulk-data scripts, confirm each is
+  attached ([attachments.md](attachments.md)){% if prod_ssh_host %}, or recorded in the scripts repo for a ticket script{% endif %}.
+  - **Actual Hours go in the closing write**, in every case below: the focused hours
+    the `estimate` skill's Calibration loop counts. A stage under
+    [the Actual Hours rule](creating-a-task.md) refuses the move
+    without them.
+  - **With a pull request** → `{"stage_id": <Delivered>{{ done }}{{ actual }}}`. Its link went into `pr_uri`
+    when the pull request was opened; a pull request missing from the task's
+    `pull_request_ids` gets its link written first. The closing rule sets `resolution`
+    to `code` there. A task whose pull request carries only the script of a data fix
+    closes with `{"stage_id": <Delivered>, "resolution": "data"{{ done }}{{ actual }}}`: the pull request stays
+    on the task, and the resolution says what resolved it.
+  - **A pull request of the task still `open`** → before the closing write, bring its
+    record in line with the pull request (`gh pr view <url> --json state,mergedAt`), with
+    `<quiet>`: merged → `{"state": "merged", "merge_date": "<mergedAt in UTC, YYYY-MM-DD HH:MM:SS>"}`;
+    closed without a merge → `{"state": "closed"}`; still open → leave it and say so.
+{% if prod_ssh_host %}
+    The `deploy` skill has stamped the ones it landed; this is for a pull request merged
+    outside a deploy, in this project's own repo or another one.
+{% endif %}
+  - **Without a pull request** → `{"stage_id": <Delivered>, "resolution": "<key>"{{ done }}{{ actual }}}`, one
+    write. `data`: the fix was a data change (a script or records edited).
+    `configuration`: settings changed, no code. `no_change`: nothing changed (answered,
+    duplicate, not reproducible, declined).
+- **Never write `memory://...`, `N/A` or other text into `pr_uri`**: the write is refused
+  ([Pull requests and resolution](pull-requests-modules-sessions.md)). A
+  memory item closed without a pull request names its `memory://journal/<date>#<ID>` in a
+  `Progress` note.
+- **Close as no longer relevant** → `{"stage_id": <Canceled>{{ canceled }}}` (`<quiet>` +
+  `tracking_disable`). Where the project lists that stage under "Stages Requiring a
+  Resolution", the same write carries `"resolution": "no_change"`; where it lists it
+  under "Stages Requiring Actual Hours", `"actual_hours": <focused hours so far>`.
+- Stage rights: assignors/PM/assignees only — your own account needs one of
+  those roles on the task's project to move it.
+
+## Revise title and description before Delivered
+
+A ticket is filed from what was known at the time: the reporter's first
+guess, or a ticket written from that guess. The work finds out what the
+problem really was, and often it was something else. A Delivered ticket is
+what the team searches and counts later, so check it reads true before the
+Delivered write (revising earlier, once the real problem is clear, is fine):
+
+1. Read it: `read` `project.task` `[<id>]` `["name", "task_type"]`, and
+   `search_count` `[["id", "=", <id>], ["description", "ilike", "data:image"]]`.
+   `0` → `read` `["description"]` too. `1` → the description carries pasted
+   screenshots as base64 (megabytes, see the cost rule): leave it unread and
+   as filed.
+2. Hold it against what the work established: the root cause, what changed,
+   the PR. It needs revising when the title names the wrong cause, document,
+   model or module, or when the scope narrowed, widened or was split off.
+   So does a reported `bug` that turned out to be data, setup or user error:
+   bug counts are taken from `task_type`.
+   Still true → say so in one line and close without a write.
+3. Draft:
+   - `name` — the imperative summary of what was actually done, as on create.
+   - `description` — what the problem turned out to be and what changed, in
+     simple HTML, then the original body unchanged under `<h3>As filed</h3>`,
+     so the reporter's words stay searchable. An image-bearing description is
+     not rewritten; its revised account goes into the note (step 5).
+   - `task_type` — only if it changed.
+4. Show the user the old → new title, the new top of the description and any
+   `task_type` change; write on their go, with `<quiet>` + `tracking_disable`.
+5. Post a `Revised` note: the old title, and in a sentence or two what the
+   ticket turned out to be (for an image-bearing description, the full revised
+   account). `tracking_disable` keeps the title change out of the chatter, so
+   this note is the only place the old title survives.

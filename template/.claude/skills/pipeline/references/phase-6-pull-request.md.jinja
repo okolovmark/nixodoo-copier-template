@@ -1,0 +1,96 @@
+{% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
+# Phase 6: Pull Request
+
+The `pre-pr-checklist` walk ran before the QC pass (Phase 3). Spawn a **general-purpose**
+subagent:
+
+> Create a GitHub pull request for the addons changes.
+>
+> The addons live in a NESTED git repo and this run's code is in a WORKTREE of
+> it, already on the task branch. **Run everything from the worktree:** `cd <WT>`
+> — remote `{{ repo_org }}/{{ custom_repo_name }}`, base `{{ odoo_version }}`, current branch `<slug>`
+> (created off `origin/{{ odoo_version }}`). All git/gh/commit commands run here, never in the
+> parent repo or the user's main checkout `src/{{ custom_repo_name }}`.
+>
+> 1. `git status` / `git diff` — review what changed (you are already on branch
+>    `<slug>`; do NOT checkout or create branches)
+> 2. Stage the changed module files
+> 3. Commit per the **commit skill** format:
+>    ```
+>    [TAG] module_name: short description
+>
+>    Body explaining WHY.
+>
+>    {{ ticket_prefix }}-XXX
+>    ```
+>    Tags: `[IMP]` / `[FIX]` / `[ADD]` / etc. Imperative mood, header
+>    under 50 chars, task key in the BODY (never the header).
+> 4. Push: `git push -u origin <slug>`
+>
+{% if use_entire %}
+>    Then check the provenance trailer once (`git -C <WT> log -1 --format=%B | tail -5`):
+>    `.claude/hooks/entire-fanout.sh` replays each hook payload into the nested addons repo
+>    too, so a trailer should be there (GitHub merge commits carry none). Report it either
+>    way: a missing one means the fanout hook stopped firing, and the hook swallows its own
+>    errors, so nothing else warns.
+{% else %}
+>    If the project stamps commits with a provenance tool (a trailer hook, a session
+>    recorder, an audit signer), check it fired on this commit
+>    (`git -C <WT> log -1 --format=%B | tail -5`) and report it: the addons repo is nested
+>    inside the project, such tools often bind to the outer repo only, and their hooks
+>    swallow their own errors.
+{% endif %}
+> 5. Create PR in a Bash call of its own (title = the commit header; body = the
+>    documenter's PR_DESCRIPTION below, verify the {{ ticket_prefix }} key is in it): when the
+>    pipeline-gates mod refuses it, it refuses the whole call, a commit and push chained
+>    before it included:
+>    ```
+>    gh pr create -R {{ repo_org }}/{{ custom_repo_name }} --base {{ odoo_version }} \
+>      --title "[TAG] module_name: short description" \
+>      --body "<PR_DESCRIPTION>"
+>    ```
+> 6. Return PR URL and number
+>
+> PR_DESCRIPTION (from the documentation phase; if absent, write What / Why /
+> Test plan yourself): <PR_DESCRIPTION>
+
+Wait for completion. Collect PR URL and number.
+
+**Record the pull request on its tasks**, in this session and right after the PR is open,
+over the {{ odoo_channel }}: for each task the PR belongs to (every task of the block that
+shares it), `write` `project.task` `[<task id>]` `{"pr_uri": "<PR URL>"}` with the quiet
+context (`odoo-tickets` → Connection & context flags). The write finds or creates the pull
+request record of that link (`project.pull.request`), in state `open`, and links it to the
+task. It adds, it does not replace, so a task with several pull requests (the addons PR,
+one in this project's own repo from `<ENVREPO>`, one in another repo) gets one write per
+link, each right after that PR is opened. Only a pull request link goes into `pr_uri`
+(`odoo-tickets` → Pull requests and resolution).
+
+**Fill the tasks' Modules** from the same pull request, right after its link is written: on
+each of those tasks whose project develops this Odoo (`develops_this_odoo`), the installed
+modules whose top-level directories the pull request changes go into `module_ids` with
+`[4, id]` commands (`odoo-tickets` → Modules of a task). A task of another project is left alone.
+A pull request in a repository without modules adds nothing.{% if prod_ssh_host %} The `deploy` skill fills
+the tasks of a pull request to `{{ custom_repo_name }}` again from the whole pull request once it is
+deployed: that adds a module the pull request creates (not installed before) and the modules of
+commits pushed after this fill. A pull request in another repository gets those by hand, the same
+way, after its deploy.{% endif %}
+
+
+Report: "PR created: <URL>; recorded on <TASK-KEYS>, modules <names or none>"
+
+**After the PR** this session carries it to the merge:
+
+- **Watch it**: `mcp__ccd_pr__get_status`, and `mcp__ccd_pr__bind_pr` when it does not report
+  this PR; then read its CI once and offer Auto-fix. Where the app does not bind it (a PR in
+  another repository than this checkout's), read its checks once after each push and when the
+  user asks; never poll.
+- **A review comment or a red check** is a fix round of the Phase 3 gate (`phase` 3): a fresh
+  `dev` agent with the comment verbatim or the failing log lines, the gate again, a push. It
+  counts toward the gate's rounds; more rounds are opened in this session.
+{% if prod_ssh_host %}
+- **Merge and deploy** only on the user's command typed in this session ("merge PR N and
+  deploy"), with the `deploy` skill.
+{% else %}
+- **Merge** only on the user's command typed in this session.
+{% endif %}

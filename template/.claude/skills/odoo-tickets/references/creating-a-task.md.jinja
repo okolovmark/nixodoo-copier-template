@@ -1,0 +1,185 @@
+{# the production's task fields: odoo_prod_version, the Odoo at odoo_prod_url, not the project's own #}
+{% set hours = 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' %}
+{% set deadline_type = 'date' if odoo_prod_version == '16.0' else 'datetime' %}
+# Creating a task, its tags, sub-tasks, blockers and handover
+
+`<quiet>` is the quiet context of SKILL.md, "Connection & context flags".
+
+## Creating a task — field conventions
+
+| Field | Convention |
+|---|---|
+| `name` | Imperative summary of the work. No {{ ticket_prefix }} prefix — the task key adds it. |
+| `project_id` | Default project from `{{ identity_slug }}`. |
+| `stage_id` | Backlog for queued work; Development only if work starts immediately. Resolve the ids by name (`project.task.type`). |
+| `user_ids` | `[[6, 0, [<uid>]]]` — **always the human owner**: you (uid from `{{ identity_slug }}`), or the teammate the user hands the task to. Never empty on purpose. An owner who is not you gets a [handover note](#handover-note-assignee-is-not-you). |
+| `task_type` | **Always set on create**: the field has no default. Honest pick: `bug` (broken behavior) / `feature` (net-new) / `improvement` (enhance existing) / `investigation` / `technical_debt` / `support` / `milestone`. Required before the task enters a stage of the type and estimate rule (under this table). |
+| `tag_ids` | **Always set.** `[[6, 0, [ids]]]` on create. ≥1 **area** tag + a **feature/topic** tag for any multi-ticket effort so siblings group. Reuse existing tags — never a near-duplicate. See [Tags](#tags-projecttags). |
+| `{{ hours }}` | The estimate, in hours: take it from the **`estimate` skill** and write it here. Above zero before the task enters a stage of the type and estimate rule (under this table). `tshirt_estimate` (Size) is never written: Odoo computes it from these hours (≤2h `xs`, ≤6h `s`, ≤12h `m`, ≤32h `l`, ≤60h `xl`, above that `xxl`; no hours → empty) and ignores a value sent for it. |
+| `estimate_coefficient` | Written with `{{ hours }}`, in the same write, by the `estimate` skill: the written hours / the anchor price they came from. A write that changes `{{ hours }}` without it empties it (the same value keeps it): an estimate not priced from the anchors (a number someone gives, a hand edit of the Estimate) has none, and the coefficient's median skips the task. A re-estimate writes both again. Not on the form. |
+| `actual_hours` | Never on create. The focused hours the task took to done, waits excluded (the `estimate` skill's Calibration loop), written in the closing write. Above zero before the task enters a stage of the Actual Hours rule (under this table); never negative. |
+| `priority_level` | `"4"` Highest … `"0"` Lowest; default `"1"`. |
+{% if task_timeline %}
+| **Planned Dates** — `planned_date_start` / `planned_date_end` (both `datetime`) | The scheduled work window: drives the Gantt, team dashboard and overdue colouring, and `planned_date_end` is the **deadline** the dashboard shows. Set both for any task in progress / with a planned slot (`"YYYY-MM-DD HH:MM:SS"`, in UTC: pick the hour in the user's time zone; day-level granularity is enough). |
+| `date_deadline` (`{{ deadline_type }}`) | {% if team_dashboard_deadline %}In a project flagged AI-driven it **follows `planned_date_end` on its own** ({% if odoo_prod_version == '16.0' %}the date in the saving user's time zone{% else %}{{ deadline_of_end }}{% endif %}) whenever its planned end or its project changes, a rolled-up parent's included: write the Planned Dates, not the Deadline; a Deadline written by hand stays until then, and clearing the planned end keeps it. Elsewhere keep it **in sync with `planned_date_end`** ({{ deadline_of_end }});{% else %}Keep **in sync with `planned_date_end`** ({{ deadline_of_end }});{% endif %} the status ETA reads it. Don't set it alone — set the Planned Dates window too, or the Gantt/dashboard stay empty. |
+| `is_planned_from_subtasks` (read only, {% if use_team_dashboard %}from `project_team_dashboard`, which rolls planned dates up in every project{% else %}where a module rolls planned dates up; check with `fields_get` before reading it{% endif %}) | True on a task with active sub-tasks: its Planned Dates are the span of theirs (earliest start, latest end) and stay **empty while none of them is dated**. Odoo refuses a write that changes them: date the sub-tasks instead. {% if team_dashboard_deadline %}In a project flagged AI-driven its `date_deadline` follows the rolled-up `planned_date_end` on its own; elsewhere it is not rolled up: keep it in sync with the rolled-up end ({{ deadline_of_end }}).{% else %}`date_deadline` is not rolled up: keep it in sync with the rolled-up `planned_date_end` ({{ deadline_of_end }}).{% endif %} |
+{% else %}
+| `date_deadline` (`{{ deadline_type }}`) | The deadline; the status ETA reads it. |
+{% endif %}
+| `description` | **Full copy** of the source content (for memory mirrors: state line verbatim + the journal excerpt / node body), simple HTML (`<p>`, `<code>`), footer `Claude memory item [ID] — see journal/<date>`. |
+| `resolution` | Never on create: empty until the task closes. `code` (Code) / `data` (Data) / `configuration` (Configuration) / `no_change` (No change). See [Pull requests and resolution](pull-requests-modules-sessions.md). |
+| `pr_uri` | Never on create. Reads the link of the task's first pull request. A write takes one pull request link and adds that pull request to the task. Never text. |
+| `pull_request_ids` | The task's pull requests (many2many to `project.pull.request`). Read it; link a pull request through `pr_uri`. |
+| `pr_legacy` | Read-only: the text `pr_uri` held before pull requests were records. |
+| `module_ids` | Never on create. The installed modules the task touches, filled from its pull requests, on a task of the project that develops this Odoo only. See [Modules of a task](pull-requests-modules-sessions.md). |
+| `session_ids` | Never on create. The agent sessions that worked on the task, a row each. See [Sessions of a task](pull-requests-modules-sessions.md). |
+
+**The type and estimate rule.** In a project flagged AI-driven, a task enters a stage the
+project lists under "Stages Requiring a Type and an Estimate" only with a `task_type` and
+`{{ hours }}` above zero. It is checked on a create into such a stage, on a change of
+stage and on a change of project that moves the stage; a write that fails it is refused.
+A task in a stage outside that list may have neither.
+
+**The Actual Hours rule.** In a project flagged AI-driven, a task enters a stage the
+project lists under "Stages Requiring Actual Hours" only with `actual_hours` above zero:
+timesheet hours do not count. Checked at the same moments as the type and estimate rule;
+a task already in the stage keeps every other edit, and clearing its `actual_hours` there
+is allowed.
+
+Tabs on the form map to: Description → `description`, Technical Solution →
+question rows `project.task.question` (`question_ids`) above `solution` (Html),
+Test Cases → `project.task.testcase`, Checklist → `project.task.checklist.item`
+(`checklist_item_ids`).
+
+Clarifying questions you asked the user for the ticket go on it as question rows, with their
+answers: [questions-checklist-test-cases.md](questions-checklist-test-cases.md).
+
+## Tags (`project.tags`)
+
+Set on **every** task you create; back-fill when you touch an untagged sibling.
+`project.tags` is **global** (shared across all projects) — reuse, never duplicate.
+
+**Two layers, both written through `tag_ids`:**
+
+- **Area** (≥1, required) — reuse the coarse vocabulary, never a near-duplicate.
+  Current vocab: `Accounting`, `SCM`, `Inventory`, `Manufacturing`, `Purchases`,
+  `Sales`, `Quality`, `Project Management`, `Human Resource`, `Engineering`,
+  `Website`, `Business Operations`, `Product Lifecycle Management`, plus type-ish
+  `Bug` / `Feature` / `Custom Report` / `Customization` / `Support` / `NeedAssistance`.
+- **Feature / topic** (set on any multi-ticket effort) — a specific tag clustering
+  one body of work, e.g. `Cash Flow Forecast`. Create **once**, reuse the exact
+  same tag on every related ticket — turns "show me every cashflow ticket" into a
+  one-click filter.
+
+**Reuse discipline** (avoid `Cashflow` vs `Cash Flow` vs `Cash Flow Forecast`):
+search before creating, match case-insensitively, reuse exact hits, create only when
+genuinely new. Tags are an index, not free-text labels.
+
+**Resolve-or-create a tag:**
+
+```
+hit = search_read("project.tags", [["name", "=ilike", "Cash Flow Forecast"]], ["id", "name"])
+tag_id = hit[0].id  if hit  else  create(model="project.tags", values={"name": "Cash Flow Forecast", "color": 4})["id"]
+```
+
+**Write tags** — on create pass the whole set, `"tag_ids": [[6, 0, [<id1>, <id2>]]]`.
+To add a tag to an existing ticket non-destructively (keeps current tags), use
+`(4, id)` with the quiet context:
+
+```
+write(model="project.task", ids=[<task_id>], values={"tag_ids": [[4, <tag_id>]]},
+      context=<quiet> + {"tracking_disable": true})
+```
+
+## Sub-tasks & blockers (task↔task links)
+
+Two more form tabs, each linking to **other `project.task` records**. A linked
+task is a full task — it follows every create convention above (`name`,
+`project_id`, `user_ids`, `task_type`, `tag_ids`, estimate, full-copy
+`description`).
+
+| Tab | Field on `project.task` | Meaning |
+|---|---|---|
+| **Sub-tasks** | `child_ids` (O2M via `parent_id`) | Children of this task — a slice split off the work. |
+| **Blocked By** | `depend_on_ids` (M2M, `tracking=True`) | Tasks that must finish before this one can proceed. |
+
+⚠️ The **Sub-tasks tab** is `child_ids` (real child tasks) — **not** the
+Checklist model `project.task.checklist.item`.
+
+**Add a sub-task** — create the child with `parent_id` on the new task (don't
+write `child_ids` from the parent):
+
+```
+create(model="project.task", values={"name": "<slice>", "parent_id": <current_id>,
+  "project_id": <proj>, "user_ids": [[6, 0, [<uid>]]], "task_type": "...",
+  "tag_ids": [[6, 0, [<ids>]]], "{{ hours }}": <n>, "estimate_coefficient": <k>,
+  "description": "<full copy>"}, context=<quiet>)
+```
+{% if task_timeline %}
+
+{% if use_team_dashboard %}
+Planned dates roll up from sub-tasks (`is_planned_from_subtasks`, see the field
+conventions): the parent's window becomes the span of its sub-tasks the moment the
+{% else %}
+Where the project rolls planned dates up (`is_planned_from_subtasks`, see the field
+conventions), the parent's window becomes the span of its sub-tasks the moment the
+{% endif %}
+first one exists, and is empty while none is dated: the parent drops off the Gantt.
+So give **every sub-task its window on create**: `planned_date_start` /
+`planned_date_end` laid out one after another in the order of the work, from the
+parent's start (or today), each by its `{{ hours }}` at ~6 focused h/day.
+{% if team_dashboard_deadline %}
+In a project flagged AI-driven a sub-task's `date_deadline` follows its end on its own;
+elsewhere write it with the window, in sync with its end ({{ deadline_of_end }}).
+{% else %}
+Write its `date_deadline` with the window, in sync with its end ({{ deadline_of_end }}).
+{% endif %}
+Then run `my-status` `rebalance` if the split pushed other work out.
+{% endif %}
+
+**Link a blocker** — create the blocker task first (full conventions), then add
+it to the **blocked** task's `depend_on_ids`. `depend_on_ids` is tracked, so
+include `tracking_disable`:
+
+```
+blocker = create(model="project.task", values={...full task vals...}, context=<quiet>)["id"]
+write(model="project.task", ids=[<blocked_id>], values={"depend_on_ids": [[4, blocker]]},
+      context=<quiet> + {"tracking_disable": true})
+```
+
+- The blocker must have a `project_id` (the field's domain requires it).
+- Reverse field `dependent_ids` ("Block") mirrors `depend_on_ids` — set only
+  the blocked side; both tabs populate.
+- Tabs require the project's `allow_subtasks` / `allow_task_dependencies`
+  (dependencies also need group `project.group_project_task_dependencies`); the
+  prod default project has both.
+
+## Handover note (assignee is not you)
+
+A task created for someone else, or reassigned to someone else, makes them a
+follower and sends them nothing: `mail_auto_subscribe_no_notify` in `<quiet>`
+suppresses Odoo's "assigned to you" mail, and the chatter stays empty. Right
+after that `create` or `user_ids` write, post one note per task that names them:
+
+1. Partner: `read` `res.users` `[<assignee uid>]` `["partner_id"]`. Several new
+   assignees → one note, all their partners.
+2. Draft the body in English, as the user, opening with the assignee's first
+   name: the task is theirs now, where it came from, why them, whether you
+   still track it. No em dashes, no contractions, no AI phrasing. Show the
+   draft to the user; post on their go.
+3. Post through `execute` (the {{ odoo_channel_noun }}'s `message_post` mentions nobody).
+   It returns the message id. The note mails the partners in `partner_ids`;
+   other followers get it only if they follow notes.
+
+   ```
+   execute(model="project.task", method="message_post", args=[[<task_id>]],
+           kwargs={"body": "<p>…</p>", "message_type": "comment",
+                   "subtype_xmlid": "mail.mt_note", "partner_ids": [<partner_id>],
+                   "context": {"mail_create_nosubscribe": true}})
+   ```
+
+4. Read back: `search_read` `mail.notification`
+   `[["mail_message_id", "=", <message id>]]` fields `["res_partner_id",
+   "notification_type", "notification_status", "failure_type"]`. Expect one
+   `email` row per partner, status `sent` (`ready` = still queued, read again).
+   `exception` / `bounce` → tell the user.

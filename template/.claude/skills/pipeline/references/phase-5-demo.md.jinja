@@ -1,0 +1,116 @@
+# Phase 5: Demo video (optional)
+
+After the gate passes, **ask the user whether this task needs a demo video** (one
+question, recommend yes for a UI-visible change, no for a backend-only one). On
+**no**, report "Demo video: skipped (user's call)" and go to Phase 6. On **yes**,
+record it in this session's env. **Do NOT delegate**: the scenario is written from the
+ticket's UI test cases, with what this session knows of the task.
+
+The demo is a recorded scenario test, a second, scripted pass after the gate: the task's
+UI test cases played on a fictional cast as a user does them, each expected result checked
+where the user sees it (black box: the screen and the mailbox, never RPC or the database).
+It goes to the task and its release note, which every internal user reads: only fictional
+data is on screen. Tool and commands: worktree-env skill, "The session browser", "Recording
+a demo" and "Mail".
+
+| | |
+|---|---|
+| Shows | the task's UI test cases, in the order a user meets them, on the cast's own records |
+| Opening | the title card: task key and title, "Recorded on a test copy, with a fictional cast" (`demo.title`); then the program card (`demo.program`): why, in one line (the task's goal); who (the cast); the steps, one per UI test case (its name), each with its expected result (its `expected_results`), in plain English |
+| Steps | `demo.begin(n)` for each: "Step n/N · role" in the corner |
+| Checks | every step's expected result checked on screen (`demo.expect`) or in the recipient's mailbox (`demo.mailbox`): "Expected: … · On screen: … ✓" |
+| Closing | the result card: each step with its checks, ✓, and "N of N expectations met"; then "Not covered in this video, and why", every case no step covers (`demo.summary`); a failed take ends on the result card, "Stopped at step n" |
+| Cast | one member per role the test cases name, with a made-up name and that role's groups; an admin-settings case gets a member with the settings group. Never a real user, never admin. Role not named in the test case: ask the user, never guess |
+| Panes | from the cast on screen: one user 1280x720; two side by side; three, or two and the live mailbox (`"mailbox": true`), in the 2x2 grid. More: `--append` parts |
+| Captions | English, non-technical, at the bottom of the frame (`demo.step`, `demo.caption`); a callout on the element a step is about (`demo.callout`); the cursor shows by itself |
+| Voice | always, where the screen moves: the title, the why, each caption as its action runs, the result line, one sentence on what is not covered; the rest of a card silent, a second per item |
+| Left in frame | the "This database is neutralized." banner, placeholder app icons |
+| Format | `<TASK-KEY>_demo.mp4`: H.264, 25 fps, 1280x720 or 1920x1080; about 5 min, a guideline: longer is fine when the time goes to the steps |
+| Raw files | `.worktrees/_env/<slug>/browser/` (WebM, scenario, data, sheet, snapshots, a failed take): they go with the env |
+
+**Step 1: Write the data and the scenario**
+
+Copy `.claude/skills/worktree-env/scripts/demo-scenario.js` and `demo-scenario.json` to
+`.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js` and `<TASK-KEY>_demo.json`.
+
+- The data: `cases` are the task's test cases as the ticket has them (`search_read` them after the judge:
+  id, name, state, verification kind, test reference); `steps` one per UI test case, its
+  expected result in plain English, the role from its steps, `cases` the ids it covers;
+  `cast` one made-up person per role. A case that cannot be shown on fictional data, or
+  that another video shows, gets its reason in `notCovered`. A case that names no role:
+  ask the user, never guess.
+- The scenario replaces the reference's steps with those of the UI test cases, its locators
+  taken from a `snapshot` of each screen (`wt-browser.sh <slug> snapshot`). Before `demo.start()` it makes the cast's records with made-up
+  names (through the UI, or RPC from the cast member's page) and filters each list to them,
+  so a second take needs nothing an earlier one left and no real record comes into the
+  frame.
+- Each step ends in a check of its expected result: what the user sees, never RPC or the
+  database. Mail a step sends is checked in the recipient's mailbox (`demo.mailbox`, the
+  address `demo.member(role).login`), "no mail goes out" too (`none: true`).
+- Steps, captions, callouts and pauses: one caption per thing the viewer should notice,
+  in the words of the people who asked for the change.
+
+**Step 2: Record**
+
+```bash
+B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
+bash "$B" <slug> record "${{ project_dir_var }}/.worktrees/_env/<slug>/browser/<TASK-KEY>_demo.js" <TASK-KEY>
+# another part (more than three users), added to the same file:
+bash "$B" <slug> record <part2.js> <TASK-KEY> --append
+```
+
+Read the `SHEET:` image it prints (nine frames across the video): the title card, the
+program, every step with its check and caption, the closing cards, nothing the task is not
+about and no real person's data. Past 5 min (record prints a `NOTE:`), trim pauses before
+steps: a test case shown beats one listed as not covered.
+
+**A check fails** (`DEMO CHECK FAILED`, exit 1, `FAILED_VIDEO:`): the gate missed it.
+Read the failed take's last frames, then decide which side is wrong. The change: run a fix
+round of the QC gate (`phase` 3, a fresh `dev` agent with the take's finding, then the whole
+gate again, the judge included), and record again after it; the video verifies nothing and
+this session marks no case. The
+scenario (a locator, a wait, a wrong reading of the case): fix it and record again. The
+failed take goes nowhere. A scenario that breaks off for another reason is fixed and
+recorded again.
+
+**The tool cannot run** (exit 5 from `open` or `record`, Mailpit not answering a scenario
+that shows the mailbox, or a voice that did not build, included), or the recording still
+fails after the scenario was fixed twice: report "Demo video: skipped (<reason>)" and go
+to Phase 6.
+No GIF and no recording in another browser replaces it.
+
+**Step 3: Attach the video to the task over the {{ odoo_channel }}**
+
+Per `odoo-tickets` → Attachments: `begin_upload` `<TASK-KEY>_demo.mp4` to the task, then
+`message_post` an internal note describing the demo with `attachment_ids` pointing at it:
+who takes part, and each step with its expected result and ✓, as the summary card has
+them.
+
+{% if odoo_mcp_server %}
+- **The upload fails**: report it with the file's path; the file stays in the env folder
+  and Phase 6 goes on.
+- **`begin_upload` is not in `{{ odoo_mcp_server }}`'s tools** (an older odoo-fast-mcp that
+  uv still has cached), and a video is never sent as base64: give the user the file's path
+  and ask them to drop `<TASK-KEY>_demo.mp4` on the task's chatter in Odoo, keeping its
+  name. Once they say it is there, find it (`search_read` `ir.attachment` `[["res_model",
+  "=", "project.task"], ["res_id", "=", <task id>], ["name", "=", "<TASK-KEY>_demo.mp4"]]`)
+  and post the same note. They do not attach it, or it does not arrive: report it with the
+  file's path.
+{% else %}
+- **The upload fails**, or the connector has no `begin_upload` (a video is never sent as
+  base64): report it with the file's path; the file stays in the env folder and Phase 6
+  goes on.
+{% endif %}
+- **A new take after a fix round**: a new attachment and a new note; the earlier video
+  stays on the task.
+- **The release note**: the deploy (Step 7.5) copies the task's newest
+  `<TASK-KEY>_demo.mp4` onto the task's release note, where every reader of the note can
+  play it: the cast is fictional so that the frames show nothing the note's audience may
+  not see; the deployer watches it before Publish.
+- **Never on the GitHub PR**: the frames show a copy of the production database.
+{% if status_mcp == 'teams' %}
+- **Teams**: a message about the demo carries the link to the task, never the file.
+{% endif %}
+
+Report: "Demo video: attached (N of N expectations met)" · "Demo video: skipped (<reason>)" ·
+"Demo video: not attached (<why>), file at <path>".

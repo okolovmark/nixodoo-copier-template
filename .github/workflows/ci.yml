@@ -350,6 +350,8 @@ jobs:
           for f in /tmp/gen/nix/scripts/*.sh /tmp/gen/.claude/hooks/*.sh /tmp/gen/.claude/skills/**/scripts/*.sh; do
             bash -n "$f"
           done
+      - name: Skill layout (SKILL.md length, links, the phase files pipeline-gates names)
+        run: python3 tests/test_skill_layout.py /tmp/gen
       # Every render ships mods (odoo-env-band, settings-sync, pipeline-gates; deploy-watch with a prod box).
       # The binary comes from the cache: every matrix job downloading it at once got 429s and
       # cut HTTP/2 streams from downloads.claude.ai. A cache miss (a new version, or one unused

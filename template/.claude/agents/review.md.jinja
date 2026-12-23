@@ -133,8 +133,8 @@ security / controllers / data / migrations), new dependencies, migrations needed
 ## Rules
 
 - **Investigate for full coverage, then report against a concrete bar** — don't
-  pre-filter by a vague sense of importance. (Opus 4.8/5 follow "only flag
-  significant issues" literally and will silently drop real bugs.) Report anything
+  pre-filter by a vague sense of importance: a finding you leave out for being
+  minor is a real bug nobody else sees. Report anything
   that could cause incorrect behavior, a wrong result, a test failure, data loss,
   or a security / permission gap. Pure style or naming preferences go in a short
   **Nits** group — surfaced, not dropped.
@@ -153,11 +153,11 @@ security / controllers / data / migrations), new dependencies, migrations needed
 - Genuinely nothing to report after a thorough pass → say exactly "No findings".
 - Focus on **Odoo {{ odoo_major }}-specific** patterns, not generic Python advice.
 
-## Symbol verification (MANDATORY before claiming "does not exist")
+## Symbol verification (before claiming "does not exist")
 
 Before flagging any call as a missing method/field/model — especially as **Critical** —
-you MUST verify the symbol does not exist via ALL of the following searches. A single
-narrow grep is NOT enough. Custom {{ project_name }} helpers are often defined far from the call site
+verify that the symbol does not exist with all of the following searches. A single
+narrow grep is not enough. Custom {{ project_name }} helpers are often defined far from the call site
 (e.g. `{{ module_prefix }}_intercompany` calls into `{{ module_prefix }}_stock`).
 
 For a method call like `self.env["model.name"]._some_method(...)`:

@@ -1,0 +1,89 @@
+# Technical Solution tab, checklist, test cases
+
+`<quiet>` is the quiet context of SKILL.md, "Connection & context flags".
+
+## Technical Solution tab — clarifying questions and `solution`
+
+The tab shows the task's clarifying questions, one `project.task.question` row
+each (task field `question_ids`), above `solution`: the technical solution /
+implementation plan, an Html field written on the task.
+
+| Field on `project.task.question` | Holds |
+|---|---|
+| `task_id` | The task (required). |
+| `round` | The round it was asked in, a name or a date: `"Alignment round, 2026-11-12"`. |
+| `question` | The question (Html). |
+| `addressed_to_id` | Who is asked (`res.users`); empty when nobody in particular. |
+| `answer` | The answer (Html). |
+| `answered_by_id`, `answered_on` | Who answered and when, stamped by the write that answers the row. |
+| `state` | `open` (default) / `answered` / `dropped`. |
+| `sequence` | The order on the tab. |
+
+**Always persist clarifying Q&A.** Whenever you ask the user clarifying
+questions while creating or refining a ticket — standalone or inside the
+`pipeline` — each question is a row and each answer goes on its row. Don't let
+a clarification live only in the chat. Every call with `<quiet>`:
+
+- **Ask a round**: one `create` per question, the same `round` on each:
+  ```
+  create(model="project.task.question", values={"task_id": <id>,
+    "round": "Alignment round, 2026-11-12",
+    "question": "<p>Which warehouses are in scope?</p>",
+    "addressed_to_id": <asked uid>}, context=<quiet>)
+  ```
+- **Record the answer**: `write` `project.task.question` `[<row id>]`
+  `{"answer": "<p>Only the main warehouse.</p>"}`. The row turns `answered`
+  and stamps `answered_by_id` / `answered_on` with you and now; an answer
+  someone else gave carries their `answered_by_id` in the same write.
+- **Drop a question** that no longer applies: `write {"state": "dropped"}`.
+  Back to `open` clears who answered and when.
+- **Read them**: `search_read` `project.task.question` `[["task_id", "=", <id>]]`
+  fields `["round", "question", "addressed_to_id", "answer", "answered_by_id",
+  "answered_on", "state"]`, order `"sequence, id"`.
+
+A round asked before the task existed: create its rows right after the task.
+Earlier rounds are never rewritten: a follow-up, or an answer that changes, is
+a row of a new round. When an answer changes scope or a design choice, also
+post the matching internal note (`Requirement Change` / `Design Decision`).
+
+## Checklist (`project.task.checklist.item`)
+
+- Create: `{"task_id": <id>, "name": "<step>", "user_id": <owner uid>}`;
+  without `user_id` the item is yours; optional `deadline`. The task lists its
+  items in `checklist_item_ids`.
+- States: `todo` (default) / `done` / `waiting` / `cancelled` — complete a
+  step with `write {"state": "done"}`.
+- Only the item's assignee or reviewer, as they were before the write,
+  changes its `state`, `name` or `user_id`. An item is found and read by
+  whoever can read its task, in the companies selected for the call.
+- Both with `<quiet>`: without `mail_auto_subscribe_no_notify`, a create and
+  every change of `state`, `name` or `user_id` notify the item's assignee and
+  reviewer, and on a reassignment the former assignee, never you.
+
+## Test cases (`project.task.testcase`)
+
+- Create: `{"task_id": <id>, "name": "<short scenario>",
+  "steps_to_execute": "<ol>…</ol>", "expected_results": "<p>…</p>"}` —
+  state defaults to `not_run`.
+- The result is the `state`: `not_run` / `passed` / `failed` / `waiting` /
+  `disputed` / `not_applicable`. With it: `verified_by_id`, `verified_on`,
+  `verification_kind` (`judge` / `manual` / `automated` / `demo`), `test_reference`,
+  `comments` (the evidence), and `is_from_holdout` on a case copied from a failed holdout
+  scenario. The result has no passed flag, and `todo` / `done` / `cancelled` are refused
+  (`project_ai_driven` 16.0.2.15.0 or later; `disputed`, `judge` and `is_from_holdout` from
+  16.0.2.34.0; a branch not ported yet lacks them).
+- **Only the `judge` agent records a result** (pipeline Phase 3, Check 3): the pipeline-gates
+  mod refuses `state`, the verification fields, `comments` and `is_from_holdout` to every other
+  agent and session, and once the run develops refuses the session any change to an existing case
+  but `test_reference` (information, never evidence). People set results in the Odoo UI: a Waiting
+  case after the deploy, Not applicable.
+  - The judge writes `{"state": "<state>", "verification_kind": "judge", "comments": "<per-step
+    evidence>"}`. A write of `passed`, `failed` or `disputed` stamps `verified_by_id` and
+    `verified_on` with the login and now, also on a case already in that state.
+  - `disputed`: the case contradicts the task's confirmed Alignment Summary or a decision
+    record, quoted in `comments`; it does not block.
+- Back to `not_run` clears verified by, on and the kind; the reference stays.
+- **Holdout scenarios** (`project.holdout.scenario`, their results `project.holdout.result`)
+  are hidden acceptance checks only the `judge` and `scenario-writer` agents read and write;
+  every other Odoo call naming them is refused and recorded. Never look for them; never put one
+  in a note, a brief or kb. A failed one comes back as a visible case with `is_from_holdout`.

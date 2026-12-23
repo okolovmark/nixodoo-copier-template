@@ -1,0 +1,163 @@
+{# the production's task fields: odoo_prod_version, the Odoo at odoo_prod_url, not the project's own #}
+{% set hours = 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' %}
+{% set actual = ', "actual_hours": <focused hours>' %}
+{% set done = ', "state": "1_done"' if odoo_prod_version != '16.0' else '' %}
+# Phase 7: Memory Closure
+
+After the pipeline completes — success, abort, or user-interrupted — close out memory state. Every run ends with it: skipping it leaves WIP entries stale and loses session history.
+
+Phase 7 runs once the PR is merged{% if prod_ssh_host %} and deployed{% endif %}, or the user ends the run with the PR
+awaiting review, or the run is blocked; until then review comments and red checks come back as
+fix rounds (Phase 6, After the PR). In a split run the child runs it; the mother ended at the
+hand-off.
+
+When `mcp__pipeline-gates__tasks` is listed, mark the block's finished tasks `done` with it
+**before** you call `mcp__pipeline-gates__phase` for Phase 7: Phase 7 ends the run, and a `tasks`
+call after it changes nothing. Mark the checklist items the run completed `done` over the
+{{ odoo_channel }} (`project.task.checklist.item` → `write {"state": "done"}`).
+
+## Step 0: Keep the session env — never tear it down on your own
+
+**Do NOT run `wt-stop.sh`.** The task may not be finished (review fixes,
+follow-ups, more iterations), so keep the worktree + env + DB and leave
+`odoo{{ dev_service_suffix }}-wt@<slug>.service` running. Report that the env is kept at `<WT>`
+(`wt-start.sh <slug>` re-attaches the same branch if a later session needs it).
+
+Teardown is **user-gated**: only when the user explicitly says the session /
+task is finished do you **ask** — "drop the worktree `<slug>` (env + DB)?" —
+and run `wt-stop.sh <slug>` **only after they say yes**. Never infer "done"
+from a green pipeline or a merged/awaiting-review PR.
+
+## Step 0b: The session row on each task
+
+Every task of the block gets this session's row on its Sessions tab (`odoo-tickets` → Sessions
+of a task): `create` `project.task.session` `{"task_id": <id>, "session_id":
+"<this session's id: echo $CLAUDE_CODE_SESSION_ID>", "outcome": "<one line: what this session
+did for the task>"}` with the quiet context. A second close of the same session updates its row.
+A database without the model (`project_ai_driven` older than 16.0.2.12.0, or a branch it is not
+ported to yet) skips this step.
+
+## Step 1: Close the run's kb task (and the ticket together)
+
+- **Pipeline succeeded + PR merged** → `kb done <WIP_ID> "PR <url> merged"`, and close
+  the ticket per `odoo-tickets`: revise its title and description to what the run
+  found (*Revise title and description before Delivered*; the user confirms the
+  draft), then `write {"stage_id": <Delivered>{{ done }}{{ actual }}}`. `actual_hours` is the run's
+  focused hours, the mother's share (on the group's kb task, `kb show <WIP_ID>`) and this session's
+  together, overlaps counted once, waits excluded, split over the block's tasks by their anchor prices (`{{ hours }}` /
+  `estimate_coefficient`, or `{{ hours }}` where the coefficient is empty; `estimate` →
+  Calibration loop). No `pr_uri` write here: Phase 6
+  recorded the pull request on the task, and the closing rule sets Resolution `code`
+  for a task that has one. A task of the block that ends without a pull request closes
+  with its `resolution` (`odoo-tickets` → Lifecycle)
+- **Pipeline succeeded + PR awaiting review** → `kb append <WIP_ID> "PR <url> awaiting review"`;
+  the task stays open and the ticket in Development; the session that later merges{% if prod_ssh_host %} and deploys{% endif %}
+  the PR closes both, as the bullet above does.
+- **Pipeline aborted** → `kb append <WIP_ID> "BLOCKED: <reason>"`; a blocker with a record of
+  its own gets `kb link <blocker> BLOCKS <WIP_ID>`. Post an internal note to the ticket
+  (`Progress` category) with the reason; if a specific task blocks it, create + link that blocker
+  on the ticket's `depend_on_ids` ([sub-tasks-and-blockers.md](sub-tasks-and-blockers.md)) and name it in the reason.
+
+## Step 2: Ask about OPEN_THREADs
+
+Nothing in `ALL_OPEN_THREADS` (accumulated across Phases 2–4) is filed unasked. Drop first what
+is not the user's to decide: master-data errors and wishes the user has not taken on are named
+once in the report; drift this run caused is fixed now. Show the rest as a numbered list, then
+ask with AskUserQuestion, one question per thread, up to four per call, each with these answers:
+
+- **Here**: do it in this session, after the final report. An unrelated fix gets its own
+  commit, and goes into the run's PR only on the user's word;
+- **kb**: a kb task, linked to the run;
+- **Odoo**: a ticket, created per `odoo-tickets` (a ticket for someone else gets its handover
+  note). `kb sync odoo` brings the user's own tickets into kb; no `kb add` for it;
+- **Skip**: nothing is filed.
+
+A kb pick:
+
+```bash
+kb add "<description — file:line>" --scope {{ kb_scope }} --tag <area> --link RELATED:<WIP_ID>  # user-picked-kb
+```
+
+`<area>` is the area the thread is about (`kb tags`), often the run's own. Exit 5 lists similar
+records: a thread already on file gets `kb append <its id> "<what this run saw>"` instead;
+one that only looks alike goes in with `--distinct`. Collect each thread's pick, and the new
+ids and keys, for the session record.
+
+## Step 2b: Record decisions
+
+Run `ALL_DECISIONS` (and the grill's Alignment Summary, if Phase 1 grilled)
+through the `domain-modeling` three-part test: hard to reverse + surprising
+without context + a real trade-off. Each qualifying decision → a decision record, per the
+skill's "Writing a record":
+a `project.decision.record` in production Odoo with the run's tasks in `task_ids`, accepted once
+the user confirms its text.
+Its key goes into the body of the run's PR, under a `Decision records:` line (`gh pr edit <url>
+--body-file <f>`, merged or not), so the change names the decision it carries; a public
+repository's PR names none (`gh repo view <owner/name> --json visibility`).
+Most runs produce zero records — that is the intended shape.
+Also flush the glossary terms the grill resolved (the brief's Alignment Summary) and any that
+resolved during the run but were not yet written to `<ENVREPO>/CONTEXT.md`. A run with something to write here and no
+`<ENVREPO>` yet gets one first: `wt-start.sh <slug> --env-repo` (the DB is reused).
+
+A decision that misses the ADR test but should outlive the chat → `kb add "<decision>" --kind decision --summary "<one line>" --tag <area> --link RELATED:<WIP_ID>`.
+
+## Step 3: Write the session record
+
+The run is the session's work (one run per session), so its summary is the session record, in the
+journal shape — fixed section names, in this order:
+
+```bash
+kb session close --title "<TASK-KEY> pipeline — <one-line task summary>" --body-file <file>
+```
+
+```
+Intent: <TASK-KEY> pipeline — <one-line task summary>
+Tags: #pipeline #<module tag> <+ work-type tag>
+Files touched:
+- M <path>          (A/M/D prefixes, from ALL_FILES_CHANGED)
+Done:
+- <key outcomes — include "PR <url>" and the gate outcome>
+- [WIP_ID]: <how it ended — done + ticket Delivered / awaiting review / blocked>
+Decisions:
+- <from ALL_DECISIONS, or "none">
+Open threads:
+- <each thread with the user's Step-2 pick: [<id>] kb / <KEY> ticket / here / skipped; or "none">
+```
+
+`close` is idempotent and the body is written again by a later close: when the session goes on
+past the run, carry this block into that close.
+
+## Step 4: Final report
+
+> Phase 7: Memory closed
+> — session record written (`kb session current`)
+> — WIP [WIP_ID] → <done / awaiting review / BLOCKED>
+> — open threads: N asked — kb <ids>, tickets <keys>, here <n>, skipped <n>
+> — decision records written: <keys, or "none">; CONTEXT.md: <terms added, or "unchanged">
+> — worktree: kept at <WT> (not dropped — ask the user before teardown)
+> — pipeline complete
+
+In a split run, offer to archive this child, and the mother once none of its other children
+still works (`mcp__ccd_session_mgmt__list_sessions` `{"linked": true}`); archive
+(`mcp__ccd_session_mgmt__archive_session`) only on the user's yes.
+
+## The final summary
+
+The session that runs Phase 7 ends with it:
+
+```
+## Pipeline Summary
+- Task: <TASK-KEY> — <description>
+- Development: DONE — <files changed>
+- QC gate: PASS — <review summary> · tests green · judge <the JUDGE: line> · <N fix loops>
+- Docs: <modules documented — fragments / diagrams / README>
+- Release note: <notes/<key>.html — title / none — why>
+- Demo video: <attached / skipped (<reason>)>
+- PR: <URL>
+{% if prod_ssh_host %}
+- Deploy: <deployed / merged / awaiting the user's command>
+{% else %}
+- Merge: <merged / awaiting the user's command>
+{% endif %}
+- Odoo task: checklist updated, pull request recorded, internal notes posted
+```

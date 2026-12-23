@@ -1,0 +1,62 @@
+# Gates as code (the pipeline-gates mod)
+
+When `mcp__pipeline-gates__phase` is listed, the gates are enforced by the mod, not only by this
+text:
+
+- Call `mcp__pipeline-gates__phase` at the start of every phase, with `task` once Phase 1 knows the
+  key. It refuses Phase 2 and later while {% if status_mcp == 'teams' %}the Teams status or {% endif %}the grill gate is closed, and Phase 6
+  and later until the QC verdict passed; the refusal says what is missing.
+- The `dev` agent and every code edit (a file under `.worktrees/`, or an addons source file in any
+  other checkout, the tooling's own `.claude/` and `/tmp/` aside; written by Edit or Write, or by a
+  shell command whose text names the file it writes) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
+  {%+ endif %}the user pressed **confirm** (or **mechanical**): in the pipeline pane, or in the dialog the
+  mod opens, with a push to their phone, when a step waits on the grill gate. `gh pr create` is refused
+  until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`
+  agent, a green test run (more than 0 tests) and a `judge` whose `JUDGE:` line ends
+  `blocking: none`, all since the last code change; a later code change voids it. A shell command's
+  change to code is also read from the code repositories' git state before and after it runs (and at
+  the next command, for one in the background): it voids the pass, and one made while the gates were
+  closed is kept as a block in the pane.
+- A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3: one
+  budget for both. A `SendMessage` into an old `dev` agent or into a judge is refused, and a
+  fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in
+  the session that develops.
+- **The holdout store** (`project.holdout.*`): an Odoo call that names it is refused to every
+  session and agent but `judge` and `scenario-writer`, in a run or not, and each refusal is kept on
+  the run. The scenarios are hidden from the session that develops on purpose: never look for them.
+- **Test cases**: only `judge` writes a result (`state`, `verified_by_id`, `verified_on`,
+  `verification_kind`, `comments`, `is_from_holdout`). In task reading the session creates, edits and
+  deletes cases; once the run develops (its first `dev` agent, a code change, the QC gate, or a
+  child's start), and whatever phase or run it starts after (the next task's reading goes to a new
+  session), the session and its agents only create new ones (and may set `test_reference`); a
+  handed-off session and `scenario-writer` write none; the
+  judge never edits a case's text or deletes one. People in the Odoo UI are not gated.
+- **The scenario-writer** is spawned in task reading only: once the run develops, or from a
+  handed-off session, the spawn is refused (but for block tasks not developed yet, named on its
+  prompt's first line), and so is a `SendMessage` into one. It reads Odoo and writes nothing in it
+  but scenarios; its shell runs `kb search`, `kb show` and `kb adr check` only.
+- **The judge's prompt** is the template of Phase 3, Check 3, and nothing else: its slug an env of
+  this project, its URL that env's own, its modules modules of that env's farm. The judge reads no
+  source and no test output (under `.worktrees/` only the env's `odoo.log`, `odoo.conf`, `port`,
+  `db` and `browser/`), runs no `git`, `gh` or folder scan, and its verdict counts only when no code change came
+  after its spawn; a blocking verdict after a QC pass voids the pass.
+- A block of tasks is one run (one status, one grill alignment): start it with all the keys, or
+  call `mcp__pipeline-gates__tasks` with `add` (`"{{ ticket_prefix }}-1234 short title <its _url>"`, the `_url` the
+  {{ odoo_channel }} returns for the task: the pane gives it an open-in-Odoo link) before the first phase
+  that names another task of the block. Mark each task `active` when you start on it and `done`
+  when it is finished (in the PR, or closed without code; several may share one PR): the user
+  follows the block's progress in the pipeline pane and band.
+- Only the user opens a gate or ends a run by hand: `/pipeline-gate open <{% if status_mcp == 'teams' %}status|{% endif %}grill|qc|rounds> <reason>`,
+  `/pipeline-gate end`. Never ask for that to get past a refusal you can satisfy.
+- **A split run** keeps a run in each session. The mother calls `phase` for 0 and 1 (and 2,
+  only to have the grill confirmed), then `mcp__pipeline-gates__hand_off` once its children are
+  started: that ends its run, and it is refused while the {% if status_mcp == 'teams' %}status or {% endif %}grill gate is closed. After it
+  the mother's session spawns no `dev`, edits no code, opens no PR and starts no run, until the
+  user releases it with `/pipeline-gate end`. The
+  child, loaded as `child <TASK-KEYS>`, runs on the {% if status_mcp == 'teams' %}status and {% endif %}grill gates opened in the mother's
+  run for that task (in progress or handed off), never on ones that run took from another;
+  each gate's row names the run it came from ("…, taken from the <KEY> run of session <id>").
+  It calls `phase` for 2 to 7 and marks the block's tasks. Its QC gate is its own: its
+  `gh pr create` and its Phase 7 wait for its own pass. A child that finds no mother run to take
+  its gates from (a released hand-off, another key) says so and leaves the way on to the user:
+  {% if status_mcp == 'teams' %}a status sent from the child, {% endif %}the grill dialog, or `/pipeline-gate open <gate> <reason>`.
