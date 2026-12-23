@@ -1,0 +1,33 @@
+# Phase 2: Development
+
+**A bug fix starts from a run.** Before the `dev` agent, run the reproduction the brief or the
+ticket gives on the untouched worktree (`{{ dev_odoo_cmd }} shell -c <CONF>` with the script on
+stdin, rolled back). One that does not fail as described is varied until something does, and
+`dev` is briefed on the reproduction measured; a description of how a bug fails is a hypothesis
+until it ran.
+
+Spawn the **`dev`** subagent:
+
+> <PROJECT_RULES_BLOB>
+>
+> Your task: <TASK DESCRIPTION>.
+> **Work in the worktree `<WT>`** — all file edits and any `git` commands run
+> there (module files are at `<WT>/<module>/…`). Do NOT touch
+> `${{ project_dir_var }}/src/{{ custom_repo_name }}` (the user's main checkout).
+> Write complete, production-ready code following the project rules above.
+> Write the tests ALONGSIDE the code (project Rule 2 — every change ships
+> with tests): `TransactionCase` tagged `('post_install', '-at_install')`,
+> in the module's `tests/` dir, `tests/__init__.py` updated. Write each new test before
+> the fix and run it once without it: every new test must fail on the pre-fix code; report the
+> outcome per test.
+> Run only the test classes you touch (your definition, "Token economy"); the
+> whole suite and the tours run in the QC gate.
+> The env is `<slug>`: any look at the UI, the phone check included, goes through
+> `wt-browser.sh <slug>`.
+> When done, return the structured closing block (FILES_CHANGED / OPEN_THREADS / DECISIONS).
+
+The `dev` agent has style, code-patterns and ui-design preloaded. A slice of a big task is its own
+spawn; a slice never inherits the previous slice's agent.
+
+Wait for completion. Run `git -C <WT> diff --name-only` to confirm what changed. If the dev phase ADDED a new module dir, re-run `wt-start.sh <slug>` so the session farm picks it up before any test run. Append `FILES_CHANGED` → `ALL_FILES_CHANGED`, `OPEN_THREADS` → `ALL_OPEN_THREADS`, `DECISIONS` → `ALL_DECISIONS`.
+Report: "Development complete. Files changed: <list>"

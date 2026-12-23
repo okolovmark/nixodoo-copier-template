@@ -167,12 +167,12 @@ for path in sorted(pathlib.Path("template/.claude").rglob("*")):
                   "kb adr check" in paragraph and "decision records unavailable" in paragraph, paragraph[:300])
 for expected in ("agents/dev.md.jinja", "agents/review.md.jinja", "agents/verify.md.jinja",
                  "skills/code-patterns/SKILL.md.jinja", "skills/pre-pr-checklist/SKILL.md.jinja",
-                 "skills/pipeline/SKILL.md.jinja", "skills/domain-modeling/SKILL.md.jinja"):
+                 "skills/pipeline/references/phase-0-memory.md.jinja", "skills/domain-modeling/SKILL.md.jinja"):
     check(f"{expected}: reads decision records", pathlib.Path("template/.claude", expected) in readers)
 grill = pathlib.Path(f"{SKILLS}/grill/SKILL.md.jinja").read_text()
 check("grill: an unavailable copy reported, never taken for none",
       "decision records kb says are unavailable are reported as such, never taken for none" in grill)
-pipeline = pathlib.Path(f"{SKILLS}/pipeline/SKILL.md.jinja").read_text()
+pipeline = pathlib.Path(f"{SKILLS}/pipeline/references/phase-1-task.md.jinja").read_text()
 check("pipeline: the task start's kb context needs kb adr check before 'none apply'",
       "No decision record in the list\n     counts only once `kb adr check` passes" in pipeline)
 text = render(DOMAIN)

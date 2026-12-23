@@ -1,0 +1,45 @@
+# Phase 4: Documentation
+
+After the gate passes, spawn the **`documenter`** subagent:
+
+> <PROJECT_RULES_BLOB>
+>
+> Document this run's changes. **Work in the worktree `<WT>`** — never in
+> `${{ project_dir_var }}/src/{{ custom_repo_name }}`.
+> Task: <TASK-KEY> — <one-line summary>. Changed files: <ALL_FILES_CHANGED>.
+> For each changed module: create/update the OCA readme fragments
+> (`readme/*.rst`), update any `readme/*.puml` schema the change touches (or
+> add one for a new non-trivial data model/flow), fill missing docstrings on
+> new/changed public methods, set `__manifest__.py` summary/description if
+> missing or stale, then regenerate README.rst (command in your agent
+> definition). A changed module with no `readme/DESCRIPTION.rst` yet gets
+> BOOTSTRAPPED per your bootstrap rule: investigate the whole module and
+> write full baseline docs — docs accrete as modules get touched.
+> Docs only — do not change behavior.
+> When done, return the closing block (FILES_CHANGED / OPEN_THREADS /
+> DECISIONS / PR_DESCRIPTION).
+
+Wait for completion. Verify with `git -C <WT> diff --name-only` +
+`git -C <WT> diff <behavior files>` that only documentation surfaces changed
+(`readme/`, `README.rst`, `static/description/index.html`, docstring-only `.py`
+hunks, manifest `summary`/`description`); anything else → revert that hunk and
+re-spawn naming the violation. Append returns to the running lists; hold
+`PR_DESCRIPTION` for Phase 6.
+
+Report: "Documentation: <modules> — fragments updated, <n> diagrams, README regenerated."
+
+# Phase 4b: Release note
+
+Right after Documentation, in this session (not a subagent: the note needs the
+run's context, the ticket, the grill and the test cases), follow the
+**`release-note`** skill: write `{{ module_prefix }}_release_notes/notes/<key>.html` in
+`<WT>` for a change users will see, or record that there is none. The file is
+part of the PR; the deploy loads it unpublished and the deployer publishes it.
+Add the path to `ALL_FILES_CHANGED`.
+
+It runs inside Phase 4: no `phase` call of its own. A note file is no code
+change (the `release_notes` loader skips a file it cannot read and logs it), so writing one
+leaves the QC pass standing, and no review or test run reads it: the skill's
+own checks are the only ones it gets.
+
+Report: "Release note: `notes/<key>.html` — <title>" or "Release note: none — <why>."

@@ -12,6 +12,22 @@ export const PHASES = [
   'Memory closure',
 ] as const
 
+// where the pipeline skill keeps each phase's steps, in the order of PHASES
+export const PHASE_FILES = [
+  'phase-0-memory.md',
+  'phase-1-task.md',
+  'phase-2-development.md',
+  'phase-3-qc-gate.md',
+  'phase-4-documentation.md',
+  'phase-5-demo.md',
+  'phase-6-pull-request.md',
+  'phase-7-closure.md',
+] as const
+
+export function phaseFileLine(phase: number): string {
+  return `Phase ${phase}'s steps: .claude/skills/pipeline/references/${PHASE_FILES[phase]} (read it before the first one, and again after a compaction)`
+}
+
 export const GATE_LABELS: Record<GateName, string> = {
   status: 'Teams status',
   grill: 'grill alignment',

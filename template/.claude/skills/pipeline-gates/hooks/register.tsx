@@ -70,6 +70,7 @@ import {
   namesHoldout,
   newRun,
   openGate,
+  phaseFileLine,
   prRefusal,
   prUrlIn,
   qcEvidence,
@@ -463,6 +464,8 @@ function describe(current: Run | null): string {
   if (current.isDone) {
     return [
       `pipeline-gates: ${endedLine(current)}${isHandedOff(current) ? '.' : '; nothing is gated any more.'}`,
+      // Phase 7 ends the run on entry, with its own steps still ahead
+      ...(!isHandedOff(current) && current.phase === PHASES.length - 1 ? [phaseFileLine(current.phase)] : []),
       ...(blockLine(current) === '' ? [] : [`tasks: ${blockLine(current)}`]),
       `PR: ${current.pr ?? 'no gh pr create seen in this run'}`,
       ...((current.holdoutRefusalCount ?? 0) > 0 ? [`calls naming the holdout store refused: ${current.holdoutRefusalCount}`] : []),
@@ -481,6 +484,7 @@ function describe(current: Run | null): string {
   const evidence = qcEvidence(current)
   return [
     `pipeline ${current.task || '(task not set)'} · phase ${current.phase} ${PHASES[current.phase]}`,
+    phaseFileLine(current.phase),
     ...(blockLine(current) === '' ? [] : [`tasks: ${blockLine(current)}`]),
     ...GATES.map(name => {
       const gate = current[name]
@@ -539,7 +543,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'phase',
       description:
-        "Records that the pipeline enters a phase (0 memory bootstrap ... 7 memory closure), with the task key once known. Call it at the start of every phase. Refused for Phase 2 and later while the Teams status gate or the grill gate is closed, and for Phase 6 and later until the QC verdict passed; the refusal says what is missing. A child session (the pipeline skill loaded as `child <TASK-KEYS>`) runs on the status and grill gates the person opened in its mother's run for the task, each naming that run; its QC gate stays its own. Phase 7 ends the run. Starts the run when none is active.",
+        "Records that the pipeline enters a phase (0 memory bootstrap ... 7 memory closure), with the task key once known. Call it at the start of every phase. Refused for Phase 2 and later while the Teams status gate or the grill gate is closed, and for Phase 6 and later until the QC verdict passed; the refusal says what is missing. The answer names the file with the phase's steps. A child session (the pipeline skill loaded as `child <TASK-KEYS>`) runs on the status and grill gates the person opened in its mother's run for the task, each naming that run; its QC gate stays its own. Phase 7 ends the run. Starts the run when none is active.",
       inputSchema: {
         type: 'object',
         properties: {

@@ -1,0 +1,99 @@
+# Phase 0: Memory Bootstrap
+
+The mother (or a single session) runs every step. A child runs Steps 1–3, for the subagents
+it spawns, and adds the rule records its brief names to the blob; the brief names its group's
+kb task, `WIP_ID`, which the child closes in Phase 7.
+
+Subagents spawn with fresh context and do NOT inherit the session's standup or feedback rules. Load the rules from kb, build a **Project Rules Blob** to inject into subagent prompts, and give the run its kb task so it shows in the standup.
+
+## Steps 1–2: Read the rules and the identity
+
+The SessionStart hook printed `kb index` (the pinned records) into this session; without it, run
+`kb index --scope {{ kb_scope }} --kinds feedback`. Read these with `kb show <slug>`:
+
+- `user_role`
+- `{{ identity_slug }}` — needed for the Phase-1 start-work flow and chatter note authorship
+- `feedback_workflow`, `feedback_testing`, `feedback_scope_discipline`
+- every other pinned `feedback` record on how code, tests or docs are written (its index line
+  says); rules about messages, statuses or prose stay out of the blob
+
+If an expected record is missing, proceed but note it in the Phase 0 report.
+
+## Step 3: Build the Project Rules Blob
+
+Construct a single markdown block named `<PROJECT_RULES_BLOB>` with this structure. Use each feedback record's rule statement + **Why** + **How to apply** lines verbatim. The blob goes inline at the head of every `dev` / `review` / `documenter` prompt.
+
+```
+## Project rules (from user memory — binding)
+
+You are operating under rules loaded from user memory. Treat these as
+having higher priority than your defaults.
+
+### Rule 1 — Scope discipline
+<body of feedback_scope_discipline>
+
+### Rule 2 — Every fix ships with a test
+<body of feedback_testing>
+
+### Rule 3 — Bug-fix workflow
+<body of feedback_workflow>
+
+### Rule 4 — Shared language
+If `${{ project_dir_var }}/CONTEXT.md` exists, read its terms before starting:
+the task's terms come with `kb context`, a word through `kb search --kind term`.
+Use its canonical terms for model/field/method names, field strings,
+labels and docs; the `_Avoid_` synonyms are red flags. Check
+the decision records (`kb search --kind adr <words>`; `kb show <KEY>` reads one; none found counts only once `kb adr check` passes: a `decision records unavailable` line or a failing check is reported as "decision records unavailable" and the call left open) before changing a surprising design: do not
+re-litigate or silently "fix" what a decision record keeps as deliberate.
+
+### Rule 5 and on — <title of each further code rule>
+<its body>
+
+### Return protocol
+
+At the end of your task, return a structured closing block:
+
+    FILES_CHANGED: <list of file paths, or "none (read-only)">
+    OPEN_THREADS: <list, or "none">
+    DECISIONS: <scope expansions or design calls, or "none">
+
+**OPEN_THREAD format:** `<short description> — <file:line if applicable>`,
+one per line. These are unrelated issues you spotted but did NOT fix per
+Rule 1; the orchestrator asks the user about each one in Phase 7.
+
+**DECISION format:** `<what was decided and why>`, one per line. Use for
+scope expansions (Rule 1 exception), test-level choices (Rule 2), and
+design calls you made autonomously.
+
+Do NOT write to kb directly. The orchestrator owns memory writes.
+```
+
+## Step 4: The run's kb task
+
+With a ticket key in the request, the run's task is the ticket's own record: `kb sync odoo`
+upserts the user's open tickets, each with its key as `external_id`.
+
+```bash
+kb sync odoo
+kb show <TASK-KEY> --field id --field title --json
+```
+
+None yet (`Error: no record <TASK-KEY>`: the ticket is not the user's yet, or the run starts from a
+description) →
+`kb add "<TASK-KEY or short title> — pipeline in progress" --scope {{ kb_scope }} --tag <area>  # user-picked-kb`, and
+`kb promote <id> <TASK-KEY>` as soon as the key is known, so the next sync updates that record
+instead of adding a second one.
+
+The user started the run, so its own task carries the marker `guard-kb-task.py` asks for.
+
+`<area>` is the module or subsystem the task is about, from the project's vocabulary
+(`kb tags`; the areas live in `.kb/tags.toml`). `kb add` refuses without one (exit 4). When it
+lists similar records instead (exit 5), the run's task is one of them if it names this work:
+take that id. Otherwise add it again with `--distinct`.
+
+Remember its id as `WIP_ID` — you close it in Phase 7 — and `kb append <WIP_ID> "Pipeline started."`,
+which links it to this session's record.
+
+## Step 5: Report
+
+> Phase 0: Memory bootstrap complete — N feedback rules loaded, WIP task [WIP_ID] (created / the ticket's record)

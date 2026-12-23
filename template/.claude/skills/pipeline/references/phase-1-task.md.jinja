@@ -1,0 +1,210 @@
+{# the production's task fields: odoo_prod_version, the Odoo at odoo_prod_url, not the project's own #}
+{% set hours = 'planned_hours' if odoo_prod_version == '16.0' else 'allocated_hours' %}
+# Phase 1: Task Reading & Context Gathering
+
+Before spawning any subagent:
+
+0. **Resolve & read the task** (URL or {{ ticket_prefix }} key) — over the {{ odoo_channel }} per
+   `odoo-tickets` (never Chrome):
+   - Resolve: id from the URL (`#id=<n>`), or
+     `search_read` `[["key", "=", "{{ ticket_prefix }}-xxxx"]]`
+   - `WIP_ID` must be this ticket's kb record (`external_id` = the key). One
+     made by hand in Phase 0: when the Phase-0 `kb show <KEY>` finds the ticket's
+     record now, `kb merge <WIP_ID> <its id>` and take its id as `WIP_ID`;
+     otherwise `kb promote <WIP_ID> <KEY>`. Never a second ticket or record.
+   - Read the task with one read of the task's `brief` field (`odoo-tickets` → Read a task: the
+     brief): `read [id] ["brief"]` gives the header (stage, type, estimate, hours, deadline), the
+     related tasks (**Sub-tasks**, **Blocked By**: a task already blocked is flagged to the user
+     before starting), the pull requests, the description (functional requirements), the
+     question rows (an Open row is a question still waiting for its answer), the solution,
+     the checklist, the test cases, the sessions, the last 10 notes and the attachments; question
+     rows, checklist items, test cases and attachments carry their ids for the writes that follow.
+     A database without the field (`project_ai_driven` older than 16.0.2.14.0, or a branch it is
+     not ported to yet) reads them one by one, as `odoo-tickets` lists them.
+   - **What kb knows** about the task's areas: `kb context <WIP_ID>`, as the `odoo-tickets`
+     start-work flow runs it (an untagged record is tagged first). Read the body of every
+     knowledge record it lists, `kb show <id>`, before the grill and the brief: a line is
+     the record's title, what binds the task is in its body. No decision record in the list
+     counts only once `kb adr check` passes; a `decision records unavailable` line goes into
+     the brief as such, with no "none apply".
+   - **Type tags, once the grill settles what the work does** (a migration, a data fix by SQL
+     or script, a refactor): the run's record and each block task's record get that type,
+     `kb edit <id> --tag migration` (`kb tags` lists the types). `kb context` pulls a type's
+     knowledge records from any area, so a rule another module's run left for that kind of
+     work reaches this task only through its type tag.
+   - **A tag change runs it again.** Every change to the tags of the run's record or of a
+     block task's record, area or type (`kb edit <id> --tag <tag>`), is followed at once by
+     `kb context <id>` and `kb show` of each knowledge record the new list adds. After the
+     hand-off a tag change is the child's, and so is that read.
+
+1. **Take the ticket into work** (start-work flow from `odoo-tickets`) —
+   after step 0, because the status ETA needs `{{ hours }}` /
+   `effective_hours` / `date_deadline`:
+   - move it to the **Development** stage (`write {"stage_id": …}` with
+     `tracking_disable` context); assign the owner if unassigned
+   - the move needs a `task_type` and `{{ hours }}` above zero on the task
+     (step 0 read both): the same write sets a missing one, per the
+     `odoo-tickets` start-work flow, or the move is refused
+{% if status_mcp == 'teams' %}
+   - **Rebalance the user's other deadlines** — a new in-scope ticket pushes
+     existing work out, so run the `my-status` `rebalance` flow now (it
+{% if task_timeline %}
+     re-estimates and shifts the **Planned Dates** window
+     `planned_date_start`/`planned_date_end` of the user's other open assigned
+     tasks to absorb this one, and their `date_deadline` in sync with it{% if team_dashboard_deadline %},
+     except in projects flagged AI-driven, where it follows on its own{% endif %}). See `my-status`.
+{% else %}
+     re-estimates and shifts the `date_deadline` of the user's other open
+     assigned tasks to absorb this one). See `my-status`.
+{% endif %}
+   - **Send the Teams status: Phase 2 waits until it is sent.**
+     Run the `my-status` `send` flow (current ticket + ETA + next up, draft →
+     the user's go → the team chat). When Teams is not reachable, `my-status`
+     says what the user does; the run pauses until the send succeeds. The
+     pipeline-gates mod opens its status gate on that send.
+{% endif %}
+
+2. **Grill gate — align before building.** Classify the task:
+   - **Feature-shaped** (new module, new model/engine/report, redesign,
+     cross-module flow, anything whose Description leaves the domain model
+     underspecified) → run the **`grill` skill** now and **PAUSE the pipeline
+     until the user explicitly confirms its Alignment Summary** — same
+     blocking semantics as the status gate above. Never spawn `dev` on an
+     unconfirmed understanding; a wrong domain model costs an engine rework,
+     not a review fix. With the pipeline-gates mod the confirmation is the
+     user's press, never a typed "ok": after the Alignment Summary call
+     `mcp__pipeline-gates__phase` for Phase 2. The mod pushes a notification
+     to the user's phone and asks them in a dialog (Confirm / Mechanical /
+     Not yet); the call goes on once they press, and the pane's **confirm**
+     button does the same. On Not yet, or no answer, stop and wait for them.
+     The answer names Phase 2's file; finish the steps below first (a mother then hands off,
+     [hand-off.md](hand-off.md)).
+   - **Mechanical** (typo, one-field change, clear bugfix with a
+     reproduction) → skip the grill (with the mod, call Phase 2 and the user
+     presses **Mechanical** in the dialog or the pane); ask only if a real ambiguity surfaces —
+     and a real ambiguity discovered in ANY later phase re-opens a focused
+     grill round. A task that adds or changes an exemption or a state rule
+     (a one-field readonly or required change included) is not mechanical for
+     the grill's **Rule tables** round: it runs that round and waits for the
+     requester's confirmation before Phase 2.
+
+   The confirmed Alignment Summary goes on each task of the block as a `Design Decision` internal
+   note headed "Alignment Summary (confirmed by <user>, <date>)": the judge reads it there as the
+   top of its precedence.
+
+   **Persist every clarifying round to the task's Technical Solution tab**
+   per `odoo-tickets` (question rows, `project.task.question`):
+   - A round of rows: one per question you asked, `round` naming the round,
+     `addressed_to_id` the person asked; the user's answer to each goes on its
+     row (`write {"answer": …}`), which stamps who answered and when.
+   - A new round adds rows; earlier rounds are never rewritten.
+   - This applies to **every** clarifying exchange about the task — the grill
+     rounds here, and anything later in the pipeline (e.g. mid-development
+     feedback), not just the first round.
+   - When an answer changes scope or settles a design choice, also post the
+     matching internal note (`Requirement Change` / `Design Decision`).
+   - A question for a stakeholder is an Open question row addressed to them
+     (`addressed_to_id`; named in the question when they have no login); the
+     assumptions ledger goes to the Technical Solution or a note — never chat-only.
+
+3. **Enrich Technical Solution** — when the `solution` tab is empty, under ~50 words, or lacks implementation specifics (just restates the description):
+   a. Analyze the Description tab content **and any answers captured in the previous step**
+   b. Spawn an **Explore** agent to research the affected modules:
+      > Explore the codebase for: <key models/features mentioned in description>.
+      > Find: existing models, fields, views, security rules, and patterns.
+      > Report: file paths, model names, existing field names, view IDs.
+   c. Produce a Technical Solution from description + codebase analysis using the template below
+   d. Write to the task: `write [id] {"solution": "<html>"}` with the quiet context (per `odoo-tickets`)
+   e. Post an internal note: "Technical Solution auto-generated by pipeline based on task description and codebase analysis"
+
+   **Sections**, as HTML for the rich text field, adapted to the task (skip what does not apply;
+   the goal is actionable technical clarity): Affected Models (new or extended models, new and
+   modified fields with type and purpose, new and modified methods), Views (view xml ids and what
+   changes, new views), Security (access rights per group, record rules), Business Logic (computed
+   fields and their dependencies, constraints, onchanges, state transitions, crons), Dependencies
+   (manifest `depends`, external libraries), Migration Notes (data migration, backward
+   compatibility, impact on existing records).
+
+4. **Populate Test Cases** — when the Test Cases tab is empty or has fewer than 3 cases, or a confirmed grill rule table has a row no case covers yet, create comprehensive `project.task.testcase` records over the {{ odoo_channel }}:
+
+   a. Derive test cases from the Description + Technical Solution. Every
+      confirmed row of a grill rule table is a case of its own, its example
+      record in the steps
+   b. Cover the happy path, edge cases (empty, boundary and maximum values, special
+      characters), negative cases (invalid input, unauthorized access, missing data), access
+      control per role (admin, manager, user, outsider), data integrity (computes, constraints,
+      cascades), the UI (visibility, buttons, labels) and regression.
+
+   c. Each test case has:
+      - **Name**: Short, descriptive (e.g. "Verify stage change blocked for outsider")
+      - **Steps**: Numbered, specific actions (e.g. "1. Login as user without assignor role. 2. Open task {{ ticket_prefix }}-xxx. 3. Try to change stage to Development.")
+      - **Expected result**: Exact expected outcome (e.g. "Error message: 'You are not authorized to change the stage'. Stage remains unchanged.")
+
+   d. Write test cases as `project.task.testcase` records (per `odoo-tickets`):
+      `create {"task_id": <id>, "name": "<scenario>",
+      "steps_to_execute": "<ol>…</ol>", "expected_results": "<p>…</p>"}` —
+      one create per case, state defaults to `not_run`
+
+   e. Post an internal note: "Test Cases auto-generated by pipeline — N test cases covering happy path, edge cases, access control, and regression."
+
+   **Aim for 8-15 test cases** depending on complexity — more for security/access-control features, fewer for simple UI tweaks.
+
+5. **The checklist** (`project.task.checklist.item`, read in step 0): when empty, populate it with
+   the implementation steps of the Technical Solution (`create` with `task_id`, `name`,
+   `user_id`); when it has items, they are part of the requirements. The session that develops
+   marks each `done` as it completes (`write {"state": "done"}`) and adds the steps it finds.
+
+6. **Identify scope**: which modules will be affected. If the task looks too
+   big to ship as one clean PR, propose a **sub-task** split now
+   ([sub-tasks-and-blockers.md](sub-tasks-and-blockers.md): user first, then link via `parent_id`).
+
+6b. **Holdout scenarios** — the session that runs Phase 1 (the mother, or the single session)
+   spawns one **`scenario-writer`** for the run, after the test cases and the scope, before any
+   code, with this prompt:
+
+   > Write the holdout scenarios of: <TASK-KEYS>. Bug run: <yes | no>. Modules the task will
+   > touch: <names from step 6>.
+   >
+   > Confirmed Alignment Summary:
+   > <the summary verbatim, or "Mechanical: grill skipped">
+
+   It reads the tickets, the visible cases and the modules' bug history itself and writes up to
+   five scenarios per task straight to the store, plus on a bug run one library scenario per
+   touched module (the one that would have caught the bug). It returns its one
+   `SCENARIOS: <n> task, <m> library` line and nothing else: no scenario reaches this session, the
+   brief, a note or kb. A task joining the block later (`tasks` `add`) gets its own writer, its
+   key on the first line, before work on it starts. Report "Holdout scenarios: <n>
+   task, <m> library". On a database without
+   the store its line ends `; no store`: the judge then runs the visible cases only.
+
+7. **Summarize** the task scope for subagents (include Technical Solution highlights). In a
+   split run this summary is the brief's Task section ([hand-off.md](hand-off.md)).
+
+8. **Bring up this session's isolated env** — in a single session only: in a split run the
+   child does this as its first step and the mother never does. Derive a branch slug from the task —
+   `<{{ ticket_prefix.lower() }}-key-lower>-<short-kebab-desc>` (e.g. `{{ ticket_prefix.lower() }}-1234-cash-in-cogs`) — then:
+   ```bash
+   bash "${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-start.sh" <slug>
+   ```
+   It adds a worktree off `origin/{{ odoo_version }}` as branch `<slug>`, allocates a free port,
+   builds the session farm, restores `wt_<slug>_<MMDDYY>` from the prod seed dump, and starts
+   `odoo{{ dev_service_suffix }}-wt@<slug>.service`. **Capture the printed `WORKTREE:`/`CONF:`/`URL:`/`DB:`/
+   `PORT:` as `<WT>`/`<CONF>`/`<URL>`/`<DB>`/`<PORT>`** — every later phase uses them.
+   All code/git for this run happens in `<WT>`; the user's `src/{{ custom_repo_name }}` is
+   never touched. When the task also changes this project's own repo (a skill,
+   `CONTEXT.md`), add `--env-repo` and capture `ENVREPO:` as
+   `<ENVREPO>`: those files are written, committed and pushed there, on branch `<slug>`,
+   never in the base checkout, whose branch belongs to every session. A later re-run with
+   the flag adds it to a running env. A ticket script is neither: it goes to the scripts
+   repo, `scripts/<TICKET>/` in the base checkout, pushed straight to its
+{% if seed_dump_dir == 'backup' %}
+   `main`{% if prod_ssh_host %} (`prod-ops` skill, "Ticket scripts"){% endif %}. (Prereq: a seed dump in `backup/` — if `wt-start`
+   reports none, ask the user to {% if backup_s3_bucket %}run `nix run .#download-backup` once{% else %}drop a prod dump into `backup/`{% endif %} first.)
+{% else %}
+   `main`{% if prod_ssh_host %} (`prod-ops` skill, "Ticket scripts"){% endif %}. (Prereq: a dump of Odoo {{ odoo_version }} in `{{ seed_dump_dir }}/`, the latest
+   rehearsal result of the data migration — if `wt-start` reports none, start the env with
+   `--fresh=<the task's modules>` instead (a new DB with demo data, see the `worktree-env` skill) and
+   say so in the report. Never restore production's dump from `backup/`: it is Odoo of an older version.)
+{% endif %}
+
+Report: "Starting pipeline for: <TASK-KEY> — <task summary>". Add the grill-gate outcome: "Grill gate: Alignment Summary confirmed (N questions, M assumptions, R rule tables)" or "Grill gate: skipped (mechanical task; R rule tables confirmed)". If clarifying questions were asked, add "N clarifying Q&A captured to the Technical Solution tab." If Technical Solution was enriched, add "Technical Solution auto-generated and written to the task. Please review." If Test Cases were generated, add "N test cases written to Test Cases tab."

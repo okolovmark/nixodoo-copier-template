@@ -50,6 +50,8 @@ import {
   isWorktreeCode,
   newRun,
   openGate,
+  PHASE_FILES,
+  PHASES,
   qcHolds,
   recordVerdict,
   roundsLeft,
@@ -1430,6 +1432,28 @@ async function toPr($: Engine): Promise<void> {
     await $.command.run({ command: 'pipeline-gate', args: `open ${gate}`, ...TYPED })
   }
 }
+
+test('entering a phase names the file with its steps, Phase 7 too, and a refused phase names none', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  expect(PHASE_FILES).toHaveLength(PHASES.length)
+  const enter = async (phase: number): Promise<string> =>
+    String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase, task: `${K}-9` })).result)
+  const file = (phase: number): string => `.claude/skills/pipeline/references/${PHASE_FILES[phase]}`
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  const refused = await enter(6)
+  expect(refused).toContain('refused')
+  expect(refused).not.toContain('references/')
+  await toPr($)
+  for (let phase = 1; phase < PHASES.length; phase++) {
+    const entered = await enter(phase)
+    expect(entered).toContain(`Phase ${phase}'s steps: ${file(phase)}`)
+    expect(entered.split('references/')).toHaveLength(2)
+  }
+  // after a compaction the gates tool answers it as well
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-10`, ...TYPED })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain(file(0))
+})
 
 test('Phase 5 is the demo video, and a run that went past it shows it skipped', async ($, on) => {
   engine(on)
