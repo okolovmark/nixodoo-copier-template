@@ -8,10 +8,12 @@
 # Usage: [WT_DUMP=<dump>] wt-start.sh <slug> [--env-repo]   # <slug> = branch name, e.g. {{ ticket_prefix | lower }}-1234-cash-in-cogs
 #        wt-start.sh <slug> --vanilla[=<modules>] [--country=<code>] [--env-repo]
 #        wt-start.sh <slug> --fresh[=<modules>] [--country=<code>] [--env-repo]
+#   <slug>      the local branch of that name as it is, else origin's (a PR's branch), else a new
+#               one off origin/{{ odoo_version }}; a branch behind origin is named in a WARNING
 #   WT_DUMP     restore that dump instead of the newest in {{ seed_dump_dir }}/ (a new env's DB only;
 #               it is named wt_<slug>_<MMDDYY> from the dump's name either way)
 #   --env-repo  also check out the project's own repo at .worktrees/_envrepo/<slug> on branch
-#               <slug> (off origin's default branch), for the task's ADRs, skill edits and
+#               <slug> (found as above, a new one off origin's default branch), for the task's ADRs, skill edits and
 #               CONTEXT.md (ticket scripts go to the scripts repo at scripts/). Later runs, with
 #               the flag or without, keep the one that exists.
 #   --vanilla   no prod copy and no addons worktree: DB wt_<slug> is a fresh init of Odoo's own
@@ -162,30 +164,48 @@ fi
 echo "$DB" > "$ENV_DIR/db"
 HOST="$(session_host "$DB")"
 
+# add_worktree <repo> <path> <base>: the worktree of <repo> at <path> on branch $SLUG. One that is
+# there is kept; else the local branch of that name, else origin's (a PR's branch on a machine that
+# never had it), else a new one off <base>. Origin itself is asked: a remote-tracking ref outlives
+# the branch deleted there. Commits only origin has are named, never merged in: the branch may be
+# someone's work in progress.
+add_worktree() {
+    local repo="$1" path="$2" base="$3" on_origin="" rc=0 behind
+    local origin_ref="refs/remotes/origin/$SLUG"
+    git -C "$repo" ls-remote -q --exit-code origin "refs/heads/$SLUG" >/dev/null || rc=$?
+    case "$rc" in
+        0) on_origin=1; git -C "$repo" fetch -q origin "+refs/heads/$SLUG:$origin_ref" ;;
+        2) ;;                                                                # no such branch
+        *) echo "ERROR: cannot ask origin of $(basename "$repo") for branch $SLUG" >&2; exit 1 ;;
+    esac
+    if git -C "$repo" worktree list --porcelain | grep -qx "worktree $path"; then
+        :                                                                   # reuse
+    elif git -C "$repo" show-ref --verify -q "refs/heads/$SLUG"; then
+        git -C "$repo" worktree add -q "$path" "$SLUG"                      # branch exists
+    elif [ -n "$on_origin" ]; then
+        git -C "$repo" worktree add -q -b "$SLUG" "$path" "$origin_ref"
+        echo "Branch $SLUG of $(basename "$repo"): taken from origin"
+    else
+        git -C "$repo" worktree add -q -b "$SLUG" "$path" "$base"
+    fi
+    if [ -n "$on_origin" ] && [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$SLUG" ]; then
+        behind="$(git -C "$path" rev-list --count "HEAD..$origin_ref")"
+        [ "$behind" -eq 0 ] || echo "WARNING: branch $SLUG of $(basename "$repo") is $behind commit(s) behind origin; to take them: git -C $path merge --ff-only origin/$SLUG, then -u the modules they change" >&2
+    fi
+}
+
 # --- critical section: worktree add + port allocation (serialized) ---
 exec 9>"$LOCKFILE"
 flock 9
 if [ -z "$VANILLA" ]; then
     git -C "$SRC_REPO" fetch -q origin {{ odoo_version }}
-    if git -C "$SRC_REPO" worktree list --porcelain | grep -qx "worktree $WT_PATH"; then
-        :                                                                   # reuse
-    elif git -C "$SRC_REPO" show-ref --verify -q "refs/heads/$SLUG"; then
-        git -C "$SRC_REPO" worktree add -q "$WT_PATH" "$SLUG"                # branch exists
-    else
-        git -C "$SRC_REPO" worktree add -q -b "$SLUG" "$WT_PATH" origin/{{ odoo_version }}
-    fi
+    add_worktree "$SRC_REPO" "$WT_PATH" origin/{{ odoo_version }}
 fi
 if [ -n "$WITH_ENVREPO" ]; then
     git -C "$PROJ" fetch -q origin
-    if git -C "$PROJ" worktree list --porcelain | grep -qx "worktree $ENVREPO_PATH"; then
-        :                                                                   # reuse
-    elif git -C "$PROJ" show-ref --verify -q "refs/heads/$SLUG"; then
-        git -C "$PROJ" worktree add -q "$ENVREPO_PATH" "$SLUG"              # branch exists
-    else
-        # origin/HEAD is what a clone sets; a repo whose origin was added later has none
-        BASE_REF="$(git -C "$PROJ" symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)"
-        git -C "$PROJ" worktree add -q -b "$SLUG" "$ENVREPO_PATH" "$BASE_REF"
-    fi
+    # origin/HEAD is what a clone sets; a repo whose origin was added later has none
+    add_worktree "$PROJ" "$ENVREPO_PATH" \
+        "$(git -C "$PROJ" symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)"
 fi
 if [ -f "$ENV_DIR/port" ]; then
     PORT="$(cat "$ENV_DIR/port")"
