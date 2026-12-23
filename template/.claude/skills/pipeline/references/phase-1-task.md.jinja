@@ -38,7 +38,7 @@ Before spawning any subagent:
      hand-off a tag change is the child's, and so is that read.
 
 1. **Take the ticket into work** (start-work flow from `odoo-tickets`) —
-   after step 0, because the status ETA needs `{{ hours }}` /
+   after step 0, because the {{ 'status ETA' if status_mcp == 'teams' else 'deadline' }} needs `{{ hours }}` /
    `effective_hours` / `date_deadline`:
    - move it to the **Development** stage (`write {"stage_id": …}` with
      `tracking_disable` context); assign the owner if unassigned
@@ -68,8 +68,8 @@ Before spawning any subagent:
    - **Feature-shaped** (new module, new model/engine/report, redesign,
      cross-module flow, anything whose Description leaves the domain model
      underspecified) → run the **`grill` skill** now and **PAUSE the pipeline
-     until the user explicitly confirms its Alignment Summary** — same
-     blocking semantics as the status gate above. Never spawn `dev` on an
+     until the user explicitly confirms its Alignment Summary**{% if status_mcp == 'teams' %} — same
+     blocking semantics as the status gate above{% endif %}. Never spawn `dev` on an
      unconfirmed understanding; a wrong domain model costs an engine rework,
      not a review fix. With the pipeline-gates mod the confirmation is the
      user's press, never a typed "ok": after the Alignment Summary call

@@ -36,22 +36,28 @@
      ({{ deadline_of_end }}); on a rolled-up parent, with the latest end of its
      sub-tasks.
 {% endif %}
+{% if status_mcp == 'teams' %}
   4. **rebalance the user's other deadlines** — the new in-scope work pushes
      existing tickets out: run `my-status` `rebalance` (shifts their Planned
      Dates windows). See `feedback_rebalance_deadlines_on_scope_growth`.
+{% endif %}
 {% else %}
   3. **set the deadline**: `date_deadline` = today + the estimate
      (`{{ hours }}` at ~6 focused h/day).
+{% if status_mcp == 'teams' %}
   4. **rebalance the user's other deadlines** — the new in-scope work pushes
      existing tickets out: run `my-status` `rebalance` (shifts their
      `date_deadline`). See `feedback_rebalance_deadlines_on_scope_growth`.
 {% endif %}
+{% endif %}
+{% if status_mcp == 'teams' %}
   5. **send the Teams status** — run the `my-status` skill `send` flow (current
      ticket + ETA + next up, draft → explicit go → IT team chat). In the
      `pipeline` Phase 2 waits for it: if Teams isn't authenticated, pause,
      run the re-auth yourself (never hand the command to the user), send, then
      proceed.
-  6. **load what kb knows** about the ticket's areas. Its kb record is the one `kb sync odoo`
+{% endif %}
+  {{ '6' if status_mcp == 'teams' else '4' }}. **load what kb knows** about the ticket's areas. Its kb record is the one `kb sync odoo`
      made, with the key as `external_id`:
      `kb show <KEY> --field id --json`. Then
      `kb context <id>`: the record's area tags, the knowledge records that share them
@@ -69,8 +75,12 @@
      - A task that an open task blocks is silent: `kb today` and `kb next` leave it out,
        `kb next --all` lists it, and `kb why <id>` names the blocker.
      - A kb without the `context` command: say so in one line and go on.
+{% if status_mcp == 'teams' %}
   Stage-move + {% if task_timeline %}Planned Dates{% else %}deadline{% endif %} + rebalance + sent status are a mandatory set;
   don't do one without the others.
+{% else %}
+  Stage-move and {% if task_timeline %}Planned Dates{% else %}deadline{% endif %} go together: don't do one without the other.
+{% endif %}
 {% if odoo_prod_version != '16.0' %}
 - **A closing write carries `state`.** From Odoo 17 a task is closed by its `state`
   (`1_done`, `1_canceled`) alone: a move into Delivered or Canceled keeps it

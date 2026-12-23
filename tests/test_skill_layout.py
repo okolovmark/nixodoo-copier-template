@@ -10,6 +10,7 @@ every file with the rest.
   anchor to a heading of that file: an answer that leaves a file out leaves its links out too.
 - every file of references/ is named in the skill's own Markdown.
 - the phase files pipeline-gates names (PHASE_FILES) are the pipeline skill's, all in its index.
+- a project without the Teams skills (status_mcp none) has no step that runs one of them.
 
 Usage: python3 tests/test_skill_layout.py <generated project>
 """
@@ -24,6 +25,7 @@ LINK = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)\)")
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 CLAUDE = pathlib.Path(sys.argv[1]).resolve() / ".claude"
+TEAMS_SKILLS = ("my-status", "teams-message")
 failures = []
 
 
@@ -79,6 +81,11 @@ for page in sorted([*CLAUDE.glob("skills/**/*.md"), *CLAUDE.glob("agents/*.md")]
         check(f"{label}: the file exists", where.exists())
         if anchor and where.is_file():
             check(f"{label}: the heading exists", anchor in anchors(where))
+
+left_out = [name for name in TEAMS_SKILLS if not (CLAUDE / "skills" / name).is_dir()]
+for page in sorted([*CLAUDE.glob("skills/**/*.md"), *CLAUDE.glob("agents/*.md"), CLAUDE.parent / "CLAUDE.md"]):
+    named = [name for name in left_out if name in page.read_text()]
+    check(f"{page.relative_to(CLAUDE.parent)} names no Teams skill the project lacks", not named, ", ".join(named))
 
 gates = CLAUDE / "skills/pipeline-gates/hooks/gates.ts"
 block = re.search(r"PHASE_FILES = \[(.*?)\]", gates.read_text(), re.S)
