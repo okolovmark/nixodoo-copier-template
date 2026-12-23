@@ -1,0 +1,208 @@
+# How it works / gotchas
+
+- **inotify instances run out:** every Odoo with its file watcher (each env's service), every
+  Claude Code session, editor, desktop app and headless browser holds instances of the user's
+  `fs.inotify.max_user_instances`. A stock Ubuntu's 128 runs out with a few sessions up, and an
+  Odoo that finds none left does not start (`OSError: inotify instance limit reached`, the
+  service in a restart loop). `wt-start` warns below 1024 and prints the one-time fix,
+  `echo 'fs.inotify.max_user_instances = 1024' | sudo tee /etc/sysctl.d/60-inotify-instances.conf && sudo sysctl -p /etc/sysctl.d/60-inotify-instances.conf`;
+  `close` the browser sessions you opened ([session-browser.md](session-browser.md), "Sessions").
+- **The cluster's connections are shared:** each env's Odoo keeps a pool of up to 32
+  connections (`db_maxconn` in its conf), and its test runs and shells open more. The cluster
+  takes 300 (`max_connections` in `.postgres/connections.conf`, written by `setup-postgres`); a
+  cluster made before that keeps 100 until `setup-postgres` runs and the cluster restarts.
+  `sorry, too many clients already` means stop the services of envs no one works in.
+- **Why a per-session data_dir, not just `addons_path`:** Odoo's `initialize_sys_path`
+  appends `data_dir/addons/{{ odoo_version }}` **before** `addons_path`, and `get_module_path`
+  takes the first hit — so the main symlink farm would always shadow a worktree on
+  `addons_path`. Each session therefore has its own data_dir whose farm IS the
+  source of truth: custom modules → the worktree, OCA/CE → the shared pinned `src/`.
+- **Why sessions restore the dump themselves:** the seed flow targets a single
+  DB; `wt-restore.sh` restores the already-fetched dump into `<DB>_restoring`,
+  neutralizes it and only then renames it to `<DB>`, so parallel sessions stay
+  independent and a running session service never sees the raw copy.
+- **The dump is raw prod** → `wt-restore.sh` runs Odoo's native neutralization
+  (`odoo neutralize` — every installed module's `data/neutralize.sql`: outgoing mail
+  blocked by a dummy SMTP server, fetchmail off, crons off except autovacuum,
+  payment/IAP disabled, `database.is_neutralized` flag +
+  visible banner), then the shared `nix/scripts/dev-fixup.sql` (admin → `admin`/`admin`,
+  requeue stuck queue jobs, bump the document sequences past the names the dump
+  already carries — imported picking/MO names sit above the sequence, so the Nth
+  create would collide on `stock_picking_name_uniq`), then the project's own
+  `nix/scripts/dev-fixup-project.sql` (copier writes it once and never updates it): what
+  the project's modules need on a copy, each statement guarded on its table. A change to it
+  reaches only the envs restored after it.
+- **A neutralize.sql that needs the update's schema:** `odoo neutralize` runs every installed
+  module's file in one transaction, so one file naming a table only its module's update creates
+  (a dump older than the code on disk) fails them all. `wt-restore.sh` then runs each module's
+  file on its own (psql, one transaction each, from the folder Odoo loads the module from), runs a
+  failed file again statement by statement so what fits the dump's schema holds during the update,
+  checks that `database.is_neutralized` is set, and runs the failed files whole after the update,
+  through Odoo's own queries; one that fails there too drops the copy. Errors:
+  `.worktrees/_env/<slug>/neutralize.log`. A module's own file stays safe on any dump by guarding
+  its statements on the table (`to_regclass`) and keeping them idempotent: on this path what fits
+  the dump's schema runs twice.
+- **A dump older than the code:** a module that gained a field after the dump was
+  taken makes the registry load fail on the missing column (`column res_users.<field>
+  does not exist`). So between `odoo neutralize` and the dev fixups, `wt-restore.sh`
+  runs one `odoo -u` on the staging DB of the custom modules (dirs with a
+  `__manifest__.py` in the session worktree) whose files differ between the worktree,
+  uncommitted changes included, and the last `origin/{{ odoo_version }}` commit before the dump's
+  day, restricted to the modules installed in the dump. The day comes from the name
+  `<db>_YYYY-MM-DD-HH-MM-SS.dump` and starts at its earliest instant anywhere
+  (UTC+14), whatever the dump host's zone; a dump named otherwise updates every
+  installed custom module and says so in a `WARNING:`. The base is mainline's, never
+  the session branch's: a kept branch's own commits are not in the dump, whatever
+  their date. A kept branch behind mainline gets the modules mainline changed since
+  its fork point updated with its older code: rebase it before `wt-start`. A dependency a changed manifest gained is installed by that `-u`
+  itself, and then gets its own `data/neutralize.sql` (Odoo's
+  `get_neutralization_queries` for exactly the modules the update installed, through
+  `odoo shell`), which `odoo neutralize` ran too early to see. Only those modules'
+  own queries run: a cron or mail server the new module's data creates stays active,
+  as base's deactivation of both ran before it existed (its crons never fire, the
+  session's cron allow-list keeps them off, and `wt-mail.sh` deactivates such a mail
+  server at the end of the start). The attachments the update writes move with the DB to its final name. The `STATUS:`
+  line names the modules; with nothing changed there is no update. Any failure drops
+  the copy and fails the start, so `<DB>` never exists half-updated: read
+  `.worktrees/_env/<slug>/update.log`. A reused DB (re-run of `wt-start`) is not
+  updated: `-u` it with `wt-test.sh`.
+- **Modules newer on disk than in the dump** join the same `-u`: every installed module
+  of the session's farm whose `__manifest__.py` version (completed with the series, as
+  Odoo's `adapt_version` does) is above its `latest_version` in the dump. That covers an
+  `addons.yaml` pin bump of another repo since the dump, and a release deployed after it.
+  Without it, a changed module that depends on one of them fails the update on a field
+  or view the old copy lacks, and the copy is dropped. The `STATUS:` line names them
+  after "newer on disk than in the dump".
+- **A shared checkout behind its pin stops the start.** The OCA/CE side of every farm is the
+  shared checkouts under `src/`, which `nix run .#update-repos` puts at their
+  `addons.yaml` pins and nothing keeps there: a pin bump merged since leaves them behind.
+  Odoo itself (`src/odoo`) is checked the same way against its `repos.yaml` pin, so a core
+  re-pin merged since is caught too.
+  `wt-start.sh` compares each pinned repo's checkout with its pin before anything is made;
+  for a new env one off its pin is exit 3, naming the repo, its checkout and its pin (an env
+  keeping its DB, or a run with `WT_SKIP_PIN_CHECK=1`, gets a `WARNING:` instead). A pinned
+  repo with no checkout at `src/<repo>` only warns: no env has its modules. `wt-list.sh`
+  names both after its table. Aligning them is `update-repos`, which moves them under every
+  env that links them. Then
+  `wt-restore.sh` stops (before `odoo neutralize`, the copy dropped) on any module of the
+  farm older on disk than its `latest_version` in the dump, naming each with both versions,
+  its directory and commit: a shared repo behind its pin (or behind the branch it tracks), or a
+  kept branch behind the dump (rebase it). With `WT_SKIP_PIN_CHECK=1` it warns and goes on.
+- **A module installed in the dump with no code is named, not stopped on.** A module the
+  project dropped from `addons.yaml` after production uninstalled it is still installed in
+  every dump taken before that uninstall. `wt-restore.sh` lists each module the copy has
+  installed that neither the farm nor Odoo's own folders hold, in a `WARNING:` line. Odoo
+  starts without it (and logs "Some modules are not loaded" at every start), but its views
+  still extend the loaded ones, so a form naming one of its fields fails to render. The cure
+  is a dump taken after the uninstall (`nix run .#download-backup`), or its code linked into
+  the env's farm and the script that uninstalled it in production run on the env.
+- **No filestore:** the dump carries the database only, so no file of a production attachment
+  is in an env. Right after the restore `wt-restore.sh` drops the rows of binary field values
+  kept in files (`res_field` set: menu icons, the company favicon, images, signatures; the
+  `STATUS:` line counts them), which then read empty and show Odoo's placeholder: a row left in
+  fails its `/web/image` read with a 500 or a `_read_file` traceback, in every HttpCase run
+  that loads the web client. Attachments of records stay, and opening one fails.
+- **What that update misses:** Odoo's own modules (not in the farm), so an Odoo pin
+  bump; and a module whose files changed with its manifest version left alone (a
+  change merged before the dump's day but deployed to prod after it, without a
+  version bump). Update those by hand on the session:
+  `systemctl --user stop odoo{{ dev_service_suffix }}-wt@<slug>.service`, then
+  `wt-test.sh <slug> -u <module>[,<module>...]` (for an Odoo pin bump, `-u all`), then
+  `systemctl --user start odoo{{ dev_service_suffix }}-wt@<slug>.service`. A dependency such a
+  hand `-u` installs gets no neutralization of its own (only `wt-start`'s update does
+  that): check its crons and mail servers.
+- **Concurrency:** port allocation + `git worktree add` run under `flock`
+  (`.worktrees/.wt.lock`); the slow `pg_restore` runs outside the lock so parallel
+  starts overlap. DBs/ports/worktrees are per-slug, so sessions never collide. Per env,
+  `wt-start.sh` holds `.worktrees/_env/<slug>/start.lock` for its whole run, and
+  `wt-restore.sh` takes it too: a second `wt-start` of the slug waits for the first, and
+  `wt-stop.sh` waits before it drops anything (a stop mid-restore would drop
+  `<DB>_restoring` and the env dir under it).
+- **Runtime:** sessions run `workers = 0`, `max_cron_threads = 1` (two crons only,
+  [session-browser.md](session-browser.md), "Mail"). In this threaded
+  mode Odoo serves the bus websocket (`/websocket`) on the session's own HTTP port,
+  so live updates, chat and notifications work with no nginx and no evented port;
+  only the prod layout (workers + evented port behind a proxy) cannot be reproduced
+  here. The `queue_job` runner still starts in threaded mode against the session
+  DB — jobs process normally and isolated. It calls the session back at
+  `http://<DB>.localhost:<PORT>/queue_job/runjob` (the conf's `[queue_job]`
+  section): left to `http_interface` its host would be `::1`, an invalid URL host,
+  and `^%d$` passes only a Host carrying the DB name. Channels: `root:3`; a
+  sub-channel the conf does not name runs in its parent.
+- **The DB name is the subdomain:** sessions run `dbfilter = ^%d$`, so `<URL>` is
+  `http://<DB>.localhost:<PORT>` and bare `localhost:<PORT>` lands on the DB
+  selector. The point is the browser: cookies are per host, not per port, so two
+  sessions opened on bare `localhost` would share one `session_id` and log each
+  other out. RPC with an explicit database ignores dbfilter and works on any host.
+  `*.localhost` resolves to `::1`, so sessions listen on the IPv6 loopback only
+  (`http_interface = ::1`): reachable from this machine, never from the LAN (the
+  session DB is a prod copy with `admin`/`admin`); a client that asks for
+  `127.0.0.1` gets a refused connection. `wt-start.sh` pins `report.url` (what
+  wkhtmltopdf resolves report assets against) to `<URL>`'s host.
+- **Under WSL sessions listen on `127.0.0.1`:** a browser on Windows reaches a server
+  in WSL on `127.0.0.1` only (mirrored networking forwards no `::1`), so `wt-common.sh`
+  picks it there when `.env` names no `WT_HTTP_INTERFACE`. A running session moves on
+  its next `wt-start.sh`. WSL resolves no `*.localhost` by default, and wkhtmltopdf and
+  the queue_job runner call the session back by that name: `wt-start.sh` warns when
+  `<DB>.localhost` does not resolve; `myhostname` on the `hosts:` line of
+  `/etc/nsswitch.conf` (package `libnss-myhostname`) resolves it to loopback.
+- **Several users side by side in one browser — add a label after the DB name:**
+  `%d` is only the host's *first* label, while the `session_id` cookie is host-only
+  (keyed on the full host). So `http://<DB>.<user>.localhost:<PORT>` opens the
+  same DB with its own login, next to `<URL>`: e.g. admin on `<DB>.localhost`
+  and the reporting user on `<DB>.<user>.localhost`. No conf change, no hosts
+  entry (`*.localhost` at any depth is loopback). This is the way to reproduce a
+  "user X can't do Y" report in a browser with no containers. To log in as a real
+  user, set a throwaway password on that user in the session DB (`odoo shell`:
+  `env['res.users'].browse(<uid>).password = '...'`, commit); the next restore
+  resets it. Limit: `report.url` stays pinned to `<URL>`, so wkhtmltopdf fetches
+  report assets with the main host's session.
+- **On a shared test server — `WT_*` lines in the project `.env`:** the defaults
+  above are a developer machine. A server whose postgres is another host, and whose
+  sessions are browsed from the LAN, sets (no quotes; `wt-common.sh` reads only these
+  five keys from `.env`):
+
+  ```
+  WT_DB_HOST=<postgres host>        # default localhost
+  WT_DB_PORT=<postgres port>        # default {{ postgres_port }}
+  WT_DB_PASSWORD=<role password>    # default the answers' password
+  WT_HTTP_INTERFACE=0.0.0.0         # default ::1, 127.0.0.1 under WSL (loopback only)
+  WT_HOST_SUFFIX=<box>.<domain>     # default localhost
+  ```
+
+  `<URL>` becomes `http://<DB>.<WT_HOST_SUFFIX>:<PORT>` (also `report.url` and
+  the `[queue_job]` host), so `WT_HOST_SUFFIX` needs a **wildcard** DNS record to the
+  box (`*.<box>.<domain>` at any depth, as `*.localhost` is locally); the extra-label
+  trick then reads `<DB>.<user>.<box>.<domain>`. `WT_HTTP_INTERFACE=0.0.0.0`
+  serves the neutralized prod copy (`admin`/`admin`) to that LAN — an explicit
+  opt-in, for a server whose main Odoo already is a LAN test copy. An interface other
+  than loopback (`::1`, `localhost`, `127.0.0.0/8`) also gets `list_db = False` and a
+  random `admin_passwd`, new on every `wt-start`: the database manager
+  (`/web/database`: back up, restore, drop any DB on that postgres) is off for the LAN.
+  A loopback session keeps `admin_passwd = odoo` with the manager on. The conf is mode
+  0600 either way (it carries `db_password`). A role that is not
+  a superuser works: session DBs are dropped through `drop_db`, which falls back
+  from `WITH (FORCE)` when an autovacuum worker is on the DB.
+- **Test runs on one env wait for each other, and stop and restore wait for them.** Two runs on one DB collide: the second
+  died at registry load on a lock timeout (`CREATE UNIQUE INDEX ...`) while the first's
+  `-u` held the tables. `wt-test.sh` holds an exclusive `flock` on
+  `.worktrees/_env/<slug>/test.lock` for the whole Odoo run, so a second run prints
+  that it is waiting and on whom (pid and command), blocks until the first ends, then
+  runs. A run that seems stuck before Odoo starts is waiting there. `wt-stop.sh` takes
+  the same lock (its waiting line ends `then stopping the env`) before it stops the
+  session's service, decides whether the worktree is dirty and tears anything down; an
+  env removed and re-created while it waited has its new lock waited for in turn. On
+  every restore that does not reuse the DB, `wt-restore.sh` holds the lock while it swaps
+  the fresh copy in as `<DB>` (filestore move, drop of the old DB, rename): neither
+  drops a DB under a running test. `wt-start.sh` holds it to write `report.url` and
+  restart the session's service (its waiting line ends `then restarting the session
+  service`), so a re-run never puts the service on the DB beside a running `-u`. A run still waiting when `wt-stop.sh` removed the env exits 1
+  (`env <slug> was stopped while this run waited`) rather than run against nothing. A command of your
+  own other than `wt-test.sh` takes its turn with
+  `flock "${{ project_dir_var }}/.worktrees/_env/<slug>/test.lock" <command>`; `wt-test.sh` needs no
+  wrapper (wrapped anyway, it finds its caller holding the lock and runs under it).
+- Cosmetic: every session shows Odoo's native neutralization banner (same on all) —
+  tell sessions apart by the subdomain in `<URL>`.
+- Disk: each session DB is a full restore (a few GB); attachments are not seeded
+  (the dump carries the database, not the filestore). Plenty of headroom, but 5
+  parallel ≈ a handful of restores running at once.

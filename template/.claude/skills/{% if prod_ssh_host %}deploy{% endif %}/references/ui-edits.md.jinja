@@ -1,0 +1,148 @@
+# Step 1 — the UI-edits check
+
+**UI edits the update would overwrite.** An update reloads the records its
+modules load from data files and silently drops what a person changed on them in
+the UI. It also creates again a record a person deleted, and fails where a file
+loads a deleted record of another module (`deploy-checks` skill, UI edits). List
+them now, read-only, on the box's database, for the planned `-u` list (`all`
+for `-u all`); the script adds the installed modules that depend on it, which
+Odoo updates too. A plan with no `-u` list (only `-i` of new modules, or
+`--restart-only`) skips the check: a new module's files are not on the box yet,
+so what it loads over existing records cannot be checked here, and a restart
+reloads no record.
+
+```bash
+ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; UI_EDITS_MODULES="<modules>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http' \
+  < "${{ project_dir_var }}/.claude/skills/deploy-checks/scripts/ui-edits-check.py"
+```
+
+- `UI_EDIT <model> <xml id> on <when> by <who>` lines → a Step-3 stop: the update
+  rewrites each of those records from its file, so whatever the person changed
+  there that the file sets is lost unless it moves into code first.
+- **The check reads the box's files from before the pull.** A `UI_EDIT` whose
+  record this deploy's code loads `noupdate` is no stop: the update reaches the
+  record in that file and skips it, the edit with it. The usual case is the PR
+  that moves the record into `noupdate`. Confirm it at the commit being deployed
+  (`$MC` for a merged PR, `<headRefOid>` for an open one): the xml id's
+  `<record>` sits under an `<odoo>` or `<data>` tag carrying `noupdate="1"`.
+
+  ```bash
+  git -C "$REPO" grep -n 'id="<xml id, without the module>"' "$MC" -- '<module>/'
+  git -C "$REPO" show "$MC:<that file>" | grep -nE '</?(odoo|data)\b'
+  ```
+
+  The plan names the line and says why it is moot.
+- `DATA_RECREATE <model> <xml id> from <module/file>` lines → a Step-3 stop: the
+  xml id is gone (a person deleted the record, and its xml id went with it), so
+  the update creates the record again from that file. Where a record made by
+  hand replaced it and holds its unique key, the update fails part-way: Odoo
+  commits per module, so the modules before it stay updated and the rest do
+  not, and a Step-2b deploy is left with its service stopped. The deployer picks
+  one per line:
+  - relink the xml id to the record that replaced it: a ticket script
+    (`prod-ops` skill, Running a script against prod) creates its
+    `ir.model.data` row with `noupdate`, dry run, commit, read-back; the update
+    then skips the record;
+  - have the module load the record under `noupdate` with `forcecreate="False"`
+    first (the deploy stops here; the change goes into the PR or a PR of its
+    own). This fits a `<record>` or `<template>` only: a `<menuitem>`,
+    `<report>`, `<act_window>` or CSV row has to become a `<record>` first;
+  - go on and let it come back.
+- `DATA_MISSING <model> <xml id> from <module/file>` lines → a Step-3 stop with
+  no going on: that file loads another module's xml id in a `<record>`,
+  `<template>` or `<asset>`, the xml id is gone and no file of its own module in
+  the update creates it, so the update fails there ("Cannot update missing
+  record"), part-way as above. The deployer picks one per line:
+  - relink the xml id to the record that replaced it, as above;
+  - have that file load it under `noupdate` with `forcecreate="False"` (a
+    `<record>` or `<template>`; the deploy stops here, the change goes into the
+    PR or a PR of its own);
+  - add the owning module to `-u` when one of its own files would create the
+    record (it loads it outside `noupdate`, or without `forcecreate="False"`):
+    its update creates the record before the file that loads it over. Run Step
+    1's checks again with the new list: the exclusive-lock check (`lock-risk.py`,
+    which decides Step 2b) as well as this one. The line comes back as a
+    `DATA_RECREATE` one, a stop of its own.
+- **A data line can be moot for the same reason** (the files are read from
+  before the pull): a `DATA_RECREATE` or `DATA_MISSING` line whose xml id the
+  code being deployed loads only under `noupdate` with `forcecreate="False"`,
+  or no longer loads, is no stop. The usual case is the PR that set
+  `forcecreate="False"` after an earlier deploy stopped on the line. Confirm it
+  at the commit being deployed (`$MC` for a merged PR, `<headRefOid>` for an
+  open one), from the module's own files and every file naming the full xml
+  id:
+
+  ```bash
+  git -C "$REPO" grep -nwF '<xml id, without the module>' "$MC" -- '<module>/'
+  git -C "$REPO" grep -nF '<module>.<xml id, without the module>' "$MC"
+  git -C "$REPO" show "$MC:<each file a hit is in>" | grep -nE '</?(odoo|data)\b|forcecreate'
+  ```
+
+  Each load left is a `<record>` or `<template>` carrying `forcecreate="False"`
+  under an `<odoo>` or `<data>` tag carrying `noupdate="1"`, or none is left. A
+  line naming a file outside `$REPO` is never moot: the deploy does not change
+  it. The plan names the line and says why it is moot.
+- **A first creation**: a record the box's files gained in code pulled earlier
+  without its update shows as a `DATA_RECREATE` line too: the update creates it
+  for the first time, on the same path, so a record already holding a unique
+  key it needs fails the update the same way. The script cannot tell it from a
+  record a person deleted, since neither has an `ir_model_data` row, so the
+  label needs evidence: the commit that added the xml id to the module reached
+  the box's branch after the module's last update on the database. Only a line
+  naming a file in `$REPO` can have it, provided
+  `git -C "$REPO" rev-parse --is-shallow-repository` prints `false`: that clone
+  then carries the full history.
+  Every pinned repo is fetched `--depth 1`
+  (`git rev-parse --is-shallow-repository` prints `true` in its checkout), so
+  its pin commit looks as if it added every file; a line naming a file outside
+  `$REPO` stays a record created again, the `DATA_RECREATE` stop above, and
+  the plan says why. The `git log` runs list the dates, in UTC, at which the
+  box's branch gained or lost the id in the module's files: an XML `id` in
+  either quote style or a CSV row's id (a record can move between the two),
+  with or without its module prefix, along the branch's first parents and over
+  every commit (when a local merge is pushed straight to the branch, the
+  first-parent walk can show an addition the branch already had under the
+  merge's date). Every date printed counts. The shell reads, read-only, the
+  module's last update (`write_date`, naive UTC) and looks for a record
+  already holding a unique key: the table's unique indexes (a unique
+  `_sql_constraints` entry has one too) and the model's Python uniqueness
+  checks (an `@api.constrains` on those fields, read in the model's code),
+  then a search on the values the file gives those fields.
+
+  ```bash
+  git -C "$REPO" rev-parse --is-shallow-repository   # must print false
+  XML_ID="id=[\"'](<module>\.)?<xml id, without the module>[\"']"
+  CSV_ID='^"?(<module>\.)?<xml id, without the module>"?,'
+  for pattern in "$XML_ID" "$CSV_ID"; do
+    TZ=UTC git -C "$REPO" log --first-parent --date=iso-strict-local --format=%cd \
+      --pickaxe-regex -S "$pattern" "$PROD_HEAD" -- '<module>/'
+    TZ=UTC git -C "$REPO" log --date=iso-strict-local --format=%cd \
+      --pickaxe-regex -S "$pattern" "$PROD_HEAD" -- '<module>/'
+  done | sort -u
+  printf '%s\n' \
+    'env.cr.rollback(); env.cr.execute("SET TRANSACTION READ ONLY"); Model = env["<model>"]' \
+    'env.cr.execute("SELECT write_date FROM ir_module_module WHERE name = %s", ("<module>",))' \
+    'print(env.cr.fetchall())' \
+    'env.cr.execute("SELECT indexdef FROM pg_indexes WHERE tablename = %s AND indexdef LIKE %s", (Model._table, "CREATE UNIQUE%"))' \
+    'print(env.cr.fetchall())' \
+    'print(Model.with_context(active_test=False).search_read([("<key field>", "=", <its value in the file>)], ["display_name"]))' \
+  | ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http'
+  ```
+
+  The evidence is all four of: the line names a file in `$REPO`; the shallow
+  check prints `false`; no `git log` run prints anything but dates; at least
+  one date is printed, every one later than the `write_date` read. All four →
+  the plan keeps the line, labelled a first creation, with what the look
+  found: no record holding the key → no stop; one found, or a look that did
+  not run cleanly → a Step-3 stop: relinking the xml id to that record fits,
+  or a PR that changes the file's values; `forcecreate="False"` would keep the
+  record off production, and going on fails the update. Any one missing →
+  the line is a record created again, the `DATA_RECREATE` stop above.
+- `UI_EDITS_DONE … listed=0 … recreated=0 missing=0` → nothing to lose,
+  nothing created again.
+- `UI_UNREADABLE` lines name files or views the check could not read on the box:
+  say so in the plan. The module's own records are listed anyway; what such a
+  file loads over another module's records is not checked, nor whether the
+  records it loads still have their xml id.
+- No `UI_EDITS_DONE` line → the check did not finish: the same Step-3 stop,
+  never a pass.

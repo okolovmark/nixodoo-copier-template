@@ -1,0 +1,55 @@
+# Step 1 — a re-pin: modules, the box's checkout, the pin check
+
+- **a re-pin** (the change lives in a repo that `repos.yaml` or `addons.yaml`
+  pins at a `revision:`, and lands through a PR of this repo that moves that
+  line) → the modules are the top-level dirs of that repo's diff between the
+  old and the new revision. Two more moves, both required: fast-forward the
+  box's own checkout to the merged re-pin before Step 5
+  (`git -C {{ prod_remote_project_dir }} pull --ff-only origin <its branch>`
+  over `ssh -A -o ControlPath=none`; Step 2b carries it in its first call),
+  since the deploy script pulls only `src/{{ custom_repo_name }}`; and pass
+  `--link-addons`, the one step that checks a pinned repo out at its new
+  revision. Without either the update reloads the old code and still exits 0.
+  That fast-forward lands everything merged on this repo's branch since the
+  box's last pull, not only the re-pin: list it first
+  (`git -C {{ prod_remote_project_dir }} log --oneline HEAD..origin/<its branch>`
+  on the box after a `fetch`) and name what rides along in the plan. A
+  **code-only re-pin** — the pinned repo's diff changes nothing only an update
+  applies (SKILL.md, Step 1, the `-u`/`-i` rule) in the modules it touches — needs no
+  `-u` at all: Step 2 with `--restart-only --link-addons` re-links and
+  restarts, and the restart loads the new code.
+- **the pin check** — every pin the deploy moves, in `addons.yaml` and in
+  `repos.yaml` alike, is checked on the box after the re-link and before the
+  update: its checkout (`src/<key>` for an `addons.yaml` repo, the key itself
+  for a `repos.yaml` one, `./src/odoo` for the core) must sit at the new
+  `revision:`. The re-link fetches each revision and checks it out, and a
+  checkout left on another commit runs the update on the old code, exit 0.
+  The Step-2 script takes each as `--pin <checkout>=<new revision>`
+  (`PIN_MISMATCH`, exit 5, before any update); Step 2b's sequences print it.
+  A mismatch is a failed deploy (Step 7). Its usual cause: the box's checkout
+  of this repo was never fast-forwarded to the merged re-pin, so the
+  `addons.yaml` / `repos.yaml` the re-link read there still name the old
+  revision — check with `git -C {{ prod_remote_project_dir }} log -1 --oneline`
+  and `grep -n revision addons.yaml repos.yaml` in that folder, and say which
+  in the report.
+- **a core re-pin** (`repos.yaml` moves the `revision:` of the Odoo core,
+  `src/odoo`) → the module rule above does not fit: the core's top-level dirs
+  are `addons`, `odoo`, `doc`. The modules are those whose directory the core
+  diff touches, `addons/<module>/` and `odoo/addons/<module>/` (the update
+  skips the ones not installed); with `base` among them the update is `-u all`.
+  Both revisions' trees (the full revisions `repos.yaml` holds), without moving
+  the checkout:
+
+  ```bash
+  CORE="${{ project_dir_var }}/src/odoo"
+  git -C "$CORE" fetch --no-write-fetch-head --depth 1 origin <old revision> <new revision>
+  git -C "$CORE" diff --name-only <old revision> <new revision> \
+    | sed -nE 's#^(odoo/)?addons/([^/]+)/.*#\2#p' | sort -u
+  ```
+
+  A core re-pin always runs Step 2b's core sequence (the service stopped, a
+  dump first), and its blast radius is **high** by hand: `blast-radius.py` and
+  `lock-risk.py` read an addons repo, not the core. Before trusting the range,
+  read what in it this project builds on: the custom overrides of the core
+  methods and models it changes (`find-code`: `lsp.py model <model>`), patches
+  of the front-end components it changes, and `requirements.txt`.

@@ -1,0 +1,100 @@
+# The invariant checks: Step 6.5 (T+0) and Step 9 (T+60)
+
+## Step 6.5 — Invariant check T+0 (blast radius medium/high)
+
+Read-only check that the live DB still holds its invariants (`deploy-checks`
+skill; the script streams over stdin, nothing is copied to prod). Skip on
+`BLAST_RADIUS=low`.
+
+If the project has a **write step the check depends on** — refreshing a
+reporting table whose cron will not fire inside the window — run it first, from
+`scripts/` (see `scripts/README.md`, Project write steps), and say in Step 3
+that it writes.
+
+```bash
+CHECKS="${{ project_dir_var }}/.claude/skills/deploy-checks/scripts"
+cat "$CHECKS/invariant-check.py" "$CHECKS/invariant_local.py" | \
+  ssh -A -o ControlPath=none -F "${{ project_dir_var }}/.ssh/config" prod 'export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"; INV_SINCE="<DEPLOY_TS>" INV_TIER="<BLAST_RADIUS>" python {{ prod_remote_project_dir }}/src/odoo/odoo-bin shell -c {{ prod_remote_odoo_conf }} -d {{ prod_db_name }} --no-http'
+```
+
+- Substitute `<DEPLOY_TS>` with the Step-5 value and `<BLAST_RADIUS>` with the
+  Step-1 tier when assembling the command — local env vars don't cross the ssh
+  boundary.
+- A generic check that is permanently wrong for this project goes in
+  `INV_SKIP=<name>` **with the reason written down here**, not silently dropped;
+  its replacement belongs in `invariant_local.py`.
+- `INV_TIER` gates the deep checks: `high` runs them, `medium`/`low` print
+  `SKIP`. Unset = high, so a manual health check never runs a silently narrower
+  set.
+- The deploy itself already succeeded — Step 7 posts its truthful result either
+  way.
+{% if status_mcp == 'teams' %}  Any `: FAIL` line → additionally post right after the Step-7
+  message:
+  ```
+  ⚠️ **Post-deploy invariant FAILED — <PR title>**
+  <the FAIL lines verbatim>
+  Investigating.
+  ```
+  …and show the user the full output. `: WARN` lines → user only, not the chat.
+{% else %}  Show the user every `: FAIL` line verbatim, and the full output.
+{% endif %}
+- T+0 mostly proves the plumbing and catches restart fallout (stuck crons,
+  failed jobs); the data window is still empty — T+60 is the real check.
+
+### Project deep checks
+
+Document each `invariant_local.py` deep check here as the project adds them:
+what it reconciles, which UI tool opens the same numbers, and what its normal
+background rate is. Two things make a deep check readable at 2 a.m.: a link
+straight to the tool, and a stated baseline — a check that counts findings on a
+database with chronic breakage must grade against the equal-length window
+*before* the deploy, or it fires on every deploy and gets ignored.
+
+A cron-fed back-end legitimately reports "not re-evaluated yet" at T+0; that is
+expected there and a finding at T+60.
+
+## Step 9 — T+60 re-check (blast radius high only)
+
+An hour of real traffic is what actually exercises the deploy — the T+0 window
+was empty. Right after Step 7, schedule it:
+
+- **`mcp__deploy-watch__schedule_check` listed** (the `deploy-watch` mod) → call
+  it with `pr`, `deploy_ts` = the `INV_SINCE` of Step 6.5, `tier`, `title` = the
+  PR title. It is kept outside the session, so a restart does not lose it; at
+  T+60 it queues a prompt here, and the band above the prompt shows the
+  countdown with run-now and cancel (`/t60 cancel <PR>`). Tell the user it is
+  scheduled and how to cancel it.
+- **Not listed** → a background timer (Bash `run_in_background`), which dies
+  with the process:
+
+  ```bash
+  sleep 3600
+  ```
+
+When it fires, re-run the Step-6.5 sequence in the same order (project write
+step first, if any, then the check with the same `INV_SINCE=<DEPLOY_TS>` and
+`INV_TIER=high`, so the window covers deploy → now){% if status_mcp == 'teams' %} and post to the chat{% endif %}. This
+run is the one the deep checks are for: a cron-fed back-end has caught up by
+now, so "not re-evaluated yet" here means the cron or its queue channel is
+stuck, and a refreshed reporting table now compares against the T+0 one, so its
+delta is one hour of real traffic on the new code.
+
+{% if status_mcp == 'teams' %}
+- all PASS:
+  ```html
+  <p>🟢 <strong>Post-deploy check: {PR title}</strong></p>
+  <p>Invariants verified 1h after deploy: {one line per check family, at baseline}.</p>
+  ```
+- any FAIL (or WARN worth the team's eyes):
+  ```html
+  <p>🔴 <strong>Post-deploy check: {PR title}</strong></p>
+  <p>{the FAIL/WARN lines verbatim, HTML-escaped}</p>
+  <p>Investigating.</p>
+  ```
+  …and show the user the full output.
+
+{% endif %}
+With the background timer, if the session is ending before it fires, give the
+user the exact re-check command instead (a deploy-watch check needs nothing: the
+next session in this project shows it as overdue with run-now) — it is idempotent and can run any time later
+(`INV_SINCE` stays the deploy timestamp).

@@ -1,0 +1,61 @@
+# Step 2 — what the deploy script runs, and why
+
+- It runs exactly this on the box (the live service keeps serving during
+  `-u --stop-after-init`; the final `restart` brings it up on the new code;
+  every command reads `/dev/null`, since the script itself arrives on stdin):
+
+```sh
+set -euo pipefail
+export PATH="$HOME/{{ nix_profile_rel }}/bin:$PATH"   # non-interactive SSH lacks the nix PATH; bare `python` = exit 127
+deploy_phase update                                    # stamps the lock: phase, eta (not with --restart-only)
+cd {{ prod_remote_project_dir }}/src/{{ custom_repo_name }}
+git pull origin {{ odoo_version }}
+cd {{ prod_remote_project_dir }} && {{ prod_link_addons_cmd }}          # --link-addons only
+git -C {{ prod_remote_project_dir }}/<checkout> rev-parse HEAD              # each --pin: PIN_OK, or PIN_MISMATCH and exit 5
+python {{ prod_remote_project_dir }}/src/odoo/odoo-bin -c {{ prod_remote_odoo_conf }} --workers 0 -d {{ prod_db_name }} [-i <new modules>] [-u <modules>] --stop-after-init --dev=xml --logfile=   # not with --restart-only
+deploy_phase restart
+systemctl --user restart odoo{{ service_suffix }}.service
+deploy_wait_odoo 180                                   # polls /web/login until it answers 200
+deploy_phase up
+```
+
+- **It waits for Odoo to serve again.** The restart returns at once; the
+  script then asks `/web/login` every 2 s, on the port and interface `odoo.conf`
+  names. `ODOO_ANSWERING http://<host>:<port> after <n>s` is the success line.
+  No 200 within 180 s (`DEPLOY_ODOO_WAIT_SECONDS`) →
+  `ODOO_NOT_ANSWERING`, `DEPLOY_EXIT=4`: the service restarted but does not
+  serve, which is a failed deploy (Step 7, failing step `restart`).
+- `--pin <checkout>=<revision>` on a re-pin, one per moved pin (Step 1, the pin
+  check): after the re-link the script reads the checkout's `HEAD`, prints
+  `PIN_OK <checkout> <commit>`, or stops with `PIN_MISMATCH`, `DEPLOY_EXIT=5`,
+  before any update or restart. That is a failed deploy like any non-zero
+  exit (Step 5 → Step 7: the ❌ message, the lock marked failed, STOP). The
+  pull and the re-link have run by then, so the next restart would load that
+  code without its update: the report says so, with the cause Step 1 names.
+- **The phase stamps** (`DEPLOY_PHASE <phase> phase_at=… eta=…` lines) put where
+  the deploy is, and when it should be done, on the lock's info line{% if deploy_status_file %} and in
+  its public copy `{{ deploy_status_file }}`{% endif %}, for a "being updated" page to read;
+  `scripts/README.md`, Deploy phases. A stamp never fails the deploy
+  (`DEPLOY_PHASE_SKIPPED` when it cannot be written).
+
+**`--dev=xml` on the update is deliberate.** The local `odoo` wrapper always runs
+with `--dev=...,xml`, which makes Odoo read every view's arch from its file on
+disk; the box reads it from the database. During an update a view the run has
+not reloaded yet still carries its old stored arch, and the views loaded before
+it are validated against the whole form. A field the new code removed is still
+named there, so the update fails with `Field "x" does not exist in model "y"` on
+the box, after every local rehearsal passed (2026-10-05: a purchase form view;
+the update rolled back and prod was rolled back with it). With `--dev=xml` the box validates against the files exactly
+as the rehearsal did; the reloaded views then overwrite the stored arch anyway.
+Only the one-shot update gets the flag; the service restarts without it. To
+rehearse what the box does without the flag, run `odoo-bin` through the env's
+`python` directly instead of the wrapper.
+
+**`--logfile=` (empty) is deliberate**, and `--logfile=/dev/stdout` is wrong
+here: Odoo runs every path option through `realpath`, so over SSH — where
+stdout is a pipe — `/dev/stdout` resolves to `/proc/<pid>/fd/pipe:[N]`, which
+cannot be opened. The box then printed `ERROR: couldn't create the logfile
+directory` on every deploy and fell back to stdout anyway. An empty value
+leaves the option falsy, so Odoo builds no file handler at all and logs to
+**stderr** — which the SSH call returns just the same. A line that PIPES the
+log needs `2>&1` for that reason; the deploy script does not pipe.

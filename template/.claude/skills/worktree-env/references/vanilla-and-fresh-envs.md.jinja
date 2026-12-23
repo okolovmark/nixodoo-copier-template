@@ -1,0 +1,74 @@
+# A vanilla env and a fresh env
+
+## A vanilla env
+
+`wt-start.sh <slug> --vanilla[=<modules>] [--country=<code>] [--env-repo]` brings up standard
+Odoo, without the customizations: to see what Odoo itself does before calling something a bug
+of ours, or to try a standard module in isolation. It gets the env's port, service, URL,
+browser, `wt-list` row and `wt-stop` like any other, and differs in what it holds:
+
+- **No code worktree, no addons farm, no dump.** The session's data_dir has no farm, so
+  Odoo's default `addons_path` holds its own addons alone (`src/odoo`): no custom or
+  third-party module can be installed, not even one that installs itself. The conf loads
+  `base,web` server-wide only. No branch is made, and no seed dump is needed.
+- **`<DB>` is `wt_<slug>`, made by `wt-init.sh`:** `odoo -i base` without demo data, then the
+  company's country (`--country=<code>`, an ISO code such as `PH`), then the comma-separated
+  `<modules>` with their dependencies, then `odoo neutralize` (outgoing mail to a dead server,
+  crons off, the banner); `wt-start` then points its mail at Mailpit, as for any env. Each module named must come out installed: a misspelt one, or one
+  that is no standard module, fails the start and drops the new DB.
+- **Accounting needs `--country`.** With no country, Odoo installs no chart of accounts with
+  `account` (Invoicing): no journals, so no invoice or vendor bill can be made. With
+  `--country`, the country's localization comes with it (`l10n_<code>`, its currency and
+  taxes; the generic chart for a country without one). The country is set when the DB is
+  made only; `wt-init` warns when accounting came out without a chart. Remake such an env:
+  `wt-stop.sh <slug>`, then `wt-start.sh <slug> --vanilla=<modules> --country=<code>`.
+- **A later run keeps it vanilla**, with the flag or without; `--vanilla=<more modules>` on it
+  installs those (the service stops for the install and starts again). A failed install
+  leaves the DB as it was.
+- Logs: `.worktrees/_env/<slug>/init.log` (the init and the installs), `odoo.log` (the service).
+- `--vanilla` is refused on a slug whose env holds a restore (exit 2), and with `WT_DUMP`.
+  `wt-restore.sh` refuses a vanilla env.
+
+```bash
+bash .claude/skills/worktree-env/scripts/wt-start.sh odoo-basic --vanilla=purchase,account --country=PH
+bash .claude/skills/worktree-env/scripts/wt-start.sh odoo-basic --vanilla=stock   # later: add Inventory
+```
+
+Login `admin` / `admin`, as on a fresh Odoo. Without `--vanilla=<modules>` the DB has `base`
+alone, as a fresh database out of the database manager has before any app is installed.
+
+## A fresh env
+
+`wt-start.sh <slug> --fresh[=<modules>] [--country=<code>] [--env-repo]` brings up the task's code
+on a database without production data: for a project with no dump of Odoo {{ odoo_version }} to
+restore yet (a project being ported to this version, before its data migration has a rehearsal
+result), or to see modules work on Odoo's demo data. It is a session env like any other (port,
+service, URL, browser, `wt-list` row, `wt-test`, `wt-stop`), and differs in its database:
+
+- **The code worktree and the addons farm, as for a restore.** Branch `<slug>` off
+  `origin/{{ odoo_version }}`, the custom and third-party repos on the addons path, `queue_job`
+  server-wide. No dump is needed or read. Shared repos off their pins get a warning, not a
+  refusal: there is no dump for their code to be older than.
+- **`<DB>` is `wt_<slug>`, made by `wt-init.sh`:** `odoo -i base` with demo data{% if odoo_version in ['19.0', '20.0'] %} (`--with-demo`:
+  Odoo {{ odoo_version }} loads none without it){% endif %}, then the company's country (`--country=<code>`, as
+  for a vanilla env), then `<modules>` in two steps, as the addons repo's CI makes its test
+  database: first their dependencies outside `<modules>`{% if odoo_version != '16.0' %} with `--skip-auto-install`{% endif %}, then
+  `<modules>`, which bring the `auto_install` modules their dependencies complete; then `odoo
+  neutralize`, and `wt-start` points its mail at Mailpit. A module no folder of the addons path
+  holds (the worktree, the repos `addons.yaml` links, Odoo's addons), or whose manifest says it
+  is not installable, stops the start before anything is made; one that does not come out
+  installed drops the new DB.
+- **A later run keeps it fresh**, with the flag or without; `--fresh=<more modules>` installs
+  those not installed yet, in the same two steps (the service stops for the install and starts
+  again). A failed install leaves the DB as it was.
+- Logs: `.worktrees/_env/<slug>/init.log` (the init and the installs), `odoo.log` (the service).
+- `--fresh` is refused beside `--vanilla`, on a slug whose env holds a restore or is vanilla
+  (exit 2), and with `WT_DUMP`; `--vanilla` is refused on a fresh env. `wt-restore.sh` refuses
+  a fresh env.
+
+```bash
+bash .claude/skills/worktree-env/scripts/wt-start.sh <slug> --fresh={{ module_prefix }}_sale,{{ module_prefix }}_stock
+```
+
+Login `admin` / `admin`. Demo data is Odoo's sample company, not production: a case that turns
+on production's records or settings still needs a restore.

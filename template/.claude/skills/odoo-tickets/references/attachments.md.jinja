@@ -1,0 +1,89 @@
+# Attachments
+
+## Attachments (screenshots, demo videos, executed scripts, exports)
+
+{% if odoo_mcp_server %}
+Generic mechanism — any local file. **Use `begin_upload`**: the file goes from
+the shell straight to `{{ odoo_mcp_server }}`, never through the conversation,
+and lands byte for byte.
+{% else %}
+Generic mechanism — any local file. **Use `begin_upload` when the connector
+offers it** (odoo-fast-mcp with sign-in): the file goes from the shell straight
+to the server, never through the conversation, and lands byte for byte.
+{% endif %}
+
+```
+link = begin_upload(model="project.task", res_id=<id>, filename="<file>")
+# Bash: run link["command"] with FILE replaced by the path, i.e.
+#   curl -sS --fail-with-body --data-binary @<path> '<upload_url>'
+# -> {"id": <att>, "checksum": "<sha1>", "file_size": ..., ...}
+message_post(model="project.task", res_id=<id>, body="<p>…</p>",
+             attachment_ids=[<att>, ...], context={"mail_create_nosubscribe": true})
+```
+
+- One link per file: single use, 10 minutes, 20 MB. Several files: a link
+  each, then one note carrying all their ids.
+- Check `checksum` against `sha1sum <path>`; a mismatch means the file did not
+  arrive intact, so upload it again. Images are stored as sent, not shrunk.
+- `mimetype` is optional; Odoo infers it from the name.
+{% if odoo_mcp_server %}
+- The link points at a listener the server opens on this machine's
+  127.0.0.1: run the curl in a shell on this machine. A sandboxed shell with a
+  network of its own cannot reach it.
+- A 401 means the server is not connected to Odoo; a 409 means `connect` moved
+  it to another database since the link was issued. Either way, make the first
+  call of a session again (`connect(env_profile="{{ odoo_mcp_profile }}")` and its
+  host check), then ask for a new link. A 403 means your account may not change
+  that record.
+
+**Without `begin_upload`** (not in the server's tool list: an older
+odoo-fast-mcp that uv still has cached; or no shell that reaches 127.0.0.1):
+base64 through `create`, for **small files only** (a few hundred KB). The bytes
+pass through
+{% else %}
+- A 401 means the connector session has no stored credential (reconnect it);
+  a 403 means your account may not change that record.
+
+**Without `begin_upload`** (another Odoo MCP, or no shell): base64 through
+`create`, for **small files only** (a few hundred KB). The bytes pass through
+{% endif %}
+the model's context, cost tokens and can be corrupted on the way. Pick
+`mimetype` per kind: `image/png`, `image/gif`, `text/x-python` (scripts),
+`text/plain`, `text/csv`.
+
+```
+b64 = base64 of the local file
+att = create(model="ir.attachment", values={"name": "<file>",
+      "datas": b64, "res_model": "project.task", "res_id": <id>,
+      "mimetype": "<mimetype>"})["id"]
+message_post(model="project.task", res_id=<id>, body="<p>…</p>",
+             attachment_ids=[att], context={"mail_create_nosubscribe": true})
+```
+
+Then read the attachment's `checksum` and compare it with `sha1sum`. A file
+too big for this path stays off the ticket: say so and where it is{% if odoo_mcp_server %} (the user can drop it on the task's chatter in Odoo){% endif %}, never post
+a truncated or re-typed copy.
+
+### Always attach scripts you run against prod
+
+{% if prod_ssh_host %}
+A ticket script run through `prod-run-odoo-script.sh` is the exception: the
+scripts repo keeps the file and every run's log beside it, and a commit run on
+production gets one short `Deploy` note with the record's commit link (`prod-ops`
+skill, "The run record"). Nothing of it is attached. Everything else below holds.
+
+{% endif %}
+Ran a script as part of a task? Attach it. Covers any **Odoo shell**
+(`{{ dev_odoo_cmd }} shell` locally, `{{ odoo_cmd }} shell` over SSH on prod, `odoo-bin shell`) and any
+**multi-record data-mutating RPC** (bulk `write`/`unlink`, `_merge`, mass state
+change). No silent prod mutation: if it changed data and isn't one trivial
+write, the script goes on the task as a record of what was run.
+
+- **Save the exact code** that ran, verbatim — including dry-run guard, batch
+  size, savepoint/`commit`. File `<{{ ticket_prefix }}-key>_<what>.py`
+  (e.g. `{{ ticket_prefix }}-1117_partner_merge.py`), mimetype `text/x-python`.
+- **Attach when you run it**, not only at close: attach the script + post a
+  `Progress` / `Bug Fix` note stating model, records affected, dry-run vs
+  committed, result counts. Note + file together are the audit trail.
+- Re-ran a changed version? Attach the final one that actually ran; if behaviour
+  differed materially between runs, attach each distinct version.

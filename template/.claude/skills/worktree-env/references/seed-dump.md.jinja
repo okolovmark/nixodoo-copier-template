@@ -1,0 +1,55 @@
+# Prerequisite — the seed dump
+
+{% if seed_dump_dir == 'backup' %}
+Each session restores `backup/*.dump` (a raw prod dump) into its own DB.
+{% if backup_s3_bucket %}
+Fetch / refresh it with **`nix run .#download-backup`** — that app `aws s3 cp`s the
+latest prod dump into `backup/` and stops there (no `odoo.conf` in the project, so no
+restore of its own). Sessions already running keep their DBs; the next `wt-start`
+of a new slug restores the new dump. If `wt-start` reports no dump, ask the user to
+run it once first.
+{% else %}
+Place a prod dump into `backup/` manually (any `*.dump` produced by `pg_dump -Fc`);
+the newest file is used. If `wt-start` reports no dump, ask the user to drop one in.
+{% endif %}
+{% else %}
+Each session restores the newest `{{ seed_dump_dir }}/*.dump`, a dump of Odoo {{ odoo_version }}, into its
+own DB. This project's production still runs an older Odoo version: `backup/` holds its
+dump{% if backup_s3_bucket %} (`nix run .#download-backup` fetches it){% endif %}, which only the data migration reads as its
+source; a restore refuses it, as it refuses any dump of another Odoo version, whatever
+`WT_SKIP_PIN_CHECK` says. The migration's latest rehearsal result goes into `{{ seed_dump_dir }}/`, named
+`<db>_YYYY-MM-DD-HH-MM-SS.dump` after the moment it was taken. Until there is one, start fresh
+envs (`wt-start.sh <slug> --fresh=<modules>`, see [A fresh env](vanilla-and-fresh-envs.md)); if `wt-start`
+reports no dump, do that, or ask the user for the rehearsal result.
+{% endif %}
+
+**A project without production yet** has no dump to restore. Make its first seed from a
+vanilla env, which needs none: `wt-start.sh <slug> --vanilla=<modules>`, then
+**`wt-seed-dump.sh <slug>`** dumps that env's database into
+`{{ seed_dump_dir }}/{{ prod_db_name }}_<YYYY-MM-DD-HH-MM-SS>.dump`, the name a production dump has. It refuses an env
+that is not vanilla (exit 1), and a `{{ seed_dump_dir }}/` that already holds a dump (exit 3) unless
+`--force`: the newest dump is the one sessions restore.
+
+**Check the dump's name before a restore: it is the only reliable date.** A dump named
+`<db>_YYYY-MM-DD-HH-MM-SS.dump` carries its day (the dump host's clock), and a new env's DB is named
+after it: `wt_<slug>_<MMDDYY>`. `wt-start` prints the dump in its `seed dump:` STATUS line
+and the name in its `DB:` line; check the date against the state you need (a record created
+or validated before or after that moment). `{{ seed_dump_dir }}/` is shared: whoever refreshes it changes
+the dump every new env restores. For a specific dump, keep it outside `{{ seed_dump_dir }}/` and name it
+with `WT_DUMP`:
+
+{% if backup_s3_bucket and seed_dump_dir == 'backup' %}
+```bash
+aws s3 cp{% if backup_s3_region %} --region {{ backup_s3_region }}{% endif %} s3://{{ backup_s3_bucket }}/<db>_<YYYY-MM-DD-HH-MM-SS>.dump <a folder outside {{ seed_dump_dir }}/>
+WT_DUMP=<that file> bash .claude/skills/worktree-env/scripts/wt-start.sh <slug>
+```
+{% else %}
+```bash
+WT_DUMP=<a dump outside {{ seed_dump_dir }}/> bash .claude/skills/worktree-env/scripts/wt-start.sh <slug>
+```
+{% endif %}
+
+`WT_DUMP` and the date only matter when a DB is restored: a re-run on an env whose DB
+exists reuses it. `wt-start` records the dump it named the DB after
+(`.worktrees/_env/<slug>/dump`), so `wt-restore` takes that file even if `backup/` changes
+meanwhile.

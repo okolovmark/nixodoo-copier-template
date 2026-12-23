@@ -1,0 +1,126 @@
+{% set repo_org = custom_repo_pattern | regex_replace('.*[:/]([^/]+)/\\{\\}.*', '\\1') %}
+# After the result: Steps 7.5 and 8
+
+## Step 7.5 — Stamp the release notes, hand them to the deployer
+
+Only after a **successful** deploy to `prod`, and only when the PR added or
+changed a `{{ module_prefix }}_release_notes/notes/*.html` file (Step 1's file list). The
+deploy's update of that holder module loaded each such file as an **unpublished** Release Note
+(`release-note` skill). Nobody can publish it until **Deployed by** is set, and
+then only that person can, so this step is what makes the note publishable.
+{% if test_ssh_hosts %}
+A deploy to a test alias skips this step: the {{ odoo_channel }} is production, and
+the notes a test box loaded are announced to nobody.
+{% endif %}
+
+- **Keys** = the `key:` header line of each such file at the merge commit
+  (`git -C "$REPO" show "$MC:<path>" | sed -n 's/^key: *//p'`).
+- Over the {{ odoo_channel }} (signed in as you, the deployer{% if odoo_mcp_server %}; connected and checked
+  first, `odoo-tickets` → its first call{% endif %}):
+  `search_read` `release.note` `[["key", "in", [<keys>]]]`, fields
+  `["key", "name", "is_published", "deployer_id"]`. For each with an empty
+  `deployer_id`: `write {"deployer_id": <your uid>}` with the quiet context
+  (`odoo-tickets` → Connection & context flags); your uid is the one in the
+  `{{ identity_slug }}` record, or the one `get_connection_status`
+  reports. The `release_notes` engine allows a Release
+  Notes Manager to set it only when empty and only to themselves; an
+  AccessError means your account lacks that group, so say so and leave it to an
+  administrator.
+- A key with no record: the loader skipped the file, and says why in an
+  `ERROR` line of the deploy output (`Release note file <name> skipped: …`, one
+  of the lines Step 7 shows the user), or the holder module was not in the update.
+  Report it with that line; never create the note by hand.
+- A note that already has another deployer, or is already published, is
+  left as it is: report it.
+- **Demo video**: for each unpublished note, the task with its key (`odoo-tickets` →
+  Resolve a ticket), then its newest demo: `search_read` `ir.attachment`
+  `[["res_model", "=", "project.task"], ["res_id", "=", <task id>], ["name", "=", "<KEY>_demo.mp4"]]`
+  fields `["id", "name", "file_size"]`, order `"create_date desc, id desc"`, limit 1.
+  Found, and the note's `demo_attachment_id` (`read` `release.note`) is empty: copy it onto
+  the note on the server, the file is never downloaded:
+  `execute` `ir.attachment` `copy` args `[[<attachment id>]]`
+  kwargs `{"default": {"res_model": "release.note", "res_id": <note id>}}`. The note
+  plays its newest video above its text. No demo on the task: nothing to copy, say so.
+
+Then tell the user{% if status_mcp == 'teams' %} (not the Teams chat){% endif %}, with each note's `_url`: "Read the
+release note, watch its demo video (every reader of the note can play it, and it
+shows production-copy data) and press **Publish** when it is right: that announces it in the
+main menu of the users of <models>." Publishing is theirs to do, never this skill's.
+
+## Step 8 — Record the exact commands on the Odoo task, stamp the pull request records
+
+{% if status_mcp == 'teams' %}The Teams post announces the deploy team-wide; the **task note** is the
+per-task record of *exactly what ran against prod*{% else %}The **task note** is the per-task record of *exactly what ran against prod*{% endif %}, so it is auditable
+later. After Step 7, post an internal note to the task(s) the PR closes.
+
+- **Task(s)** = the task(s) Step 1 resolved from the `{{ ticket_prefix }}-xxxx` key(s). No key
+  found → tell the user and skip; never guess a task.
+- **Through** the {{ odoo_channel }} (production, signed in as you; `odoo-tickets` →
+  Connection & context flags{% if odoo_mcp_server %}, and its first call before the first write{% endif %}).
+- **Post** per `odoo-tickets` (Internal notes — the {{ odoo_channel_noun }}'s `message_post`,
+  signed by you), Category **`Deploy`**. Body = host, modules, result (exit
+  code + requeued count), PR link, the `UI_EDIT` lines the deployer chose to lose
+  and the `DATA_RECREATE` lines they let come back (Step 3), if any, and the
+  **commands verbatim** in a
+  `<pre>`, in the order they ran: the Step-3.5 lock and merge commands, the Step-2
+  deploy command as Step 5 ran it (on a Step-2b deploy, the assembled Step-2b
+  sequence), the Step-6 requeue command and the Step-7 lock release (or
+  mark-failed). HTML-escape them (`&` → `&amp;`, `<` → `&lt;`).
+
+```
+message_post(model="project.task", res_id=<task_id>,
+  body="<p><b>Deploy</b> — <modules> → <host> (PR #<n>, exit 0, requeued <k>). <a href='<pr_url>'>PR</a></p>"
+       "<pre>&lt;Step-3.5 lock + merge&gt;\n\n&lt;Step-2 deploy command, verbatim&gt;\n\n&lt;Step-6 requeue command&gt;\n\n&lt;Step-7 lock release&gt;</pre>",
+  context={"mail_create_nosubscribe": true})
+```
+
+- **Failed deploy** (non-zero exit) — the attempt still touched prod: post the
+  same note with the result line naming the failing step, so the task records it
+  too. Besides this note the failure path writes only the pull request records
+  below, without a `deploy_date`.
+
+### Pull request records
+
+A pull request has a `project.pull.request` record (`odoo-tickets` → Pull requests and
+resolution), in state `open` since its link was written to its task. After the note, over
+the same {{ odoo_channel_noun }} and whether or not the note found a task, stamp the record of every
+pull request this deploy landed: the PR the command named and each rider, by the PR
+numbers kept in Step 3.5.
+
+1. Link and merge time of each, the time in UTC as Odoo stores it:
+
+   ```bash
+   gh pr view <n> -R {{ repo_org }}/{{ custom_repo_name }} --json url,mergedAt \
+     --jq '.url + " " + (.mergedAt | fromdateiso8601 | strftime("%Y-%m-%d %H:%M:%S"))'
+   ```
+
+2. `search_read` `project.pull.request` `[["url", "in", [<urls>]]]`, fields
+   `["url", "state", "merge_date", "deploy_date", "task_ids"]`.
+3. `write` each record found, with the quiet context (`odoo-tickets` → Connection &
+   context flags):
+   - deploy exit 0 → `{"state": "merged", "merge_date": "<merge time>", "deploy_date": "<DEPLOY_TS>"}`,
+     `<DEPLOY_TS>` being the Step-5 timestamp, UTC in the same format;
+   - non-zero exit → `{"state": "merged", "merge_date": "<merge time>"}`: the merge
+     happened, and a failed deploy writes no `deploy_date`.
+4. A link with no record → `create` `project.pull.request` with `url`, the same `state`
+   and dates, and `"task_ids": [[6, 0, [<task ids>]]]`: the tasks whose keys that pull
+   request names in its title, body or branch
+   (`gh pr view <n> -R {{ repo_org }}/{{ custom_repo_name }} --json title,body,headRefName`), each
+   resolved per `odoo-tickets` → Resolve a ticket. No key → create it without `task_ids`
+   and tell the user.
+5. A production deploy, exit 0 → fill the Modules of every task in the record's `task_ids`
+   whose project develops this Odoo (`develops_this_odoo` true on the task)
+   again from all the files of its pull request (`odoo-tickets` → Modules of a task), now that
+   the deploy installed what the pull request adds:
+   `gh api repos/{{ repo_org }}/{{ custom_repo_name }}/pulls/<n>/files --paginate --jq '.[].filename | split("/")[0]' | sort -u`,
+   searched installed as that section says, written as `{"module_ids": [[4, <id>], ...]}` with
+   the quiet context. This adds a module the pull request creates and the modules of commits
+   pushed after the pipeline's fill. None found: no write.
+
+{% if test_ssh_hosts %}
+A deploy to a test alias writes `state` and `merge_date` only, whatever its exit:
+`deploy_date` is the deploy to production.
+
+{% endif %}
+Report one line per record: its link, `merged <merge time>`, `deployed <DEPLOY_TS>`
+or `not deployed`, and the modules step 5 wrote, if any.

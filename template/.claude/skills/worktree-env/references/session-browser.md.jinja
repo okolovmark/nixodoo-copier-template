@@ -1,0 +1,98 @@
+# The session browser
+
+`wt-browser.sh` is how a session env's UI is driven: the QC gate's look at the changed screens, the phone check, a
+`dev` agent's look at its own change, the demo video. It needs no visible pane.
+Production, tickets and other sites stay with the built-in browser and the {{ odoo_channel }}.
+
+```bash
+B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
+bash "$B" <slug> open                                   # Chrome, headless, at <URL>/web
+bash "$B" <slug> fill "input[name=login]" admin
+bash "$B" <slug> fill "input[name=password]" admin --submit
+bash "$B" <slug> snapshot                               # the page as a tree; refs (e15) are what click and fill take
+bash "$B" <slug> find "Confirm"                         # only the nodes that match
+bash "$B" <slug> click e15
+bash "$B" <slug> console error                          # JS errors since the page loaded
+bash "$B" <slug> --raw eval "document.title"            # --raw: the value alone
+bash "$B" <slug> close
+```
+
+- **Commands** are `playwright-cli`'s, passed as given: `playwright-cli --help`, and
+  `playwright-cli --help <command>`. A target is a snapshot ref, a CSS selector or a
+  Playwright locator (`"getByRole('button', { name: 'Confirm' })"`). `open`, `goto` and
+  `tab-new` take a path (`/web`) as a URL on this env. A `goto` that changes only the
+  `#hash` does not route the web client: click through the menus, or change the query
+  (`/web?r=1#...`).
+- **Output paths are relative to `.worktrees/_env/<slug>/browser/`**, the script's cwd:
+  a snapshot is `.playwright-cli/page-<time>.yml` there, a `screenshot --filename=x.png`
+  lands there. The folder goes with the env (`wt-stop.sh` also closes its sessions).
+- **Held to the env.** A URL argument on another host is refused (exit 2); the allowed
+  hosts are `<DB>.localhost:<PORT>`, `<DB>.<label>.localhost:<PORT>` and the machine's
+  Mailpit (`http://127.0.0.1:8025`, below, "Mail"). The browser itself requests nothing
+  else but Google Fonts (the CLI's `allowedOrigins`, read when a session opens: a session
+  opened before Mailpit was allowed is closed and opened again; the website editor's
+  stylesheet imports them and fails to load without): analytics and other outside resources
+  of the prod copy's pages show in `console` as
+  `net::ERR_BLOCKED_BY_CLIENT` and are no defect, nor is a `500` on `/web/image/...`
+  (attachments are not seeded). Neither check is a sandbox: code given to `run-code`
+  navigates where it likes. `attach`, `install-browser`, `kill-all`, `-s` and `open`'s
+  `--browser`, `--config`, `--headed` are refused.
+- **Sessions.** A session is one browser with its own cookies: `<slug>` by default,
+  `<slug>-<label>` with `--as <label>` (a second user, the phone). `open` on a session that
+  is open keeps it, login included, and only goes to the URL given; `close` ends it,
+  with `--as <label>` also the sessions labelled under it (`--as judge close` ends `judge`
+  and every `judge-<role>`), and `close-all` every session of the env. Close what you opened
+  once you are done with it: each headless Chrome holds the user's inotify instances, and an
+  env's Odoo that finds none left does not start. A headless session shuts down after an hour
+  without commands: `open` again and log in again. `list` shows the env's sessions.
+- **Phone.** `--as phone open --mobile`: 360x732, touch, a mobile user agent, the web
+  client's phone layout.
+- **One login for several sessions.** `state-save <name>.json` in a logged-in session,
+  `state-load <name>.json` then `goto /web` in another: the second session is that user
+  without typing the password again.
+- **As a real user.** A UI test case runs as a user who holds the role, not as admin: set a
+  throwaway password on that user in the session DB ([how-it-works.md](how-it-works.md), "Several users side by side"),
+  log in through `fill`, and keep the password out of every file, ticket, message, kb record
+  and PR. The next restore resets it. A demo never does: it runs on its fictional cast
+  ([recording-a-demo.md](recording-a-demo.md)).
+- **Exit 5 means the tool cannot run here**: `playwright-cli` or Chrome
+  (`/opt/google/chrome/chrome`) is missing, or the browser did not start (a Chrome newer
+  than the pinned playwright-core drives). The message says which, and names the install
+  or upgrade of the session-browser package. The look at the UI then goes to the built-in
+  browser; a demo is skipped. `open` exits with `playwright-cli`'s own code when the
+  browser started and the page did not load (the env's Odoo is down).
+- **Versions.** The browser is the `session-browser` package of the template repository's
+  flake, installed once per machine into the default profile (README, Prerequisites):
+  `playwright-cli` as the template's `nix/playwright-cli/package-lock.json` pins it, with
+  its node, Playwright's recording ffmpeg, an ffmpeg for the mp4 and Mailpit; Chrome is
+  the system's. The script looks there first, then in a dev profile built before v0.128.0,
+  which carried it. A new pin comes through the template and reaches a machine with
+  `nix profile upgrade --refresh session-browser`.
+
+## Mail
+
+A session env's outgoing mail goes to **Mailpit**, a mailbox that keeps every message and
+sends none on: a demo or a test case reads the mail a change sends as its recipient
+would. `wt-start` runs `scripts/wt-mail.sh` on every start:
+
+- One Mailpit serves every session env of every project on the machine: the user unit
+  `mailpit.service`, SMTP `127.0.0.1:1025`, web UI and API `http://127.0.0.1:8025`, its
+  messages under `~/.local/state/mailpit` (the newest 500 kept). The first `wt-start`
+  that finds no unit writes it and starts it; its binary comes with the session browser
+  package. Missing: the env's mail stays blocked (neutralized) and a `WARNING:` names the
+  install.
+- The session DB's mail server is "Mailpit (session)", every other one deactivated (the
+  neutralization stub included). It logs in as the DB name, which Mailpit makes the
+  message's tag: `tag:"<DB>"` in Mailpit's search is this env's mail. The `MAIL:` line of
+  `wt-start` says where it goes. `wt-stop` deletes the env's messages.
+- **Crons**: a session runs one cron thread, and only two crons in it: autovacuum and the
+  mail queue, every minute, so a queued message reaches Mailpit too. The session unit
+  enforces it before every start (`scripts/wt-crons.sh`): every other cron is deactivated,
+  and a trigger on `ir_cron` creates every new cron inactive, so a module a `wt-test -i/-u`
+  installs beside the running service brings none that fires. A cron switched on by hand
+  or by a test stays on until the next start; a cron is tried in a session by running it
+  (Run Manually, or its method in `odoo shell`).
+- **A shared test server** whose `.env` sets `WT_MAILPIT_SMTP` (`host:port`) and
+  `WT_MAILPIT_URL` sends its sessions' mail to its own Mailpit; no unit is written there.
+  Its mail is tagged when that Mailpit takes SMTP AUTH (`--smtp-auth-accept-any
+  --tags-username`), untagged otherwise (`MAIL:` says which).
