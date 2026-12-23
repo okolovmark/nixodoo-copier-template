@@ -21,10 +21,10 @@
 | `priority_level` | `"4"` Highest … `"0"` Lowest; default `"1"`. |
 {% if task_timeline %}
 | **Planned Dates** — `planned_date_start` / `planned_date_end` (both `datetime`) | The scheduled work window: drives the Gantt, team dashboard and overdue colouring, and `planned_date_end` is the **deadline** the dashboard shows. Set both for any task in progress / with a planned slot (`"YYYY-MM-DD HH:MM:SS"`, in UTC: pick the hour in the user's time zone; day-level granularity is enough). |
-| `date_deadline` (`{{ deadline_type }}`) | {% if team_dashboard_deadline %}In a project flagged AI-driven it **follows `planned_date_end` on its own** ({% if odoo_prod_version == '16.0' %}the date in the saving user's time zone{% else %}{{ deadline_of_end }}{% endif %}) whenever its planned end or its project changes, a rolled-up parent's included: write the Planned Dates, not the Deadline; a Deadline written by hand stays until then, and clearing the planned end keeps it. Elsewhere keep it **in sync with `planned_date_end`** ({{ deadline_of_end }});{% else %}Keep **in sync with `planned_date_end`** ({{ deadline_of_end }});{% endif %} the status ETA reads it. Don't set it alone — set the Planned Dates window too, or the Gantt/dashboard stay empty. |
+| `date_deadline` (`{{ deadline_type }}`) | {% if team_dashboard_deadline %}In a project flagged AI-driven it **follows `planned_date_end` on its own** ({% if odoo_prod_version == '16.0' %}the date in the saving user's time zone{% else %}{{ deadline_of_end }}{% endif %}) whenever its planned end or its project changes, a rolled-up parent's included: write the Planned Dates, not the Deadline; a Deadline written by hand stays until then, and clearing the planned end keeps it. Elsewhere keep it **in sync with `planned_date_end`** ({{ deadline_of_end }}){% else %}Keep **in sync with `planned_date_end`** ({{ deadline_of_end }}){% endif %}{% if status_mcp == 'teams' %}; the status ETA reads it{% endif %}. Don't set it alone — set the Planned Dates window too, or the Gantt/dashboard stay empty. |
 | `is_planned_from_subtasks` (read only, {% if use_team_dashboard %}from `project_team_dashboard`, which rolls planned dates up in every project{% else %}where a module rolls planned dates up; check with `fields_get` before reading it{% endif %}) | True on a task with active sub-tasks: its Planned Dates are the span of theirs (earliest start, latest end) and stay **empty while none of them is dated**. Odoo refuses a write that changes them: date the sub-tasks instead. {% if team_dashboard_deadline %}In a project flagged AI-driven its `date_deadline` follows the rolled-up `planned_date_end` on its own; elsewhere it is not rolled up: keep it in sync with the rolled-up end ({{ deadline_of_end }}).{% else %}`date_deadline` is not rolled up: keep it in sync with the rolled-up `planned_date_end` ({{ deadline_of_end }}).{% endif %} |
 {% else %}
-| `date_deadline` (`{{ deadline_type }}`) | The deadline; the status ETA reads it. |
+| `date_deadline` (`{{ deadline_type }}`) | The deadline{% if status_mcp == 'teams' %}; the status ETA reads it{% endif %}. |
 {% endif %}
 | `description` | **Full copy** of the source content (for memory mirrors: state line verbatim + the journal excerpt / node body), simple HTML (`<p>`, `<code>`), footer `Claude memory item [ID] — see journal/<date>`. |
 | `resolution` | Never on create: empty until the task closes. `code` (Code) / `data` (Data) / `configuration` (Configuration) / `no_change` (No change). See [Pull requests and resolution](pull-requests-modules-sessions.md). |
@@ -134,7 +134,9 @@ elsewhere write it with the window, in sync with its end ({{ deadline_of_end }})
 {% else %}
 Write its `date_deadline` with the window, in sync with its end ({{ deadline_of_end }}).
 {% endif %}
+{% if status_mcp == 'teams' %}
 Then run `my-status` `rebalance` if the split pushed other work out.
+{% endif %}
 {% endif %}
 
 **Link a blocker** — create the blocker task first (full conventions), then add
