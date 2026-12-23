@@ -14,7 +14,7 @@ proxy and no main database, only the shared postgres cluster
 
 | | Session `<slug>` |
 |---|---|
-| Code | `.worktrees/<slug>` (branch off `origin/{{ odoo_version }}` in `src/{{ custom_repo_name }}`) |
+| Code | `.worktrees/<slug>` (branch `<slug>` of `src/{{ custom_repo_name }}`, a new one off `origin/{{ odoo_version }}`) |
 | Runtime | `.worktrees/_env/<slug>/{odoo.conf,data,port,db,dump}` |
 | Service | `odoo{{ dev_service_suffix }}-wt@<slug>.service` |
 | DB | `wt_<slug>_<MMDDYY>`, written `<DB>` below: its own restore of the prod dump, `<MMDDYY>` the dump's day from its name (`odoo_2026-10-20-18-30-06.dump` -> `wt_{{ ticket_prefix | lower }}_1234_cash_in_cogs_102026`), recorded in `.worktrees/_env/<slug>/db`. An env restored before dated names keeps `wt_<slug>` |
@@ -33,16 +33,19 @@ Invoke by absolute path under `${{ project_dir_var }}/.claude/skills/worktree-en
 - **`wt-start.sh <slug> --fresh[=<modules>] [--country=<code>] [--env-repo]`** — the worktree
   as below and a new database of `<modules>` with demo data instead of a restore, see
   [A fresh env](#a-fresh-env).
-- **`wt-start.sh <slug> [--env-repo]`** — bring the env up: add the worktree off `origin/{{ odoo_version }}` as
-  branch `<slug>`, allocate a free port, build the session addons farm, restore
+- **`wt-start.sh <slug> [--env-repo]`** — bring the env up: add the worktree on
+  branch `<slug>` (the local branch of that name as it is, else origin's, so a PR's branch
+  comes up on a machine that never had it, else a new one off `origin/{{ odoo_version }}`), allocate a free port, build the session addons farm, restore
   `<DB>` from the {% if seed_dump_dir == 'backup' %}prod {% endif %}seed dump, the newest in `{{ seed_dump_dir }}/` or the one `WT_DUMP=<path>` names (+ `odoo neutralize`, an update of the custom
   modules changed since the dump, dev fixups; a dump of another Odoo version stops the restore), start
   `odoo{{ dev_service_suffix }}-wt@<slug>.service`.
   **Idempotent — re-run to refresh** (e.g. after adding a new module dir). Prints
   `WORKTREE:` / `BRANCH:` / `URL:` / `CONF:` / `DB:` / `PORT:` — capture these.
+  A branch that lacks commits pushed to origin is kept and named in a `WARNING:` with the
+  command that takes them; the database then needs a `-u` of the modules they change.
   **`--env-repo`** also checks out this project's own repo at `.worktrees/_envrepo/<slug>`
-  on branch `<slug>` (an existing local branch of that name as it is, else a new one off
-  origin's default branch, freshly fetched), for what the task changes in this repo outside
+  on branch `<slug>` (found the same way, a new one off origin's default branch, freshly
+  fetched), for what the task changes in this repo outside
   the addons: an ADR, a skill, `CONTEXT.md`. Commit and push from there, and open that PR
   from there: the base checkout stays on its branch for every other session. A ticket script
   is not this repo's: it goes to the scripts repo, cloned at `scripts/` in the base checkout.

@@ -1486,7 +1486,8 @@ def run_wt_start(root, interface=None, argv=("x",), extra_env=None, answers=None
         (scripts / "wt-mail.sh").write_text(f'echo "wt-mail.sh $*" >> {root / "mail.log"}\n')
         stubs = {"git": f'case "$*" in "-C {root}/src/acme-addons "*) echo "git $*" >> {root / "stubs.log"} ;;'
                         f' *) exec {shlex.quote(shutil.which("git"))} "$@" ;; esac\n'
-                        f'case "$*" in *"worktree list"*) echo "worktree {root}/.worktrees/x" ;; esac\n',
+                        f'case "$*" in *"worktree list"*) echo "worktree {root}/.worktrees/x" ;;'
+                        f' "-C {root}/src/acme-addons ls-remote "*) exit 2 ;; esac\n',  # no such branch
                  "psql": "", "systemctl": "", "getent": ""}
         (root / "osrelease").write_text("6.8.0-48-generic\n")
         # the machine's own inotify limit stays out of the runs: one a case names wins
@@ -2008,6 +2009,105 @@ def an_env_repo_branch_that_exists_is_checked_out_with_its_commits():
         rc, out, _conf = run_wt_start(root, argv=("x", "--env-repo"))
         tree = root / ".worktrees/_envrepo/x"
         assert rc == 0 and head_of(tree) == "x" and (tree / "scripts/PROJ-1/fix.py").exists(), out
+
+
+@case
+def an_env_repo_branch_only_on_origin_is_checked_out_with_its_commits():
+    with tempfile.TemporaryDirectory() as tmp:
+        root, _origin, seed = env_repo_project(pathlib.Path(tmp))
+        push_branch(seed, "main", "x", {"CONTEXT.md": "term\n"})
+        rc, out, _conf = run_wt_start(root, argv=("x", "--env-repo"))
+        tree = root / ".worktrees/_envrepo/x"
+        assert rc == 0 and head_of(tree) == "x" and (tree / "CONTEXT.md").exists(), out
+
+
+def push_branch(seed, base, name, files, when="2026-10-04"):
+    """Commit `files` on branch `name` (made off `base` when new) in clone `seed` and push it."""
+    known = subprocess.run(["git", "-C", str(seed), "show-ref", "-q", "--verify", f"refs/heads/{name}"]).returncode == 0
+    git(seed, "checkout", "-q", *([name] if known else ["-b", name, base]))
+    commit(seed, when, files)
+    git(seed, "push", "-q", "origin", name)
+
+
+def addons_project(tmp):
+    """A laid-out project whose addons repo is a real clone of an origin on 16.0 (acme_a), git no
+    longer stubbed for it. Returns (project root, addons clone, a second clone to push from)."""
+    root, origin, seed, addons = tmp / "proj", tmp / "addons.git", tmp / "seed", tmp / "proj/src/acme-addons"
+    root.mkdir()
+    rc, out, _conf = run_wt_start(root)
+    assert rc == 0, out
+    (root / "bin/git").unlink()
+    git(tmp, "init", "-q", "--bare", "-b", "16.0", str(origin))
+    git(tmp, "clone", "-q", str(origin), str(seed))
+    git(seed, "checkout", "-qb", "16.0")
+    commit(seed, "2026-10-01", {"acme_a/__manifest__.py": "{}\n"})
+    git(seed, "push", "-q", "origin", "16.0")
+    git(tmp, "clone", "-q", str(origin), str(addons))
+    return root, addons, seed
+
+
+@case
+def an_addons_branch_only_on_origin_is_checked_out_with_its_commits():
+    # a PR's branch started on a machine that never had it (a shared test server) came up as a
+    # new branch of that name off 16.0, without a word: its testers saw none of the change
+    with tempfile.TemporaryDirectory() as tmp:
+        root, _addons, seed = addons_project(pathlib.Path(tmp))
+        push_branch(seed, "16.0", "x", {"acme_a/models.py": "pr\n"})
+        rc, out, _conf = run_wt_start(root)
+        tree = root / ".worktrees/x"
+        assert rc == 0 and head_of(tree) == "x" and (tree / "acme_a/models.py").exists(), out
+        assert "Branch x of acme-addons: taken from origin" in out.splitlines() and "WARNING" not in out, out
+
+
+@case
+def a_slug_with_no_branch_starts_off_mainline_even_after_origin_dropped_one_of_that_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        root, addons, seed = addons_project(pathlib.Path(tmp))
+        push_branch(seed, "16.0", "x", {"acme_a/models.py": "old\n"})
+        push_branch(seed, "16.0", "feature/x", {"acme_a/models.py": "another branch\n"})
+        git(addons, "fetch", "-q", "origin")          # its remote-tracking ref outlives the branch
+        git(seed, "push", "-q", "origin", ":x")
+        rc, out, _conf = run_wt_start(root)
+        tree = root / ".worktrees/x"
+        assert rc == 0 and head_of(tree) == "x" and not (tree / "acme_a/models.py").exists(), out
+        assert "taken from origin" not in out and "WARNING" not in out, out
+
+
+@case
+def a_local_branch_behind_its_origin_is_kept_and_named():
+    with tempfile.TemporaryDirectory() as tmp:
+        root, addons, seed = addons_project(pathlib.Path(tmp))
+        push_branch(seed, "16.0", "x", {"acme_a/models.py": "one\n"})
+        git(addons, "fetch", "-q", "origin")
+        git(addons, "branch", "-q", "x", "origin/x")
+        push_branch(seed, "16.0", "x", {"acme_a/models.py": "two\n"}, when="2026-10-05")
+        tree = root / ".worktrees/x"
+        for run in ("the local branch checked out", "the worktree there already"):
+            rc, out, _conf = run_wt_start(root)
+            assert rc == 0 and (tree / "acme_a/models.py").read_text() == "one\n", (run, out)
+            assert "WARNING: branch x of acme-addons is 1 commit(s) behind origin" in out, (run, out)
+        git(tree, "merge", "-q", "--ff-only", "origin/x")
+        commit(tree, "2026-10-06", {"acme_a/models.py": "local work, not pushed\n"})
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and "WARNING" not in out, out
+        # a worktree switched to a follow-up branch is not on x, so x's origin says nothing of it
+        git(tree, "checkout", "-qb", "follow-up", "origin/16.0")
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 0 and "WARNING" not in out and head_of(tree) == "follow-up", out
+
+
+@case
+def an_origin_that_does_not_answer_for_the_branch_stops_the_start():
+    # taken for "no such branch", it would be the new branch off mainline again
+    with tempfile.TemporaryDirectory() as tmp:
+        root, _addons, seed = addons_project(pathlib.Path(tmp))
+        push_branch(seed, "16.0", "x", {"acme_a/models.py": "pr\n"})
+        (root / "bin/git").write_text('#!/usr/bin/env bash\ncase "$*" in *ls-remote*) exit 128 ;; esac\n'
+                                      f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+        (root / "bin/git").chmod(0o755)
+        rc, out, _conf = run_wt_start(root)
+        assert rc == 1 and "ERROR: cannot ask origin of acme-addons for branch x" in out, (rc, out)
+        assert not (root / ".worktrees/x").exists(), out
 
 
 @case
