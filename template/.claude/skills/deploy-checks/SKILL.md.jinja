@@ -95,7 +95,11 @@ lands besides the PR, and the PR. A range git cannot read prints
 `LOCK_RISK_ERROR` and `STEP_2B=unknown`; no `STEP_2B` line at all is the same:
 the check did not run, never a pass.
 
+{% if prod_ssh_host %}
 The `deploy` skill's Step 1 runs it; `STEP_2B=yes` is its stopped-service Step 2b.
+{% else %}
+`STEP_2B=yes`: run the update with the service stopped.
+{% endif %}
 
 ## UI edits — what an update would overwrite, create again or fail on, before it runs
 

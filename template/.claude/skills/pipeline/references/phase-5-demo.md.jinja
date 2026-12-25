@@ -103,7 +103,7 @@ them.
 {% endif %}
 - **A new take after a fix round**: a new attachment and a new note; the earlier video
   stays on the task.
-- **The release note**: the deploy (Step 7.5) copies the task's newest
+- **The release note**: {% if prod_ssh_host %}the deploy (Step 7.5){% else %}whoever deploys{% endif %} copies the task's newest
   `<TASK-KEY>_demo.mp4` onto the task's release note, where every reader of the note can
   play it: the cast is fictional so that the frames show nothing the note's audience may
   not see; the deployer watches it before Publish.

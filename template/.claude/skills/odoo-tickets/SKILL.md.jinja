@@ -133,7 +133,7 @@ quoted text off with a heading and `<hr/>` instead.
 Bold **Category** prefix: `Requirement Change` / `Design Decision` /
 `Bug Fix` / `Review Fix` / `User Feedback` / `Progress` / `Revised` (title and
 description revised before Delivered, [stage-moves.md](references/stage-moves.md)) / `Deploy` (the exact
-commands a deploy ran — see the `deploy` skill). The bold first words are the
+commands a deploy ran{% if prod_ssh_host %} — see the `deploy` skill{% endif %}). The bold first words are the
 note's category: an internal note of a task opening with one of them carries it
 in `mail.message` `note_category` (`requirement_change`, `design_decision`,
 `bug_fix`, `review_fix`, `user_feedback`, `progress`, `revised`, `deploy`); any
