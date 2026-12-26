@@ -219,6 +219,8 @@ def a_twenty_project_with_a_sixteen_ticket_production_writes_sixteens_task_field
         assert "allocated_hours" in new and "planned_hours" not in new, name
         assert '"state": "1_done"' not in old and "1_done" not in old, name
         assert ("1_done" in new) == (name != "estimate"), name
+        assert ('"raw": b64' in new, '"datas"' in new) == (name == "odoo-tickets", False), name
+        assert ('"datas": b64' in old, '"raw"' in old) == (name == "odoo-tickets", False), name
     tickets = ticket_skill("odoo-tickets", **ported)
     assert "`date_deadline` (`date`)" in tickets and "the date in the saving user's time zone" in tickets
     assert "A closing write carries `state`" not in tickets and "(its date part)" in tickets
