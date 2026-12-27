@@ -1,6 +1,6 @@
 ---
 name: pipeline
-description: "Full Odoo development lifecycle orchestrator: task reading, kb context, grill, status, ticket with test cases -> worktree env -> dev -> QC gate (review + validation, then the judge; loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR -> review comments and CI -> deploy on the user's command -> closure. After a grill, or for independent groups run in parallel, a mother session hands the run to a child session per group, which carries it to the end; otherwise one session runs it all. Subagents: dev (writes code), review (read-only QC/review), judge (acceptance: runs the test cases and hidden holdout scenarios), scenario-writer (writes those scenarios in Phase 1), documenter (writes module docs)."
+description: "Full Odoo development lifecycle orchestrator: task reading, kb context, grill, status, ticket with test cases -> worktree env -> dev -> QC gate (review + validation, then the judge; loops back to dev) -> docs -> release note -> demo video (optional, on the user's yes) -> PR -> review comments and CI -> {% if prod_ssh_host %}deploy on the user's command -> {% endif %}closure. After a grill, or for independent groups run in parallel, a mother session hands the run to a child session per group, which carries it to the end; otherwise one session runs it all. Subagents: dev (writes code), review (read-only QC/review), judge (acceptance: runs the test cases and hidden holdout scenarios), scenario-writer (writes those scenarios in Phase 1), documenter (writes module docs)."
 argument-hint: "[task URL or description] | child <TASK-KEYS>"
 ---
 
@@ -92,8 +92,8 @@ its end:
    `<DB>` and `<PORT>`; `kb append <WIP_ID> "env <slug>"`.
 3. **Phases 2–7**, each from its file: dev, the QC gate (the judge runs every test case of the
    brief and the hidden scenarios), docs, the
-   release note, the demo video, the PR and what follows it (review comments, CI, the merge and
-   deploy on the user's command), Phase 7.
+   release note, the demo video, the PR and what follows it (review comments, CI, the merge{% if prod_ssh_host %} and deploy{% endif %} on
+   the user's command), Phase 7.
 4. **Questions**: the mother first, then the user with the mother's answer (Sessions: mother
    and child). Never re-open the Alignment Summary on your own.
 

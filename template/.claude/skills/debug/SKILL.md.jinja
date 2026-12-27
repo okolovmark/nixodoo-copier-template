@@ -67,7 +67,7 @@ bash ${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-test.sh <slug
   `allowed_company_ids` in the context AND `.with_company(record.company_id)`.
 - Access errors: `record.with_user(user)` reproduces the acting user; a cold
   cache is `env.invalidate_all()` before the read (see CacheMiss below).
-- A script that ran against prod is attached to the ticket (prod-ops skill).
+- A script that ran against prod is attached to the ticket ({% if prod_ssh_host %}prod-ops{% else %}odoo-tickets{% endif %} skill).
 
 ## Channel 3 — logs
 
