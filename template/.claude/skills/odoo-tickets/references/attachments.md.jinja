@@ -54,7 +54,7 @@ the model's context, cost tokens and can be corrupted on the way. Pick
 ```
 b64 = base64 of the local file
 att = create(model="ir.attachment", values={"name": "<file>",
-      "datas": b64, "res_model": "project.task", "res_id": <id>,
+      "{{ 'raw' if odoo_prod_version == '20.0' else 'datas' }}": b64, "res_model": "project.task", "res_id": <id>,
       "mimetype": "<mimetype>"})["id"]
 message_post(model="project.task", res_id=<id>, body="<p>…</p>",
              attachment_ids=[att], context={"mail_create_nosubscribe": true})
