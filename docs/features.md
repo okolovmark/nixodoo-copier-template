@@ -131,7 +131,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
 - In every `addons.yaml`: the custom addons repo, OCA `queue_job` (with `queue_job_channels` in
   every `odoo.conf`), and the shared modules of
   [okolovmark/nixodoo-addons](https://github.com/okolovmark/nixodoo-addons): `release_notes`,
-  `project_ai_driven`, `project_member_access` and the header Support item
+  `project_ai_driven`, `project_member_access` (part of `project_ai_driven` on 20.0) and the header Support item
   (`project_support_request`)
 - Optional (asked during generation): S3 production-backup restore with **native Odoo
   neutralization** (`odoo neutralize` + dev fixups), SSH helpers for prod/test servers, the
