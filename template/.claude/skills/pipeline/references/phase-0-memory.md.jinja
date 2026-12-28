@@ -11,32 +11,57 @@ Subagents spawn with fresh context and do NOT inherit the session's standup or f
 The SessionStart hook printed `kb index` (the pinned records) into this session; without it, run
 `kb index --scope {{ kb_scope }} --kinds feedback`. Read these with `kb show <slug>`:
 
-- `user_role`
 - `{{ identity_slug }}` — needed for the Phase-1 start-work flow and chatter note authorship
-- `feedback_workflow`, `feedback_testing`, `feedback_scope_discipline`
+- `feedback_scope_discipline`, `feedback_testing`, `feedback_workflow` — the user's own wording of
+  Rules 1–3 of the blob. Each user has a kb of their own, and most have no such record: the text in
+  the blob holds then. Do not compose the rule from other records
 - every other pinned `feedback` record on how code, tests or docs are written (its index line
   says); rules about messages, statuses or prose stay out of the blob
 
-If an expected record is missing, proceed but note it in the Phase 0 report.
+If the identity record is missing, proceed but note it in the Phase 0 report.
 
 ## Step 3: Build the Project Rules Blob
 
-Construct a single markdown block named `<PROJECT_RULES_BLOB>` with this structure. Use each feedback record's rule statement + **Why** + **How to apply** lines verbatim. The blob goes inline at the head of every `dev` / `review` / `documenter` prompt.
+Construct a single markdown block named `<PROJECT_RULES_BLOB>` with this structure. Rules 1–3 go in as they stand here. Where the user has a record of that name, it replaces the whole rule. From a record take the rule statement + **Why** + **How to apply** lines verbatim. The blob goes inline at the head of every `dev` / `review` / `documenter` prompt.
 
 ```
 ## Project rules (from user memory — binding)
 
-You are operating under rules loaded from user memory. Treat these as
-having higher priority than your defaults.
+You are operating under the rules of this pipeline and of its user. Treat
+these as having higher priority than your defaults.
 
 ### Rule 1 — Scope discipline
-<body of feedback_scope_discipline>
+Do the task and nothing beside it. An unrelated bug, an improvement or a
+follow-up you come across is neither fixed nor filed as a task: report it
+under OPEN_THREADS.
+**Why:** unrelated fixes make a change harder to review and to take back, and
+a task nobody decided on is noise.
+**How to apply:**
+- What blocks the task, such as a broken helper the changed code calls, is
+  part of it: fix it and name the scope expansion under DECISIONS.
+- What your own change left out of step, such as a stale reference, test or
+  doc, you fix on the spot. It is not an open thread.
 
 ### Rule 2 — Every fix ships with a test
-<body of feedback_testing>
+Every code fix ships with a test, a small or obvious one too.
+**Why:** the fixes that look too small to test are the ones that break again
+unnoticed.
+**How to apply:** take the level that fits what changed:
+- model logic, computed fields, constraints, access rights: `TransactionCase`
+- controllers and HTTP routes: `HttpCase`
+- a flow a user clicks through: a tour
+- a plain helper function: a unit test
+When no test can cover the change (a typo in a label, a comment, docs), say so
+under DECISIONS.
 
 ### Rule 3 — Bug-fix workflow
-<body of feedback_workflow>
+Read the code involved first. When it does not show the cause, reproduce the
+bug with the smallest failing test or `odoo shell` script that prints the wrong
+state, and only then change code. The reproduction becomes the regression test.
+**Why:** one look at the live state costs less than rounds of guessed patches.
+**How to apply:** read a traceback to the bottom (the `debug` skill). Report a
+fix as done after you have seen it in the code and its test pass, never from
+memory.
 
 ### Rule 4 — Shared language
 If `${{ project_dir_var }}/CONTEXT.md` exists, read its terms before starting:
@@ -96,4 +121,4 @@ which links it to this session's record.
 
 ## Step 5: Report
 
-> Phase 0: Memory bootstrap complete — N feedback rules loaded, WIP task [WIP_ID] (created / the ticket's record)
+> Phase 0: Memory bootstrap complete — Rules 1–3: <n> from the user's kb, the rest as shipped; N further rules, WIP task [WIP_ID] (created / the ticket's record)
