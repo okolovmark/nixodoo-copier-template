@@ -26,23 +26,9 @@ Every pipeline run then gets its own worktree env (`wt-start.sh <slug>`): its ow
 port and its own restore of the prod dump; a developer machine runs no main Odoo, nginx or
 database. The generated `README.md` walks through the test and production flows the same way.
 
-You need [Nix](https://nixos.org/download) with flakes enabled, git 2.31 or later and a systemd
-user session. The developer tools come from this repository's own flake: `nixodoo-tools` is one
-profile for every generated project on the machine, with copier and the uv its first task locks
-with, node, gh, pre-commit, ccze and entire. Each is also a package of its own, for keeping a
-copy of a tool you already have (the generated README, Tools). The browser the worktree envs'
-`wt-browser.sh` drives is the flake's `session-browser` package, installed once beside it, with
-Mailpit, the mailbox every session env on the machine sends its mail to; the demo's voice,
-`session-browser-voice`, is built by the first demo recorded.
-Claude Code, which keeps itself current, comes from
-[Anthropic's installer](https://code.claude.com/docs/en/setup).
-Starting from nothing:
-
-```bash
-sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
-echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
-sudo systemctl restart nix-daemon
-```
+What a machine needs first, and how to install it (Nix with flakes, the developer tools, the session
+browser, Claude Code, kb), is in **[docs/prerequisites.md](docs/prerequisites.md)**: once per
+machine, for every generated project on it. A generated README links there instead of repeating it.
 
 ## What it generates
 
@@ -118,6 +104,7 @@ README, Updating From The Template).
 
 ## More
 
+- [docs/prerequisites.md](docs/prerequisites.md) — what a machine needs before it runs a project
 - [docs/features.md](docs/features.md) — everything a generated project contains
 - [docs/questions.md](docs/questions.md) — every question copier asks
 - [docs/notes.md](docs/notes.md) — gotchas worth knowing before they bite

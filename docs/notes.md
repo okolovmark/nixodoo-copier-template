@@ -87,8 +87,8 @@ Things that surprised somebody once, kept out of [the README](../README.md) so i
   count climb until any git command trips `gc.auto` and an unbounded `git repack` runs inside
   whatever process made that call — measured at 1325 refs and 76,636 loose objects: 16 GB RSS,
   ~600 % CPU, an OOM-killed editor, and a repack that restarts from scratch on the next launch.
-  The generated README carries the caps and the capped `systemd-run` pack under
-  [Entire and git auto-gc](../template/README.md.jinja).
+  The caps and the capped `systemd-run` pack are in the prerequisites, under
+  [Entire and git auto-gc](prerequisites.md#entire-and-git-auto-gc), which the generated README links.
 - A worktree session's `odoo.conf` is written by `wt-start.sh`, not by `create-odoo-config`,
   so it follows the answers on its own: `queue_job` in `server_wide_modules` and its channels,
   `gevent_port` from Odoo 17 (`longpolling_port` on 16), the database role

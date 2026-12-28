@@ -7,7 +7,8 @@ areas: [tooling]
 
 Status: accepted (the maintainer, 2026-12-09, in the review of #207); Claude Code left out of the
 profile later in the same review, 2026-12-10; the session browser moved out of the project's flake
-into a package of this one, the maintainer, 2026-12-10
+into a package of this one, the maintainer, 2026-12-10; the install steps moved from the generated
+README to [docs/prerequisites.md](../prerequisites.md), the maintainer, 2026-12-28
 
 A developer runs tools beside a generated project that Odoo itself never needs: uv and uvx,
 copier, node, npm and npx, gh, pre-commit, ccze, Claude Code and entire. The README had them
@@ -22,8 +23,8 @@ own flake:
 
 - **`nixodoo-tools`**, installed once with
   `nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools`. A generated README
-  puts that command right after the Nix installation, so whoever clones a project later never
-  needs the template itself. Each tool is also a package of its own.
+  carries that command and links [the prerequisites](../prerequisites.md) for the rest, so the steps
+  are written once, in this repository, not in every project. Each tool is also a package of its own.
 - **The project's flake carries Odoo** and what runs it: `odoo`, python, the Postgres client,
   and `ruff`, which the project's own hooks run from that profile.
 - **The session browser is a second package of this flake**, `session-browser`, outside
@@ -68,8 +69,8 @@ default `nodejs` (24).
   `nix profile upgrade --refresh nixodoo-tools`; without `--refresh` Nix may reuse the commit it
   fetched last.
 - The profile's bin comes before the system's directories, so its tools take over from copies
-  installed there, with how those are set up. The README offers the single packages for keeping
-  them.
+  installed there, with how those are set up. The prerequisites offer the single packages for
+  keeping them.
 - `~/.local/bin` comes before the profile (Ubuntu's default `~/.profile`, uv's installer). A uv or
   entire there, where earlier READMEs installed both, keeps running instead of the profile's, and
   `bootstrap-deps` locks with that uv, until it is removed.
