@@ -6,104 +6,18 @@ Generated from [nixodoo-copier-template](https://github.com/okolovmark/nixodoo-c
 
 ## Prerequisites
 
-{% if editor == 'vscode' %}
-### VScode Extensions
+A developer machine needs Nix with flakes, the developer tools, the session browser, Claude Code and
+kb; a test or production server needs Nix and git alone. They are installed once per machine for
+every project generated from the template, and the steps are in the template:
+**[Prerequisites](https://github.com/okolovmark/nixodoo-copier-template/blob/main/docs/prerequisites.md)**.
 
-[RUFF](https://marketplace.visualstudio.com/items?itemName=charliermarsh.ruff)
-
-[TY](https://marketplace.visualstudio.com/items?itemName=astral-sh.ty)
-
-[Odoo IDE](https://marketplace.visualstudio.com/items?itemName=trinhanhngoc.vscode-odoo)
-
-[Python](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
-
-[Debugger](https://marketplace.visualstudio.com/items?itemName=ms-python.debugpy)
-
-{% endif %}
-### NIX Installation
-
-[How NIX works](https://nixos.org/guides/how-nix-works/)
+On a machine that has Nix, the tools and the session browser are one command:
 
 ```bash
-sh <(curl --proto '=https' --tlsv1.2 -L https://nixos.org/nix/install) --daemon
+nix profile add 'github:okolovmark/nixodoo-copier-template#'{nixodoo-tools,session-browser}
 ```
-
-Enable Nix Flakes
-
-Add the following line to `~/.config/nix/nix.conf` (create the file if it doesn't exist):
-
-```ini
-experimental-features = nix-command flakes
-```
-
-Restart Nix Daemon
-
-```bash
-sudo systemctl restart nix-daemon
-```
-
-### Tools
-
-git 2.31 or later comes from your system (`git --version`), Claude Code from its own installer
-(below). The other tools a developer runs here come from one Nix profile, shared by
-every project generated from the template on this machine: uv and uvx, copier, node, npm and npx,
-gh, pre-commit, ccze and entire, one pinned version each. Odoo, ruff and the Postgres client come
-with this project's own `dev-server` profile (Quick Setup below). The test and production servers
-need Nix and git alone.
-
-**Normally, install the whole profile:**
-
-```bash
-nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
-```
-
-`nix profile upgrade --refresh nixodoo-tools` moves every tool in it to the versions the template
-pins now. Without `--refresh` Nix may reuse the commit it fetched last and install the same
-versions again, with no error.
-
-Where a tool has two copies on PATH, the first one runs: `type -a uv` lists them in that order.
-The profile comes before the system's own directories (`/usr/bin`), so its tools take over from
-copies installed there. `~/.local/bin` comes before the profile: Ubuntu's default `~/.profile`
-puts it in front, and so does uv's installer. A uv or entire there keeps running instead of the
-profile's, and `bootstrap-deps` locks with that uv. Earlier versions of this README installed
-{% if use_entire %}both{% else %}uv{% endif %} there; Updating From The Template says how to clear {% if use_entire %}them{% else %}it{% endif %} out.
-
-**Optionally, install only the tools you lack.** When a tool of the profile takes over from a copy
-you already have, what that copy was set up with stops applying: a `gh` wrapped to supply your
-login, a `node` version another project of yours needs, a `pre-commit` you configured yourself.
-To keep yours, skip the whole profile and install the other tools one by one. Each is a package
-of its own (`uv` brings uvx, `node` brings npm and npx); delete the names of the ones you keep:
-
-```bash
-nix profile add 'github:okolovmark/nixodoo-copier-template#'{uv,copier,node,gh,pre-commit,ccze,entire}
-```
-
-They upgrade by the same names, for example `nix profile upgrade --refresh uv copier node`. On a
-machine that has none of these tools yet, the whole profile is the simpler choice.
-
-`npm install -g` cannot write into the profile; give npm a prefix of your own first
-(`npm config set prefix ~/.local`).
-
-**The session browser** that `wt-browser.sh` drives (the pinned playwright-cli and the ffmpeg it
-records with; Chrome is the system's), with Mailpit, the mailbox session envs send their mail
-to (`wt-start.sh` runs it as the user unit `mailpit.service`, UI at http://127.0.0.1:8025), is a
-package of its own from the same flake, outside the tools profile, installed once for every
-project on the machine:
-
-```bash
-nix profile add github:okolovmark/nixodoo-copier-template#session-browser
-```
-
-`nix profile upgrade --refresh session-browser` moves it to the version the template pins now.
-
-The demo's voice (every `wt-browser.sh <slug> record` take: Kokoro v1.0 read by sherpa-onnx,
-about 370 MB) is a third package of the same flake, `session-browser-voice`, which `record`
-builds itself the first time it runs; nothing to install by hand.
 
 ### Claude Code
-
-Claude Code is not in the tools profile: install it as
-[Anthropic documents](https://code.claude.com/docs/en/setup), and it keeps itself current.
 
 The project ships Claude Code integration: `CLAUDE.md` (project facts) and `.claude/`
 (guard hooks, Odoo dev skills, the `dev`, `review`, `verify` and `documenter` agents).
@@ -131,23 +45,8 @@ project holds a prod credential.
 {% endif %}
 
 Claude's persistent memory for this project lives in
-[kb](https://github.com/okolovmark/kb): records, tasks and one record per session, on the team's
-kb server, where every developer writes their own kb and reads the others'. The SessionStart hook
-opens the session and prints the pinned rules and a one-line standup count; `kb today` and
-`kb index` list the rest. kb is user-level: one binary in your nix profile and one database on the
-server for every project. One command makes sure of all of it for this checkout:
-
-```bash
-nix run .#kb-setup -- --host <server> --user <handle> --sslrootcert server.crt   # the first time
-nix run .#kb-setup                # install kb when missing, run kb-setup, register this checkout
-nix run .#kb-setup -- --upgrade   # the same, taking the latest kb first
-```
-
-The server's admin gives you, in person, the handle, a password and a copy of the server's
-certificate, `server.crt` (kb's docs/server.md). The
-script installs `github:okolovmark/kb` into your user profile when kb is missing. Then it runs kb's
-own `kb-setup`, which connects kb to the server as you (asking for the password the first time)
-and puts kb's Claude Code plugin on `CLAUDE_CODE_PLUGIN_DIRS`. Last, it registers this checkout as the kb scope
+[kb](https://github.com/okolovmark/nixodoo-copier-template/blob/main/docs/prerequisites.md#kb).
+`nix run .#kb-setup` registers this checkout as the kb scope
 {% if kb_scope == project_name %}
 `{{ project_name }}` with `kb scope add`, so records made here land in it and `.kb/tags.toml` is read.
 `kb scope glossary` makes this checkout the source of the scope's glossary: `kb sync git`, which the
@@ -161,54 +60,14 @@ registered, this one becomes one more directory of the scope (kb 1.1.0 or later:
 checkout's repository. A checkout registered in another scope before (its own name) is not moved:
 the script says how to take it out.
 {% endif %}
-It is safe to re-run. Until kb is installed and the checkout registered, every session start says so
-in one line.
 
 {% if use_entire %}
 ### Entire
 
 Sessions here are recorded by [Entire](https://entire.io): checkpoints on `refs/entire/*`,
-one session record per repository. `entire` comes with the tools profile, at the version this
-project is verified against (`entire version`). The `.claude/` hooks call it on every phase and
-carry on silently when it is missing, so nothing breaks without it.
-
-### Entire and git auto-gc
-
-Every session pushes a checkpoint, so `refs/entire/*` and the loose-object count grow with use.
-Past `gc.auto` (6700 loose objects) any git command fires `git maintenance run --auto`, and on a
-tree that size an unbounded `git repack` is heavy enough to take the machine down. Measured on
-this project at 1325 `refs/entire/*` and 76,636 loose objects (17 GB of a 19 GB `.git`): 16 GB
-RSS and ~600 % CPU, which OOM-killed the editor whose git call had launched it. The repack dies
-with the editor, nothing gets packed, and the next editor start repeats it from scratch.
-
-Bound the repack and keep it out of the editor's process tree, in every checkout entire
-records — with `src/{{ custom_repo_name }}` nested, that is two:
-
-```bash
-git config maintenance.auto false     # no repack inside an editor's own git call
-git config pack.threads 2
-git config pack.windowMemory 256m
-git config pack.deltaCacheSize 128m
-```
-
-That leaves nothing packing automatically, so pack deliberately when the loose count climbs into
-the tens of thousands (`git count-objects -v`), capped, as a transient unit that outlives the
-editor:
-
-```bash
-systemd-run --user --unit="git-gc-$(basename "$PWD")" --collect \
-  --property=MemoryMax=8G --property=MemorySwapMax=0 \
-  --property=CPUQuota=250% --property=Nice=10 \
-  --property=IOSchedulingClass=idle \
-  --working-directory="$PWD" \
-  "$(command -v git)" gc --no-detach
-```
-
-Read the run's real memory off `anon` in the unit's `memory.stat`, which stays below 1 GB under
-these limits. `MemoryCurrent` is not that figure: it sits near the cap throughout as mmap'd pack
-cache the cgroup reclaims, so `memory.events` counts `max` hits at `oom_kill 0`. The measured
-tree above took 28 minutes of wall clock and came out at an 11 GB `.git` — 54 loose objects in
-2 packs, `git fsck --connectivity-only` clean, every `refs/entire/*` intact.
+one session record per repository. They grow `.git` until git's own repack can take the machine
+down: set the git limits of [Entire and git auto-gc](https://github.com/okolovmark/nixodoo-copier-template/blob/main/docs/prerequisites.md#entire-and-git-auto-gc)
+in this checkout and in `src/{{ custom_repo_name }}`.
 
 {% endif %}
 ## Project Structure
@@ -613,13 +472,9 @@ nix profile add github:okolovmark/nixodoo-copier-template#nixodoo-tools
 type -a {{ by_hand | replace(",", " ") }}    # the first copy of each is the one that runs
 ```
 
-A copy in `~/.local/bin` comes before the profile (Prerequisites, Tools). Unless you keep it on
-purpose, remove it, so the profile's tool runs and `bootstrap-deps` locks with the profile's uv:
-
-```bash
-rm -f ~/.local/bin/{{ "{" }}{{ by_hand }}{{ "}" }}
-hash -r
-```
+A copy in `~/.local/bin` comes before the profile: clear it out as
+[Tools](https://github.com/okolovmark/nixodoo-copier-template/blob/main/docs/prerequisites.md#tools)
+says, so the profile's tool runs and `bootstrap-deps` locks with the profile's uv.
 
 ### Moving the session browser (from a release before v0.128.0)
 

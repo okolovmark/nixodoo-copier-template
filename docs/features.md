@@ -16,7 +16,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   wrapped `odoo`, `psql`/`pg_dump`/... bound to the project cluster (dev/test; `prod-server`
   ships Odoo without a proxy or a database client), `ruff`
 - **The tools profile** from this repository's own flake (`nixodoo-tools`), one for every
-  generated project on a machine, which a generated README installs right after Nix:
+  generated project on a machine, installed right after Nix ([prerequisites](prerequisites.md)):
   `uv`/`uvx`, `copier` (its tasks lock with that uv), `node`/`npm`/`npx`, `gh`, `pre-commit`,
   `ccze` and entire, one pinned version each, and each also installable on its own
   ([ADR 0003](adr/0003-developer-tools-come-from-the-template-repository.md))
