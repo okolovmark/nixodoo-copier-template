@@ -57,7 +57,7 @@ Defaults in the table; anything you leave empty turns its feature off, except `c
     calibration in Odoo. The skills need 16.0.2.32.0, 17.0.2.33.0, 18.0.2.33.0, 19.0.2.33.0 or
     20.0.2.29.0 or later on the branch of the project's version.
   - `project_member_access`: a project's Access mode (Standard, Public or Private) and members
-    with a role (Reader, Contributor, Editor or Admin).
+    with a role (Reader, Contributor, Editor or Admin). On 20.0 it is part of `project_ai_driven`.
   - `project_support_request`: the Support item in the header, where every internal user files a
     request as a task of the project flagged `develops_this_odoo`, as its UAT user, unassigned and
     unestimated; that project's first unfolded stage stays out of its Stages Requiring a Type and

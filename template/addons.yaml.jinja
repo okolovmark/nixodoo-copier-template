@@ -47,7 +47,10 @@ ENV:
 nixodoo-addons:
   - "release_notes"
   - "project_ai_driven"
+{# on 20.0 project_ai_driven holds the Access modes and the member roles itself #}
+{% if odoo_version != '20.0' %}
   - "project_member_access"
+{% endif %}
 {% if use_team_dashboard %}
   - "project_team_dashboard"
 {# the glue has no 20.0 version: OCA project_timeline has none #}
