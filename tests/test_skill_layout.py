@@ -11,6 +11,8 @@ every file with the rest.
 - every file of references/ is named in the skill's own Markdown.
 - the phase files pipeline-gates names (PHASE_FILES) are the pipeline skill's, all in its index.
 - a project without the Teams skills (status_mcp none) has no step that runs one of them.
+- a project without a production host has no deploy and no prod-ops skill, and neither its skills'
+  Markdown and scripts nor its agents send the reader there.
 
 Usage: python3 tests/test_skill_layout.py <generated project>
 """
@@ -86,6 +88,15 @@ left_out = [name for name in TEAMS_SKILLS if not (CLAUDE / "skills" / name).is_d
 for page in sorted([*CLAUDE.glob("skills/**/*.md"), *CLAUDE.glob("agents/*.md"), CLAUDE.parent / "CLAUDE.md"]):
     named = [name for name in left_out if name in page.read_text()]
     check(f"{page.relative_to(CLAUDE.parent)} names no Teams skill the project lacks", not named, ", ".join(named))
+
+PROD_SKILLS = {"deploy": r"\bdeploy`? skill\b|skills/deploy/", "prod-ops": r"\bprod-ops\b"}
+for name, pattern in PROD_SKILLS.items():
+    if (CLAUDE / "skills" / name).is_dir():
+        continue
+    for page in sorted([*CLAUDE.glob("skills/**/*.md"), *CLAUDE.glob("skills/*/scripts/*"), *CLAUDE.glob("agents/*.md")]):
+        if page.is_file():
+            check(f"{page.relative_to(CLAUDE)} names no {name} skill, which the project lacks",
+                  not re.search(pattern, page.read_text(errors="replace")))
 
 gates = CLAUDE / "skills/pipeline-gates/hooks/gates.ts"
 block = re.search(r"PHASE_FILES = \[(.*?)\]", gates.read_text(), re.S)

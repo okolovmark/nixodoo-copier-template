@@ -1,6 +1,6 @@
 {% set hosts = ['prod'] + (['prod-local'] if prod_local_ssh_host else []) + (test_ssh_hosts | list) %}
 #!/usr/bin/env bash
-# The deploy lock on the Odoo box (deploy skill Step 0). One lock per box:
+# The deploy lock on the Odoo box (deploy skill Step 3.5). One lock per box:
 # a directory `{{ prod_remote_project_dir }}/.deploy-lock` created with
 # `mkdir` — atomic, so two deployers racing for it cannot both win — holding
 # an `info` file: holder=<gh login> pr=<n> since=<UTC> state=deploying|failed,
