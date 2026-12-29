@@ -1,5 +1,6 @@
 extends: occurrence
-message: "More than 25 words in this sentence. Split it: one idea per sentence."
+# the message starts with the count: ste-lint.py finds the sentence by it and its first word
+message: "%s words in this sentence, 25 at most. Split it: one idea per sentence."
 scope: sentence
 level: warning
 max: 25

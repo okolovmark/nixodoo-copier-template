@@ -46,7 +46,8 @@ python3 "${{ project_dir_var }}/.claude/skills/style/scripts/ste-lint.py" [--bas
 
 - Lines checked: those the working tree changed against HEAD; with `--base`, those changed
   since the merge base of `<ref>` and HEAD; with `--all`, every line. It checks a file git does
-  not track whole. A change that touches old text rewrites it to these rules.
+  not track whole. A change that touches old text rewrites it to these rules; a long sentence
+  whose own words did not change stays, even where it shares a line with the change.
 - Fix every warning. Judge each suggestion (`--min suggestion`) on its own.
 - After an Edit or Write of a readme fragment or a release note, a PostToolUse hook runs it
   on the lines written and returns the alerts.
