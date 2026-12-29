@@ -36,11 +36,10 @@ export type Run = {
   // the grill dialog was declined or went unanswered: it asks again only after the person's next message
   // (absent in a run stored before the dialog existed)
   isAskMuted?: boolean
-  // fix rounds: dev work handed out after a review, the seq the last one began at, and the rounds the
-  // person granted beyond the first three (absent in a run stored before rounds were counted)
+  // fix rounds: dev work handed out after a review or a judge, and the seq the last one began at
+  // (absent in a run stored before rounds were counted)
   fixRounds?: number
   roundSeq?: number
-  extraRounds?: number
   // the pull request a gh pr create of this run printed (absent until one did), and the session worktrees
   // its pull requests were created in, '*' for one created elsewhere (absent in a run stored earlier)
   pr?: string

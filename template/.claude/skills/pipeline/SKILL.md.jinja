@@ -110,7 +110,9 @@ start of the run. What holds in every phase:
 - **Phase 7 ends the run**, so read [phase-7-closure.md](references/phase-7-closure.md) before you
   call it. Call it only once the PR is merged{% if prod_ssh_host %} and deployed{% endif %}, the user ends the run, or the run is
   blocked, with the finished tasks marked `done` first. An open PR stays in Phase 6.
-- No `dev` agent and no code edit before {% if status_mcp == 'teams' %}the Teams status and {% endif %}the user's grill press; no `gh pr create`
+- One question starts a task: the mod's dialog (is the grill finished, do we start), opened by the
+  call for Phase 2. No `dev` agent and no code edit before the user's press{% if status_mcp == 'teams' %} and the Teams status,
+  which goes out right after it with no question{% endif %}; no `gh pr create`
   before the QC pass, which a later code change voids.
 - The holdout scenarios are hidden from this session on purpose: never look for them. Only the
   `judge` writes a test case's result.

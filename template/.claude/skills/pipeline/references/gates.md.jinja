@@ -8,9 +8,12 @@ text:
   and later until the QC verdict passed; the refusal says what is missing.
 - The `dev` agent and every code edit (a file under `.worktrees/`, or an addons source file in any
   other checkout, the tooling's own `.claude/` and `/tmp/` aside; written by Edit or Write, or by a
-  shell command whose text names the file it writes) are refused until {% if status_mcp == 'teams' %}the Teams status was sent and
-  {%+ endif %}the user pressed **confirm** (or **mechanical**): in the pipeline pane, or in the dialog the
-  mod opens, with a push to their phone, when a step waits on the grill gate. `gh pr create` is refused
+  shell command whose text names the file it writes) are refused until the user pressed **confirm**
+  (or **mechanical**): in the pipeline pane, or in the dialog the mod opens, with a push to their
+  phone, when a step waits on the grill gate{% if status_mcp == 'teams' %}, and the Teams status was sent{% endif %}. That dialog is the
+  one question that starts a task (is the grill finished, do we start): never ask the same in chat or
+  in a question of your own.{% if status_mcp == 'teams' %} The Teams status goes out right after the press, with no draft and no
+  question.{% endif %} `gh pr create` is refused
   until `mcp__pipeline-gates__qc_verdict` recorded a pass, which it accepts only after a `review`
   agent, a green test run (more than 0 tests) and a `judge` whose `JUDGE:` line ends
   `blocking: none`, all since the last code change; a later code change voids it. A shell command's
@@ -20,10 +23,8 @@ text:
   that only follows the mainline voids nothing: the merged work brought down, or, in a worktree the
   pull request was not created in, git's own merge of the mainline. A merge edited by hand counts,
   and so does any merge into the pull request's own worktree.
-- A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3: one
-  budget for both. A `SendMessage` into an old `dev` agent or into a judge is refused, and a
-  fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in
-  the session that develops.
+- A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3. The mod
+  counts them and sets no limit; a `SendMessage` into an old `dev` agent or into a judge is refused.
 - **The holdout store** (`project.holdout.*`): an Odoo call that names it is refused to every
   session and agent but `judge`, `scenario-writer` and `holdout-labeler`, in a run or not, and each refusal is kept on
   the run. The scenarios are hidden from the session that develops on purpose: never look for them.
@@ -33,7 +34,9 @@ text:
   child's start), and whatever phase or run it starts after (the next task's reading goes to a new
   session), the session and its agents only create new ones (and may set `test_reference`); a
   handed-off session and `scenario-writer` write none; the
-  judge never edits a case's text or deletes one. People in the Odoo UI are not gated.
+  judge never edits a case's text or deletes one. On a task the judge only files a ticket at High
+  priority, raises an open one to High, and posts a note (Phase 3, "A failure set aside"). People in
+  the Odoo UI are not gated.
 - **The scenario-writer** is spawned in task reading only: once the run develops, or from a
   handed-off session, the spawn is refused (but for block tasks not developed yet, named on its
   prompt's first line), and so is a `SendMessage` into one. It reads Odoo and writes nothing in it
@@ -55,7 +58,7 @@ text:
   that names another task of the block. Mark each task `active` when you start on it and `done`
   when it is finished (in the PR, or closed without code; several may share one PR): the user
   follows the block's progress in the pipeline pane and band.
-- Only the user opens a gate or ends a run by hand: `/pipeline-gate open <{% if status_mcp == 'teams' %}status|{% endif %}grill|qc|rounds> <reason>`,
+- Only the user opens a gate or ends a run by hand: `/pipeline-gate open <{% if status_mcp == 'teams' %}status|{% endif %}grill|qc> <reason>`,
   `/pipeline-gate end`. Never ask for that to get past a refusal you can satisfy.
 - **A split run** keeps a run in each session. The mother calls `phase` for 0 and 1 (and 2,
   only to have the grill confirmed), then `mcp__pipeline-gates__hand_off` once its children are
@@ -68,4 +71,4 @@ text:
   It calls `phase` for 2 to 7 and marks the block's tasks. Its QC gate is its own: its
   `gh pr create` and its Phase 7 wait for its own pass. A child that finds no mother run to take
   its gates from (a released hand-off, another key) says so and leaves the way on to the user:
-  {% if status_mcp == 'teams' %}a status sent from the child, {% endif %}the grill dialog, or `/pipeline-gate open <gate> <reason>`.
+  the grill dialog{% if status_mcp == 'teams' %} and a status sent from the child{% endif %}, or `/pipeline-gate open <gate> <reason>`.

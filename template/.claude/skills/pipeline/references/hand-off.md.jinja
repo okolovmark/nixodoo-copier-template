@@ -54,8 +54,9 @@ conversation:
 - `context: "fresh"` and `use_worktree: false`: addons work runs in this base checkout, in the
   child's own worktree env, never in a Claude worktree of it, whose guard refuses every edit
   under `.worktrees/`.
-- `initiation: "own_initiative"`, so the user starts the child from its card and the click is
-  their go for development; `"user_asked"` when they said in words to start it now.
+- `initiation: "user_asked"`: the user's press on the start question is their go for every child of
+  this grill. `"own_initiative"` only where the app refuses that (a turn another session or an event
+  began): a card they click.
 
 Report "Hand-off: child <name> for <TASK-KEYS> (card shown / started)".
 

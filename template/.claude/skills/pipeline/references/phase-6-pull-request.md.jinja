@@ -87,7 +87,7 @@ Report: "PR created: <URL>; recorded on <TASK-KEYS>, modules <names or none>"
   user asks; never poll.
 - **A review comment or a red check** is a fix round of the Phase 3 gate (`phase` 3): a fresh
   `dev` agent with the comment verbatim or the failing log lines, the gate again, a push. It
-  counts toward the gate's rounds; more rounds are opened in this session.
+  counts as a round of the gate.
 {% if prod_ssh_host %}
 - **Merge and deploy** only on the user's command typed in this session ("merge PR N and
   deploy"), with the `deploy` skill.

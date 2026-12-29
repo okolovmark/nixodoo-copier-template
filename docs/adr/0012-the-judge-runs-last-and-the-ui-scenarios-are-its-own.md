@@ -7,7 +7,9 @@ areas: [workflow]
 # The judge runs last, and the UI scenarios are its own
 
 Status: accepted (the maintainer, 2026-12-23); amends
-[0011](0011-acceptance-is-judged-apart-from-the-session-that-develops.md)
+[0011](0011-acceptance-is-judged-apart-from-the-session-that-develops.md). **Amended by
+[0014](0014-one-question-starts-a-task-and-the-gate-runs-until-nothing-blocks.md)**: fix rounds have no
+limit.
 
 [0011](0011-acceptance-is-judged-apart-from-the-session-that-develops.md) put the judge in every
 round of the QC gate. It is the longest step of the gate, a full run each time. About one in five

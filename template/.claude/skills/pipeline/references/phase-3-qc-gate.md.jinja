@@ -162,11 +162,15 @@ returns no closing block. The fix brief waits for every verdict.
   and `git -C <WT> diff --cached --stat <REVIEWED_TREE>` as what earlier rounds
   changed. Append its returns to the running lists, post a `Bug Fix` internal note,
   then **loop back and re-run this whole gate**.
-- **STOP after 3 fix rounds** that still leave it blocking (every `dev` round after a
-  review or a judge counts, whatever it fixes): report to the user what still blocks, what keeps
-  coming back, whether a judge has run at all, and the choice — narrow the design, split the
-  rest into a follow-up task, or more rounds. Recurring findings after three rounds point at the design,
-  not at the last fix.
+- **No limit on fix rounds**: the run goes on until nothing blocks. Never offer the user to ship with
+  what still blocks, and never ask for leave to go on. After every third round post them a short
+  progress message, no question in it: what was fixed, what still blocks, whether a judge has run, what
+  the next round does.
+- **A finding that comes back**, or a round that opens as many findings as it closes, points at the
+  design, not at the last fix. Before the next brief a fresh `Plan` agent gets the finding, what each
+  round tried and the spec, and answers with another approach; `dev` gets that approach, not one more
+  patch. Ask the user only when the approaches differ in behaviour or scope that the Alignment
+  Summary does not settle.
 - **A survivor the spec is silent on** — before the fix brief, ask the user what must happen
   in that case (one AskUserQuestion per survivor). The answer becomes a new test case, and the
   survivor blocks as above. An equivalent mutant is named in the report with its reason and
@@ -215,9 +219,14 @@ it.
 - **What blocks** (the judge applies it): a visible case Failed or Not run; a "from holdout"
   case Failed, a failed scenario or a scenario Not run only while
   `project_ai_driven.holdout_scenarios_block` is `True`. Before that (the shadow weeks) a failed
-  scenario comes back as advice, in full, as a visible case "from holdout": fix it within the
-  round budget if it is a real fault; the gate does not wait for it. Waiting and Disputed
-  never block.
+  scenario comes back as advice, in full, as a visible case "from holdout": fix it if it is a real
+  fault; the gate does not wait for it. Waiting and Disputed never block.
+- **A failure set aside** (the switch `True`): the judge does not count a failed scenario whose fault is not
+  directly related to the task once an open ticket at High priority covers it. The judge alone decides
+  that, and files the ticket or raises an open one itself. This session files no ticket to get past a
+  failure and does not fix the fault here; it names each ticket, with its link, to the user in the
+  gate report and in the final report. When the judge blocks on a fault that is older than the change,
+  a `Dispute` note shows it: the same steps failing on an env without the change.
 - **Not run** (the judge could not do a step as written: no browser, data it cannot make)
   blocks the pass without a dev round: stop and tell the user what the judge lacked.
 - **A dispute**: a failed case that contradicts the confirmed Alignment Summary or a live

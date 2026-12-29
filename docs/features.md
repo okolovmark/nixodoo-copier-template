@@ -117,10 +117,12 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   by its maintainer's `sync.py save`), with machine paths and claude.ai connector ids filled in;
   **deploy-watch**, the deploy skill's T+60 re-check as a timer that survives a restart,
   with a countdown, run-now and cancel; **pipeline-gates**, the pipeline's gates as code: no `dev`
-  agent and no worktree edit before the Teams status and the user's grill press, no
+  agent and no worktree edit before the user's one go (is the grill finished, do we start) and the
+  Teams status that follows it unasked, no
   `gh pr create` before a QC pass that rests on a review, a green test run and a judge with nothing
   blocking, with a phase pane; the holdout store answers only the judge, the scenario-writer and the holdout-labeler
-  (every other attempt refused and shown on the run), only the judge records a test case's result,
+  (every other attempt refused and shown on the run), only the judge records a test case's result
+  (and files the High ticket of a fault that is not the task's, which then does not block),
   and its prompt is a fixed template;
   a step that waits on the grill press pushes to the phone and asks in a dialog (Confirm /
   Mechanical / Not yet); the mother's run ends at the hand-off, and a child session runs on the
