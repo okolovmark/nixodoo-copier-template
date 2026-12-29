@@ -25,7 +25,7 @@ text:
   fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in
   the session that develops.
 - **The holdout store** (`project.holdout.*`): an Odoo call that names it is refused to every
-  session and agent but `judge` and `scenario-writer`, in a run or not, and each refusal is kept on
+  session and agent but `judge`, `scenario-writer` and `holdout-labeler`, in a run or not, and each refusal is kept on
   the run. The scenarios are hidden from the session that develops on purpose: never look for them.
 - **Test cases**: only `judge` writes a result (`state`, `verified_by_id`, `verified_on`,
   `verification_kind`, `comments`, `is_from_holdout`). In task reading the session creates, edits and
@@ -38,6 +38,10 @@ text:
   handed-off session, the spawn is refused (but for block tasks not developed yet, named on its
   prompt's first line), and so is a `SendMessage` into one. It reads Odoo and writes nothing in it
   but scenarios; its shell runs `kb search`, `kb show` and `kb adr check` only.
+- **The holdout-labeler** labels failed results before the monthly metric
+  ([acceptance-metric.md](acceptance-metric.md)): spawned with its template prompt from a session that
+  runs no pipeline, nothing sent into it. It writes the label of a result and nothing else in Odoo; its
+  shell only reads.
 - **The judge's prompt** is the template of Phase 3, Check 3, and nothing else: its slug an env of
   this project, its URL that env's own, its modules modules of that env's farm. The judge reads no
   source and no test output (under `.worktrees/` only the env's `odoo.log`, `odoo.conf`, `port`,

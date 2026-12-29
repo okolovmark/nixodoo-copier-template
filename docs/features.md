@@ -56,7 +56,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   models (kept in git, read by kb as one record per term with its area tags) + decision records, both maintained as design conversations resolve; the records live
   in production Odoo (`project.decision.record`, keys `<project key>-ADR-<n>`) and agents read
   them through kb; see [ADR 0004](adr/0004-decision-records-live-where-the-project-chooses-and-agents-read-them-through-kb.md)
-  and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`judge`/`scenario-writer`/`documenter` agents,
+  and [ADR 0006](adr/0006-every-project-runs-the-full-setup-on-odoo-16-or-20.md)), `dev`/`review`/`verify`/`judge`/`scenario-writer`/`holdout-labeler`/`documenter` agents,
   memory in kb ([Memory](#memory)), and the workflow skills:
   the **pipeline** orchestrator (task → dev → QC gate → docs → demo video → PR → deploy; after a
   grill the run splits into a mother session that grills and hands off and a child session that
@@ -119,7 +119,7 @@ The full inventory behind the summary in [the README](../README.md#what-it-gener
   with a countdown, run-now and cancel; **pipeline-gates**, the pipeline's gates as code: no `dev`
   agent and no worktree edit before the Teams status and the user's grill press, no
   `gh pr create` before a QC pass that rests on a review, a green test run and a judge with nothing
-  blocking, with a phase pane; the holdout store answers only the judge and the scenario-writer
+  blocking, with a phase pane; the holdout store answers only the judge, the scenario-writer and the holdout-labeler
   (every other attempt refused and shown on the run), only the judge records a test case's result,
   and its prompt is a fixed template;
   a step that waits on the grill press pushes to the phone and asks in a dialog (Confirm /

@@ -181,6 +181,7 @@ Defined in `.claude/agents/`:
 | `verify` | Adversarial check of ONE Critical / Major review finding → CONFIRMED / PLAUSIBLE / REFUTED | Read, Grep, Glob, Bash | — |
 | `judge` | Acceptance: runs every test case, the tasks' holdout scenarios and the changed modules' library on the session env as a black box, records each result | all but file edits, Agent and Monitor; no source or test output, no git, gh or folder scan | — |
 | `scenario-writer` | Writes up to five hidden holdout scenarios per task at the end of Phase 1, and on a bug run a library scenario per touched module; returns the count only | all but file edits, Agent and Monitor; its shell runs kb reads only | — |
+| `holdout-labeler` | Outside a run, before the monthly metric: labels each failed holdout result Real bug or Invented requirement, and returns the unsure ones as questions for the user | all but file edits, Agent and Monitor; its shell only reads, and in Odoo it writes the label alone | — |
 | `documenter` | Module docs — readme fragments, `readme/*.puml`, docstrings, manifest summary/description, PR description | Files, Bash, Skill | style, find-code |
 
 Debugging is the **`debug` skill** (targeted test, {{ dev_odoo_cmd }} shell script, logs), run in-context — not a subagent.

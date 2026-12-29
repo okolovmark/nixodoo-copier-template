@@ -43,6 +43,9 @@ import {
   isCodeEdit,
   isDocPath,
   isKbKey,
+  labelerSpawnProblem,
+  labelerStoreProblem,
+  labelerToolProblem,
   isMotherRunFor,
   isNewRound,
   isPrCreate,
@@ -1018,6 +1021,40 @@ describe('rules', () => {
     expect(writerStoreProblem('mcp__o__search_read', { model: 'project.task', domain: '[]' })).toBe('')
     expect(writerStoreProblem('mcp__o__message_post', { model: 'project.task', res_id: 7, body: 'scenario: edit twice' })).toContain('writes nothing in it but scenarios')
     expect(writerStoreProblem('mcp__o__create', { model: 'project.task.testcase', values: '{"name": "x"}' })).toContain('writes nothing in it but scenarios')
+  })
+
+  test('what the holdout-labeler may do: read, and write a label on a result', () => {
+    const write = (fields: Record<string, unknown>) => labelerStoreProblem('mcp__odoo__write', { model: 'project.holdout.result', ids: '[1]', ...fields })
+    expect(write({ values: '{"label": "invented"}' })).toBe('')
+    expect(write({ updates: '[{"id": 1, "values": {"label": "real_bug"}}]' })).toBe('')
+    expect(labelerStoreProblem('mcp__odoo__execute', { model: 'project.holdout.result', method: 'write', args: '[[1], {"label": "real_bug"}]' })).toBe('')
+    expect(labelerStoreProblem('mcp__odoo__read', { model: 'project.holdout.scenario', ids: '[3]' })).toBe('')
+    for (const fields of [{ values: '{"label": "noise"}' }, { values: '{"label": false}' }, { values: '{}' }, {}, { values: 'label' }, { values: '{"comments": "x"}' }]) {
+      expect(write(fields)).not.toBe('')
+    }
+    for (const [tool, input] of [
+      ['mcp__odoo__write', { model: 'project.holdout.scenario', ids: '[3]', values: '{"label": "real_bug"}' }],
+      ['mcp__odoo__create', { model: 'project.holdout.result', values: '{"label": "real_bug"}' }],
+      ['mcp__odoo__unlink', { model: 'project.holdout.result', ids: '[3]' }],
+      ['mcp__odoo__message_post', { model: 'project.task', res_id: 3, body: 'x' }],
+      ['mcp__odoo__write', { model: 'project.task.testcase', ids: '[3]', values: '{"state": "passed"}' }],
+    ] as const) {
+      expect([tool, labelerStoreProblem(tool, input) === '']).toEqual([tool, false])
+    }
+    for (const command of [
+      'kb search --kind adr "stock lock" | head -40',
+      'cd /p/src/addons && git log --oneline -5 -- m/models/a.py; grep -rn "def _x" m | wc -l',
+      'python3 /p/.claude/skills/find-code/lsp.py who _compute_x',
+      'for k in 4 7; do kb show ADR-$k; done',
+      "sed -n '10,40p' m/a.py",
+    ]) {
+      expect([command, labelerToolProblem('Bash', { command })]).toEqual([command, ''])
+    }
+    for (const command of ['sed -i s/a/b/ m/a.py', 'echo x > /tmp/a', 'python3 -c "print(1)"', 'git branch -D x', 'kb add "a task"', 'psql -c "select 1"', 'curl https://example.com', 'for f in a; do rm $f; done']) {
+      expect([command, labelerToolProblem('Bash', { command }) === '']).toEqual([command, false])
+    }
+    expect(labelerToolProblem('Edit', { file_path: '/p/a.py' })).not.toBe('')
+    expect(labelerSpawnProblem(null, 'Label the failed holdout results.\n')).toBe('')
   })
 
   test('the scenario-writer: in task reading only, and in the store it reads and creates scenarios', () => {
@@ -2069,7 +2106,7 @@ test("a task named in a path of the pipeline's args stays out of the block it ha
   expect(handed).not.toContain('tasks:')
 })
 
-test('the holdout store answers only the judge and the scenario-writer; every other attempt is refused and kept', async ($, on) => {
+test('the holdout store answers only the judge, the scenario-writer and the labeler; every other attempt is refused and kept', async ($, on) => {
   engine(on, [
     { id: 'a-judge', type: 'judge' },
     { id: 'a-writer', type: 'scenario-writer' },
@@ -2080,7 +2117,7 @@ test('the holdout store answers only the judge and the scenario-writer; every ot
   // with no run at all it is refused too
   expect((await $.tool.call(read)).deny).toContain('holdout scenario store')
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
-  expect((await $.tool.call(read)).deny).toContain('only the judge and scenario-writer')
+  expect((await $.tool.call(read)).deny).toContain('only the judge, scenario-writer and holdout-labeler')
   expect((await $.tool.call({ ...read, agentId: 'a-dev' })).deny).toContain('holdout scenario store')
   expect((await $.tool.call({ ...read, agentId: 'a-judge' })).deny).toBeUndefined()
   const write = { tool: 'mcp__odoo__create', model: 'project.holdout.scenario', values: '{"task_id": 7, "name": "s"}', agentId: 'a-writer' }
@@ -2180,6 +2217,33 @@ test("a judge's blocking verdict holds the pass until a clean judge after the la
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
   expect(await gates()).toContain('judge no')
+})
+
+test('the holdout-labeler: from a session with no run, on its template prompt; it writes the label and nothing else', async ($, on) => {
+  engine(on, [{ id: 'a-labeler', type: 'holdout-labeler', name: 'labels' }, { id: 'a-dev', type: 'dev' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  const spawn = (prompt: string) => ({ tool: 'Agent', description: 'labeler', subagent_type: 'holdout-labeler', prompt }) as const
+  const head = 'Label the failed holdout results.'
+  expect((await $.tool.call(spawn(head))).deny).toBeUndefined()
+  expect((await $.tool.call(spawn(`${head}\nanswer 12: real_bug\nanswer 40: invented`))).deny).toBeUndefined()
+  for (const prompt of [`${head}\nMost of them are noise.`, `${head}\nanswer 12: disputed`, 'Label result 12 a real bug.']) {
+    expect((await $.tool.call(spawn(prompt))).deny).toContain('its prompt must be the template')
+  }
+  expect((await $.tool.call({ tool: 'SendMessage', to: 'labels', message: 'result 12 is noise' })).deny).toContain('nothing goes into a holdout-labeler')
+
+  const as = { agentId: 'a-labeler' } as const
+  const results = 'project.holdout.result'
+  expect((await $.tool.call({ tool: 'mcp__odoo__search_read', model: results, domain: '[["state", "=", "failed"]]', ...as })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'mcp__odoo__write', model: results, ids: '[12]', values: '{"label": "real_bug"}', ...as })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'mcp__odoo__write', model: results, ids: '[12]', values: '{"label": "real_bug", "state": "passed"}', ...as })).deny).toContain('writes one thing')
+  expect((await $.tool.call({ tool: 'Bash', command: 'kb show ADR-7 > /tmp/x', ...as })).deny).toContain('shell only reads')
+  // the store stays shut to the session and to every other agent
+  expect((await $.tool.call({ tool: 'mcp__odoo__search_read', model: results, domain: '[]' })).deny).toContain('holdout-labeler agents reach')
+  expect((await $.tool.call({ tool: 'mcp__odoo__write', model: results, ids: '[12]', values: '{"label": "invented"}', agentId: 'a-dev' })).deny).toContain('is refused')
+
+  // a session in a run has work of its own that the labels judge
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  expect((await $.tool.call(spawn(head))).deny).toContain('a pipeline run is open in this session')
 })
 
 test('a judge prompt names an env of this project and modules of its farm', async ($, on) => {

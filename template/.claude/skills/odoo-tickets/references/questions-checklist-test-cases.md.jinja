@@ -84,6 +84,6 @@ post the matching internal note (`Requirement Change` / `Design Decision`).
     record, quoted in `comments`; it does not block.
 - Back to `not_run` clears verified by, on and the kind; the reference stays.
 - **Holdout scenarios** (`project.holdout.scenario`, their results `project.holdout.result`)
-  are hidden acceptance checks only the `judge` and `scenario-writer` agents read and write;
+  are hidden acceptance checks only the `judge`, `scenario-writer` and `holdout-labeler` agents reach;
   every other Odoo call naming them is refused and recorded. Never look for them; never put one
   in a note, a brief or kb. A failed one comes back as a visible case with `is_from_holdout`.
