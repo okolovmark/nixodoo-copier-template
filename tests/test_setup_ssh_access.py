@@ -8,8 +8,8 @@ box moved to its LAN address) never reached a checkout that had run it once. Eac
 the script with an answer set and runs it in a scratch project whose key pair already exists
 (ssh-keygen is never reached). CI runs this file once per push (the ssh-config job).
 
-It also wrote into whatever directory it was run from: `nix run <kaertech checkout>#setup-ssh-access`
-run from the ariel checkout put Kaertech's hosts into ariel's .ssh/config and made an odoo16 key
+It also wrote into whatever directory it was run from: `nix run <acme checkout>#setup-ssh-access`
+run from the shop checkout put Acme's hosts into shop's .ssh/config and made an odoo16 key
 pair there. It now refuses unless the directory's .copier-answers.yml names its own project.
 """
 
@@ -143,20 +143,20 @@ def an_unchanged_config_is_left_alone():
 
 @case
 def another_projects_checkout_is_left_alone():
-    # The 2026-12-03 run: the kaertech flake's script, the ariel checkout as the cwd, which had
+    # The 2026-12-03 run: the acme flake's script, the shop checkout as the cwd, which had
     # its own config and key already. Nothing in it may change and no odoo16 key may appear.
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as store:
         root = pathlib.Path(tmp)
-        answers_file(root, "ariel-odoo-20")
+        answers_file(root, "shop-odoo-20")
         (root / ".ssh").mkdir()
         (root / ".ssh/config").write_text("Host prod\n  HostName 198.51.100.7\n")
-        (root / ".ssh/odoo20").write_text("ariel key\n")
+        (root / ".ssh/odoo20").write_text("shop key\n")
         before = {p.name: p.read_bytes() for p in (root / ".ssh").iterdir()}
-        proc = attempt(root, script_dir=pathlib.Path(store), project_name="kaertech-odoo-16")
+        proc = attempt(root, script_dir=pathlib.Path(store), project_name="acme-odoo-16")
         assert proc.returncode == 1 and proc.stdout == "", proc.stdout + proc.stderr
         assert proc.stderr == (
-            f"setup-ssh-access: {root} is the ariel-odoo-20 checkout, not the kaertech-odoo-16 checkout;"
-            " run it from the kaertech-odoo-16 checkout\n"
+            f"setup-ssh-access: {root} is the shop-odoo-20 checkout, not the acme-odoo-16 checkout;"
+            " run it from the acme-odoo-16 checkout\n"
         ), proc.stderr
         assert {p.name: p.read_bytes() for p in (root / ".ssh").iterdir()} == before, list((root / ".ssh").iterdir())
 

@@ -2,7 +2,7 @@
 The "is this our checkout" guard of every nix/scripts app that writes into the directory it is
 run from. A flake app cannot see where its flake was checked out (nix runs it from a store copy),
 so `nix run <another checkout>#<app>` run from this checkout writes that project's files into this
-one: on 2026-12-03 Kaertech's setup-ssh-access wrote its ssh hosts and a key pair into the ariel
+one: on 2026-12-03 Acme's setup-ssh-access wrote its ssh hosts and a key pair into the shop
 checkout. The checkout's .copier-answers.yml is what says whose it is.
 
 Outside template/, so copier renders it only where a script imports it, inline, before its first
