@@ -132,7 +132,9 @@ returns no closing block. The fix brief waits for every verdict.
    also when step 2 or 3 failed and the gate loops back to `dev`
 5. **The changed screens open.** In the session's own browser (worktree-env skill, "The session
    browser") every screen the change touches opens as the right role, with no error in the
-   browser console. No more than that: the UI scenarios are the judge's.
+   browser console. No more than that: the UI scenarios are the judge's. The gate report names
+   each screen opened and the role, so a change in rights or in a model names the screens that
+   show it; `none` only where no screen shows the change, with the reason.
    ```bash
    B="${{ project_dir_var }}/.claude/skills/worktree-env/scripts/wt-browser.sh"
    bash "$B" <slug> open     # then log in as a user of the role; admin only for an admin's screen
@@ -178,7 +180,8 @@ over the full diff (`git -C <WT> diff --merge-base origin/{{ odoo_version }}`), 
 PR-description items wait for Phase 6, whose commit and PR body follow them. Fix one-line items by hand;
 a design call goes to the user. A fix is a code change: the round-delta review and a short
 foreground run of the classes it touches follow it before the judge, so the judge and the pass
-cover the code the PR carries and no fix after them voids them.
+cover the code the PR carries and no fix after them voids them. Wait for that review: a judge
+spawned beside it is refused, as its finding would throw the whole run away.
 
 **Check 3 — acceptance: the judge**, once nothing above blocks and the checklist is walked; no QC
 pass without it. A **`judge`** agent, which neither wrote nor steered the code, runs every test
@@ -231,6 +234,6 @@ it.
 above: a fix round, then this whole gate again, its judge last. A Not run stops the run for the
 user instead.
 
-Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · mutants <killed> of <total> killed (<survivors: id, reading>, or "none (no logic change)") · judge <the JUDGE: line> — PASS (after <k> fix loops)."
+Report: "QC gate: review <summary> · verified <n> (<c> confirmed / <p> plausible / <r> refuted) · tests <N> · mutants <killed> of <total> killed (<survivors: id, reading>, or "none (no logic change)") · screens <each opened, as which role, or "none (<reason>)"> · judge <the JUDGE: line> — PASS (after <k> fix loops)."
 With the pipeline-gates mod, record the decision with `mcp__pipeline-gates__qc_verdict`: `pass`
 with that report line, or `blocking` with the reason before the fix loop.

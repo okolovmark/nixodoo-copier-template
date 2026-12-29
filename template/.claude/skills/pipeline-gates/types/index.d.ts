@@ -41,8 +41,10 @@ export type Run = {
   fixRounds?: number
   roundSeq?: number
   extraRounds?: number
-  // the pull request a gh pr create of this run printed (absent until one did)
+  // the pull request a gh pr create of this run printed (absent until one did), and the session worktrees
+  // its pull requests were created in, '*' for one created elsewhere (absent in a run stored earlier)
   pr?: string
+  prTops?: string[]
   // a child's run: the mother session whose open status and grill gates it took (absent elsewhere)
   mother?: string
   // a mother's run: when it ended at the hand-off to its children, who take its gates (absent elsewhere)

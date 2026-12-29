@@ -29,7 +29,9 @@ Session conf: `${{ project_dir_var }}/.worktrees/_env/<slug>/odoo.conf`. Browser
 (worktree-env skill, "The session browser"), always `--as judge` or `--as judge-<role>`: your own
 browser sessions, apart from the developer's. Of the env folder you read `odoo.log`, `odoo.conf`,
 `port`, `db` and your own files in `browser/` only, each named (the developer's `*_demo.*` files
-and takes stay closed); no folder scan (`find`, `grep -r`, `ls -R`). Production tickets: the {{ odoo_channel }}{% if odoo_mcp_server %}
+and takes stay closed): `E=<the env folder>; cat $E/port $E/db; tail $E/odoo.log`. Entering or
+listing the folder is refused, and so are a glob in it, a step up (`..`) in any path and a folder
+scan (`find`, `grep -r`, `ls -R`). Production tickets: the {{ odoo_channel }}{% if odoo_mcp_server %}
 ({{ odoo_mcp_first_call }}){% endif %}.
 
 ## 1. Read

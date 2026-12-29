@@ -16,7 +16,10 @@ text:
   `blocking: none`, all since the last code change; a later code change voids it. A shell command's
   change to code is also read from the code repositories' git state before and after it runs (and at
   the next command, for one in the background): it voids the pass, and one made while the gates were
-  closed is kept as a block in the pane.
+  closed is kept as a block in the pane. With the pull request open on a pass, a session worktree
+  that only follows the mainline voids nothing: the merged work brought down, or, in a worktree the
+  pull request was not created in, git's own merge of the mainline. A merge edited by hand counts,
+  and so does any merge into the pull request's own worktree.
 - A fix round is `dev` work handed out after a `review` or a `judge` finished, in Phases 2–3: one
   budget for both. A `SendMessage` into an old `dev` agent or into a judge is refused, and a
   fourth round waits for the user's `/pipeline-gate open rounds <reason>` (three more), typed in
@@ -40,6 +43,8 @@ text:
   source and no test output (under `.worktrees/` only the env's `odoo.log`, `odoo.conf`, `port`,
   `db` and `browser/`), runs no `git`, `gh` or folder scan, and its verdict counts only when no code change came
   after its spawn; a blocking verdict after a QC pass voids the pass.
+- **The judge goes last**: once the run changed code, its spawn is refused until a `review` agent
+  and a green test run finished after the last change, and while a `review` or `verify` agent is at work.
 - A block of tasks is one run (one status, one grill alignment): start it with all the keys, or
   call `mcp__pipeline-gates__tasks` with `add` (`"{{ ticket_prefix }}-1234 short title <its _url>"`, the `_url` the
   {{ odoo_channel }} returns for the task: the pane gives it an open-in-Odoo link) before the first phase

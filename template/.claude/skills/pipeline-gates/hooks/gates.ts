@@ -533,6 +533,23 @@ export function commandDirs(command: string, start: string): string[] {
   return [...dirs].filter(folder => !folder.startsWith('$') && !folder.includes('*')).slice(0, 16)
 }
 
+// The folder a command line runs its gh pr create in: where its last cd before it leads.
+export function prCreateDir(command: string, start: string): string {
+  let dir = start
+  const vars = new Map<string, string>()
+  for (const { words } of scanShell(command).commands) {
+    const args = programOf(words)
+    for (const word of args.length === 0 ? words : []) {
+      const assigned = /^([A-Za-z_]\w*)=(\/.*)$/.exec(word)
+      if (assigned !== null) vars.set(assigned[1] ?? '', assigned[2] ?? '')
+    }
+    const [program = '', ...rest] = args
+    if (program.slice(program.lastIndexOf('/') + 1) === 'gh' && isGhPrCreate(rest)) return dir
+    if (program === 'cd') dir = pathOf(rest.find(arg => !arg.startsWith('-')) ?? '~', dir, vars)
+  }
+  return dir
+}
+
 // The folders a command explicitly enters or targets: its cd and -C folders.
 export function enteredDirs(command: string, start: string): string[] {
   const dirs = new Set<string>()
@@ -794,13 +811,35 @@ export function askedNote(answer: string): string {
   return `Instead of choosing, the user wrote: "${answer.slice(0, 500)}". That does not open the gate: answer them, then call again.`
 }
 
+const LACKS_REVIEW = 'a review agent that finished after the last code change'
+const LACKS_TESTS = 'a green Odoo test run (more than 0 tests) after the last code change'
+
+// The judge goes last in the QC gate: what a judge spawned now would run ahead of. In a run that changed
+// code those are a review and a green test run since the last change, and the review and verify agents
+// still at work (`atWork`, their types). '' when nothing is left, or a pass stands (the person's too).
+export function judgeWaitsFor(run: Run, atWork: readonly string[]): string {
+  if (run.lastChange === 0 || qcHolds(run)) return ''
+  const evidence = qcEvidence(run)
+  return [
+    !evidence.review ? LACKS_REVIEW : '',
+    !evidence.tests ? LACKS_TESTS : '',
+    ...atWork.filter(type => type === 'review' || type === 'verify').map(type => `the ${type} agent still at work`),
+  ]
+    .filter(part => part !== '')
+    .join(', ')
+}
+
+export function judgeOrderRefusal(waitsFor: string): string {
+  return `pipeline-gates: spawning the judge is refused: it goes last in the QC gate, after ${waitsFor}. What they find sends the code back, and the judge's whole run with it.`
+}
+
 // what a QC pass still lacks since the last code change
 export function qcMissing(run: Run): string[] {
   const evidence = qcEvidence(run)
   const lastJudge = run.judgeLine !== undefined && (run.lastJudge ?? 0) > run.lastChange ? ` (the last one closed: ${run.judgeLine})` : ''
   return [
-    !evidence.review ? 'a review agent that finished after the last code change' : '',
-    !evidence.tests ? 'a green Odoo test run (more than 0 tests) after the last code change' : '',
+    !evidence.review ? LACKS_REVIEW : '',
+    !evidence.tests ? LACKS_TESTS : '',
     !evidence.judge ? `a judge agent that finished after the last code change, its closing line "JUDGE: … blocking: none"${lastJudge}` : '',
   ].filter(part => part !== '')
 }
@@ -1291,19 +1330,40 @@ function scansFolders(name: string, args: readonly string[]): boolean {
   return false
 }
 
-function runsSourceTool(command: string, depth = 0): boolean {
+// an env's folder by itself: no file of it, but what a shell variable may hold to name them ($E/odoo.log)
+const ENV_FOLDER = /(?:^|\/)\.worktrees\/_env\/[A-Za-z0-9][A-Za-z0-9._-]*\/?$/
+
+function runsSourceTool(command: string, depth = 0, known: ReadonlyMap<string, string> = new Map()): boolean {
   if (depth > 3) return /\b(?:git|gh)\s/.test(command)
-  return scanShell(command).commands.some(({ words, heredocs }) => {
-    if (words.some(word => word !== REDIRECT && namesSource(word))) return true
-    if (heredocs.some(namesSource)) return true
+  // the variables that hold an env's folder, read where a later word uses them as $E or ${E}; any other
+  // use of one (${E%/*}) is not read, and counts as source
+  const folders = new Map(known)
+  const isSource = (text: string): boolean => {
+    let read = text
+    for (const [name, folder] of folders) {
+      read = read.replace(new RegExp(`\\$(?:${name}\\b|\\{${name}\\})`, 'g'), () => folder)
+      if (new RegExp(`\\$\\{[^}]*\\b${name}\\b`).test(read)) return true
+    }
+    return namesSource(read)
+  }
+  for (const { words, heredocs } of scanShell(command).commands) {
     const [program = '', ...args] = programOf(words)
+    for (const word of words) {
+      const [, name = '', value = ''] = (program === '' ? /^([A-Za-z_]\w*)=(.*)$/.exec(word) : null) ?? []
+      if (name !== '' && ENV_FOLDER.test(value)) folders.set(name, value.replace(/\/$/, ''))
+      else if (word !== REDIRECT && isSource(word)) return true
+      else folders.delete(name)
+    }
+    if (heredocs.some(isSource)) return true
     const name = program.slice(program.lastIndexOf('/') + 1)
     if (name === 'git' || name === 'gh' || scansFolders(name, args)) return true
-    if (name === 'eval') return runsSourceTool(args.join(' '), depth + 1)
-    if (!SHELLS.has(name)) return false
+    if (name === 'eval' && runsSourceTool(args.join(' '), depth + 1, folders)) return true
+    if (!SHELLS.has(name)) continue
     const script = args.findIndex(arg => /^-[A-Za-z]*c[A-Za-z]*$/.test(arg))
-    return script === -1 ? heredocs.some(body => runsSourceTool(body, depth + 1)) : runsSourceTool(args[script + 1] ?? '', depth + 1)
-  })
+    const inner = script === -1 ? heredocs : [args[script + 1] ?? '']
+    if (inner.some(body => runsSourceTool(body, depth + 1, folders))) return true
+  }
+  return false
 }
 
 // '' when the judge may make this call, else why not
@@ -1321,7 +1381,7 @@ export function judgeToolProblem(tool: string, input: Record<string, unknown>): 
   }
   // a shell of any tool (Bash, Monitor)
   if (typeof input.command === 'string' && runsSourceTool(input.command)) {
-    return "the judge runs no git, gh or folder scan and reads none of the source or the developer's test output: it judges the running env, never the code"
+    return "the judge runs no git, gh or folder scan and reads none of the source or the developer's test output: it judges the running env, never the code. An env's odoo.log, odoo.conf, port, db and browser/ are read by their own paths (E=<its folder>; tail $E/odoo.log); entering or listing that folder, a glob in it and a step up (..) count as source"
   }
   return ''
 }
