@@ -19,6 +19,8 @@ Three modes:
   (each with estimate + link); show that plan **plus the remaining backlog** so
   the user can confirm/swap; re-estimate any swap; then post **only today's
   planned tasks — no backlog** to the team chat **after an explicit go**.
+  **At the start of a task** (the pipeline, or the `odoo-tickets` start-work flow) the
+  user's go to start it is that go: no draft, no question.
   Read-only against Odoo (writes only to Teams).
 - **rebalance** (`rebalance` argument, or invoked by the pipeline when a new
   task enters scope) — re-estimate the user's open assigned tasks and **shift
@@ -96,7 +98,10 @@ overrides the record (list mode only).
    top tasks (by sequence) whose estimates fit that budget are the proposed
    **"Planned for today"** set; the rest are backlog. Thin evidence → mark "low
    confidence"; never invent precision.
-5. **Show the draft — interactive, not yet sent.** Two lists:
+5. **At the start of a task, skip this step**: the task being started comes first in the
+   planned set, the message goes out, and step 8 shows the user what was posted; a swap they
+   ask for then is a new message.
+   Otherwise **show the draft — interactive, not yet sent.** Two lists:
    - **Planned for today** (proposed set): per task
      `<{{ ticket_prefix }} key> <name> — <estimate> — <link>`.
    - **Backlog** (remaining candidates, sequence-ordered): per task
@@ -130,7 +135,7 @@ overrides the record (list mode only).
    `mcp__claude_ai_Microsoft_365__teams_send_chat_message` to the identity
    record's status chatId, `bodyType: "html"`. ChatId errors → re-resolve by topic via
    `mcp__claude_ai_Microsoft_365__teams_list_chats`, update the identity record (`kb edit {{ identity_slug }}`).
-8. Report the message id.
+8. Report the message id; after a send with no draft, the posted list too.
 
 ## Steps — rebalance mode
 
@@ -237,7 +242,7 @@ guard (step 8).
   open assigned tasks, via `write` with the quiet + `tracking_disable`
   context (`execute` only as the `odoo-tickets` fallback). Nothing else here writes.
 - Teams: **always English** (regardless of conversation language); exactly one
-  message per explicit go, to the identity record's chat only. Shaping and sending
+  message per explicit go (the go to start a task is one), to the identity record's chat only. Shaping and sending
   follow the `teams-message` skill (`bodyType: "html"`, named links, read-back
   check).
 

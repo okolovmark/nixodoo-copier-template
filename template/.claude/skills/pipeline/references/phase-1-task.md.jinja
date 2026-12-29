@@ -57,19 +57,15 @@ Before spawning any subagent:
      re-estimates and shifts the `date_deadline` of the user's other open
      assigned tasks to absorb this one). See `my-status`.
 {% endif %}
-   - **Send the Teams status: Phase 2 waits until it is sent.**
-     Run the `my-status` `send` flow (current ticket + ETA + next up, draft →
-     the user's go → the team chat). When Teams is not reachable, `my-status`
-     says what the user does; the run pauses until the send succeeds. The
-     pipeline-gates mod opens its status gate on that send.
 {% endif %}
 
-2. **Grill gate — align before building.** Classify the task:
+2. **Grill gate — align before building.** One question starts the task: is the grill finished, and do
+   we start. With the pipeline-gates mod it is the mod's dialog, so never ask it in chat or in a
+   question of your own as well. Classify the task:
    - **Feature-shaped** (new module, new model/engine/report, redesign,
      cross-module flow, anything whose Description leaves the domain model
      underspecified) → run the **`grill` skill** now and **PAUSE the pipeline
-     until the user explicitly confirms its Alignment Summary**{% if status_mcp == 'teams' %} — same
-     blocking semantics as the status gate above{% endif %}. Never spawn `dev` on an
+     until the user explicitly confirms its Alignment Summary**. Never spawn `dev` on an
      unconfirmed understanding; a wrong domain model costs an engine rework,
      not a review fix. With the pipeline-gates mod the confirmation is the
      user's press, never a typed "ok": after the Alignment Summary call
@@ -88,6 +84,13 @@ Before spawning any subagent:
      the grill's **Rule tables** round: it runs that round and waits for the
      requester's confirmation before Phase 2.
 
+{% if status_mcp == 'teams' %}
+   **Send the Teams status right after the press**, the `my-status` `send` flow: no draft, no question,
+   the press was the user's go for it. Phase 2 (and a mother's hand-off) waits until it is sent, so call
+   it again after the send; the mod opens its status gate on that send. When Teams is not reachable,
+   `my-status` says what the user does, and the run pauses until the send succeeds.
+
+{% endif %}
    The confirmed Alignment Summary goes on each task of the block as a `Design Decision` internal
    note headed "Alignment Summary (confirmed by <user>, <date>)": the judge reads it there as the
    top of its precedence.

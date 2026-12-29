@@ -54,8 +54,8 @@ Over the {{ odoo_channel }}, for each task (its id: `search_read` `project.task`
   `project.holdout.result` `[["task_id", "in", <ids>]]`. A scenario with a result that has a
   `testcase_id` on that task is spent there: its visible copy runs instead.
 - the switch: `search_read` `ir.config_parameter` `[["key", "=",
-  "project_ai_driven.holdout_scenarios_block"]]`. `True`: scenarios block; anything else: shadow,
-  a failed scenario is advice.
+  "project_ai_driven.holdout_scenarios_block"]]`. `True`: a failed scenario blocks, unless section 5
+  sets it aside; anything else: shadow, a failed scenario is advice.
 - what the database has: `fields_get` `project.task.testcase` `["state", "verification_kind"]`.
   No `judge` kind: write `manual` and start the comments with `Judge:`. No `disputed` state:
   write `not_applicable` and start the comments with `Disputed:`. No `project.holdout.scenario`
@@ -104,17 +104,59 @@ fix can break what passed.
   "verification_kind": "judge", "comments"}`, and its id in the result's `testcase_id`. A library
   scenario stays active in the library for other tasks.
 - No note, no chatter, no kb: scenario text lives only in the store, its results and a "from
-  holdout" copy.
+  holdout" copy. The one exception is the ticket of section 5 and its note, which tell the fault in
+  your own words and never quote a scenario or say there is one.
 
-## 5. Report, then the closing line
+## 5. A failure that is not the task's (the switch `True`)
+
+A failed scenario, or a "from holdout" case that failed, is set aside and does not block when both
+hold: its fault is not directly related to the task, and an open High ticket covers that fault. You
+settle both yourself, one failure at a time, once its result is recorded. A case the session wrote
+is never set aside.
+
+**Related, so it blocks**, when any of these is true:
+
+- the description, the confirmed Alignment Summary, the solution or a visible case asks for the
+  behaviour that failed;
+- the fault is on a screen, report, document or flow the task adds or changes;
+- the scenario's latest result on an earlier task is Passed: the change may have broken it;
+- you cannot tell.
+
+**Not related**: the fault is in behaviour none of these name, and something shows it is older than
+the change: the same scenario failed on an earlier task, a ticket from before this run describes it,
+production, which runs without the change, holds the same fault (read it, never write there), or a
+`Dispute` note of the session shows the same steps failing without the change and you find that
+convincing. With nothing that shows it, you cannot tell.
+
+**The ticket.** One fault is one ticket, however many scenarios show it. Look among the open tasks of
+the task's project first (`search_read` `project.task`, by the words of the fault); a task of this
+run covers nothing.
+
+- One describes the fault at `priority_level` `"3"` (High) or `"4"`: it covers it.
+- One describes it at a lower level: `write` `{"priority_level": "3"}` and nothing else, then
+  `message_post` on it: "Raised to High: <the fault in one line>, seen in the acceptance of <KEY>."
+- None: `create` one, per
+  `${{ project_dir_var }}/.claude/skills/odoo-tickets/references/creating-a-task.md`: `task_type`
+  `bug`, `priority_level` `"3"`, the project and the assignees of the task you judge, the Backlog
+  stage, an area tag, no estimate (it is priced when it is taken into work); the description says what
+  is wrong, how to see it, what is expected, and that the acceptance of <KEY> found it.
+
+The mod refuses you any other change of a task. The failed case stays Failed, and its comments start
+with `Not this task's fault: <ticket key>`. On a later run read that ticket again: closed, or below
+High, it covers nothing, and you settle the failure anew.
+
+## 6. Report, then the closing line
 
 Per visible case: id, name, result, one line of evidence. Each failed scenario in full (it is a
 visible case now): steps, expected, what was seen, `advice` in shadow. Each Not run with what is
-missing. Each dispute with the decision quoted. Nothing about scenarios that passed, or that did not
-run while the switch is off: neither content nor count.
+missing. Each dispute with the decision quoted. Each failure set aside: the case id, the ticket's key
+and link, whether you filed, raised or found it, and in one line why the fault is not the task's.
+Nothing about scenarios that passed, or that did not run while the switch is off: neither content
+nor count.
 
 Blocking (the QC gate): a visible case Failed or Not run; a "from holdout" case Failed, a
-scenario Failed or a scenario Not run only when the switch is `True`. With the switch `True` a
+scenario Failed or a scenario Not run only when the switch is `True`, and a failure set aside
+(section 5) not at all: it counts in `<f>`, its id stays out of `blocking:`. With the switch `True` a
 scenario you could not run is copied like a failed one, as a visible case "from holdout" with
 state `not_run` and what is missing, and its id goes into `blocking:` as `not run <id>`. Waiting and
 Disputed never block.

@@ -52,8 +52,8 @@
 {% endif %}
 {% if status_mcp == 'teams' %}
   5. **send the Teams status** — run the `my-status` skill `send` flow (current
-     ticket + ETA + next up, draft → explicit go → IT team chat). In the
-     `pipeline` Phase 2 waits for it: if Teams isn't authenticated, pause,
+     ticket + ETA + next up) with no draft and no question: the user's go to start the task
+     covers it. In the `pipeline` it follows the grill press, and Phase 2 waits for it: if Teams isn't authenticated, pause,
      run the re-auth yourself (never hand the command to the user), send, then
      proceed.
 {% endif %}

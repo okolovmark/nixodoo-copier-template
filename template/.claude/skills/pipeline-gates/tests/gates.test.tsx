@@ -25,6 +25,7 @@ import {
   withDevelopedTask,
   judgeLineOf,
   judgePromptProblem,
+  judgeTaskRefusal,
   judgeToolProblem,
   namesHoldout,
   carriesDevelopment,
@@ -58,7 +59,7 @@ import {
   PHASES,
   qcHolds,
   recordVerdict,
-  roundsLeft,
+  roundsLine,
   startRound,
   takeGates,
   TASK_PREFIXES,
@@ -633,7 +634,7 @@ describe('rules', () => {
     if (typeof dev === 'string') throw new Error(dev)
     expect(isNewRound(dev)).toBe(false)
     let run = startRound({ ...dev, phase: 3, seq: 5, lastReview: 5 })
-    expect([run.fixRounds, isNewRound(run), roundsLeft(run)]).toEqual([1, false, 2])
+    expect([run.fixRounds, isNewRound(run), roundsLine(run)]).toEqual([1, false, 'fix rounds: 1'])
     run = { ...run, seq: 9, lastReview: 9 }
     expect(isNewRound(run)).toBe(true)
     expect(isNewRound({ ...run, phase: 4 })).toBe(false)
@@ -787,6 +788,30 @@ describe('rules', () => {
     expect(caseRefusal('free', write({ state: 'waiting' }))).toContain('only the judge records')
   })
 
+  test('on a task the judge only files a High ticket, raises one to High, and posts a note', () => {
+    const task = (verb: string, input: Record<string, unknown>) => judgeTaskRefusal(`mcp__odoo__${verb}`, { model: 'project.task', ...input })
+    expect(task('create', { values: '{"name": "The total skips the last line", "task_type": "bug", "priority_level": "3"}' })).toBe('')
+    expect(task('write', { ids: [7], values: { priority_level: '4' } })).toBe('')
+    expect(task('execute', { method: 'write', args: '[[7], {"priority_level": "3"}]' })).toBe('')
+    expect(task('message_post', { ids: [7], body: 'Raised to High' })).toBe('')
+    expect(task('execute', { method: 'message_post', args: '[[7]]' })).toBe('')
+    expect(task('read', { ids: [7], fields: ['brief'] })).toBe('')
+    expect(judgeTaskRefusal('mcp__odoo__write', { model: 'project.task.testcase', ids: [1], values: { state: 'failed' } })).toBe('')
+    for (const refused of [
+      task('create', { values: '{"name": "no priority"}' }),
+      task('create', { values: [{ priority_level: '3' }, { priority_level: '1' }] }),
+      task('create', { values: 'no json' }),
+      task('write', { ids: [7], values: { priority_level: '1' } }),
+      task('write', { ids: [7], values: { priority_level: '3', stage_id: 4 } }),
+      task('write', { ids: [7] }),
+      task('unlink', { ids: [7] }),
+      task('execute', { method: 'copy', args: '[[7], {"priority_level": "3"}]' }),
+      task('execute', { method: 'toggle_active', args: '[[7]]' }),
+    ]) {
+      expect(refused).toContain('this task change is refused')
+    }
+  })
+
   test('the judge prompt is the template: slug, URL, task keys of the run, module names', () => {
     const run = addTasks(newRun(`${K}-9`, 0), [`${K}-10`], 1)
     const prompt = (lines: Partial<Record<'slug' | 'url' | 'tasks' | 'modules', string>>) =>
@@ -861,7 +886,7 @@ describe('rules', () => {
     const run = judged({ ...newRun(`${K}-1`, 0), seq: 4, lastChange: 4 }, `x\n${line}`)
     expect([run.lastJudge, run.isJudgeClean, run.judgeLine]).toEqual([6, false, line])
     expect(recordJudge(run, 'a-judge', 'no verdict at all')).toEqual(run)
-    // a judge that finished starts the next fix round as a review does: one budget for both
+    // a judge that finished starts the next fix round as a review does: one count for both
     expect(isNewRound(judged({ ...newRun(`${K}-1`, 0), phase: 3, seq: 4, roundSeq: 4 }, line))).toBe(true)
   })
 
@@ -1738,17 +1763,18 @@ test('a step that waits on the grill gate pushes to the phone and asks; your pre
   engine(on, [], person)
   await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Skill', skill: 'pipeline', args: `${K}-9` })
+  // the one question that starts the task comes before the Teams status, which follows the press unasked
+  let entered = await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
+  expect(person.pushes).toEqual([`${K}-9: Phase 2 waits on your go to start the task`])
+  expect(person.questions[0]).toContain('Is the grill finished, and do we start the task')
+  expect(person.questions[0]?.includes('The Teams status goes out right after')).toBe(HAS_STATUS_GATE)
   if (HAS_STATUS_GATE) {
-    // the Teams status is the agent's to send: no dialog while it is missing
-    expect((await $.tool.call(DEV)).deny).toContain('Teams status')
-    expect(person.questions).toEqual([])
+    expect(String(entered.result)).toContain('the user agreed to start the task, so send the Teams status now')
+    expect((await $.tool.call(DEV)).deny).toContain('the Teams status gate is closed')
     await $.tool.call({ tool: 'mcp__m365__teams_send_chat_message', chatId: '19:status-chat', body: 'status' })
+    entered = await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
   }
-
-  const entered = await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2, task: `${K}-9` })
   expect(String(entered.result)).toContain('phase 2 Development')
-  expect(person.pushes).toEqual([`${K}-9: Phase 2 waits on your grill confirm`])
-  expect(person.questions[0]).toContain('Do you agree with the Alignment Summary?')
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('confirmed by you in the dialog')
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
   expect(person.questions.length).toBe(1)
@@ -1884,7 +1910,7 @@ test('a block task given its record URL gets an open link in the pane', async ($
   }
 })
 
-test('each fix round goes to a fresh dev agent, and a fourth waits for you', async ($, on) => {
+test('each fix round goes to a fresh dev agent, and no number of rounds stops the run', async ($, on) => {
   engine(on, [
     { id: 'a-review', type: 'review' },
     { id: 'a-dev', type: 'dev', name: 'proj-dev' },
@@ -1907,27 +1933,24 @@ test('each fix round goes to a fresh dev agent, and a fourth waits for you', asy
   expect((await $.tool.call({ ...ask, to: 'a-dev [ref]' })).deny).toContain('fresh dev agent')
   expect((await $.tool.call({ tool: 'SendMessage', to: 'a-review', message: 'say more' })).deny).toBeUndefined()
 
-  for (const round of ['r2', 'r3']) {
+  for (const round of ['r2', 'r3', 'r4', 'r5', 'r6']) {
     expect((await $.tool.call(DEV)).deny).toBeUndefined()
     // a second dev agent for the same round is the same round
     expect((await $.tool.call(DEV)).deny).toBeUndefined()
     await reviewed(round)
   }
+  expect((await $.tool.call(ask)).deny).toContain('fresh dev agent')
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
-  await reviewed('r4')
-  expect((await $.tool.call(DEV)).deny).toContain('fix round 4 is refused')
-
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toMatch(/^fix rounds: 6$/m)
+  // rounds are no gate any more: nothing to open
+  expect((await $.command.run({ command: 'pipeline-gate', args: 'open rounds the design holds', ...TYPED })).text).toContain('usage')
   const byPlugin = await $.command.run({
     command: 'pipeline-gate',
-    args: 'open rounds because',
+    args: 'open grill because',
     origin: { kind: 'plugin', name: 'other' },
     presentation: TYPED.presentation,
   })
   expect(byPlugin.text).toContain('only the person')
-  const granted = await $.command.run({ command: 'pipeline-gate', args: 'open rounds the design holds', ...TYPED })
-  expect(granted.text).toContain('fix rounds: 3 of 6')
-  expect((await $.tool.call(DEV)).deny).toBeUndefined()
-  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('fix rounds: 4 of 6')
 })
 
 // the run of a mother session as the store holds it: the person sent the status and confirmed the grill
@@ -2045,7 +2068,9 @@ test('the hand-off waits for your grill press, follows a Phase 2 entered for it,
   await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
   const handed = String((await $.tool.call({ tool: 'mcp__pipeline-gates__hand_off' })).result)
-  expect(person.questions).toEqual([`${K}-9: the hand-off waits on the grill gate. Do you agree with the Alignment Summary?`])
+  expect(person.questions).toEqual([
+    `${K}-9: the hand-off waits on you. Is the grill finished, and do we start the task as the Alignment Summary says?`,
+  ])
   expect(handed).toContain('was handed off to its child sessions at Phase 0')
   await $.command.run({ command: 'pipeline-gate', args: 'end', ...TYPED })
 
@@ -2146,6 +2171,12 @@ test('a judge starts from the template prompt only, and nothing is sent into one
   expect((await $.tool.call({ tool: 'Read', file_path: `${WT}/models/a.py`, ...asJudge })).deny).toContain('reads none of the source')
   expect((await $.tool.call({ tool: 'Bash', command: `git -C ${WT} diff`, ...asJudge })).deny).toContain('runs no git, gh or folder scan')
   expect((await $.tool.call({ tool: 'Bash', command: 'bash wt-browser.sh proj-9-x snapshot', ...asJudge })).deny).toBeUndefined()
+  // on a task it files or raises the High ticket of a fault that is not the task's, and changes nothing else
+  const ticket = { tool: 'mcp__odoo__create', model: 'project.task', values: '{"name": "Total skips a line", "priority_level": "3"}' } as const
+  const move = { tool: 'mcp__odoo__write', model: 'project.task', ids: '[7]', values: '{"stage_id": 4}' } as const
+  expect((await $.tool.call({ ...ticket, ...asJudge })).deny).toBeUndefined()
+  expect((await $.tool.call({ ...move, ...asJudge })).deny).toContain('this task change is refused')
+  expect((await $.tool.call(move)).deny).toBeUndefined()
   // the same read by the session that develops is not the judge's rule
   expect((await $.tool.call({ tool: 'Read', file_path: `${WT}/models/a.py` })).deny).toBeUndefined()
 })
@@ -2202,14 +2233,14 @@ test("a judge's blocking verdict holds the pass until a clean judge after the la
   const refused = String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'x' })).result)
   expect(refused).toContain(`the last one closed: ${failing}`)
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
-  expect(await gates()).toContain('fix rounds: 1 of 3')
+  expect(await gates()).toMatch(/^fix rounds: 1$/m)
   await finished('a-dev', 'fixed')
-  // the fix reviewed and tested, the judge's fail after it starts the next round out of the same three
+  // the fix reviewed and tested, the judge's fail after it starts the next round
   await finished('a-review', 'review done')
   await $.tool.call(tests)
   await finished('a-judge-2', failing)
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
-  expect(await gates()).toContain('fix rounds: 2 of 3')
+  expect(await gates()).toMatch(/^fix rounds: 2$/m)
   await finished('a-dev', 'fixed again')
   await finished('a-review', 'review done')
   await $.tool.call(tests)
@@ -2389,7 +2420,7 @@ test('judges that finish out of order, a refused judge spawn, and a blocking gat
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
   await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 4 })
   await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 2 })
-  expect(await gates()).toContain('fix rounds: 1 of 3')
+  expect(await gates()).toMatch(/^fix rounds: 1$/m)
 })
 
 test('the tasks a run developed: a code change, a dev agent finishing and the QC gate mark them; an ended run says where the next task goes', async ($, on) => {

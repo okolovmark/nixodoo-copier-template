@@ -115,7 +115,8 @@ intend.
 2. **Target:** DM → `search_people` + email match → `teams_create_chat` (or the
    verified existing chat). Group chat → id from the identity node, else
    `teams_list_chats` by topic. Channel → `teams_list_channels`.
-3. **Draft** → user's go.
+3. **Draft** → user's go. The status `my-status` sends at the start of a task needs none: the
+   user's go to start the task covers it.
 4. **Send:** `teams_send_chat_message` / `teams_send_channel_message` with
    `bodyType: "html"`.
 5. **Read back:** the send result carries a `resource:` URI

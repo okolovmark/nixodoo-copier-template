@@ -34,12 +34,14 @@ export const GATE_LABELS: Record<GateName, string> = {
   qc: 'QC verdict',
 }
 
-// the grill dialog: a press on its first two options opens the gate, as the pane's buttons do
+// the grill dialog, the one question that starts a task: a press on its first two options opens the
+// gate, as the pane's buttons do
 export const ASK_CONFIRM = 'Confirm'
 export const ASK_MECHANICAL = 'Mechanical'
 export const ASK_NOT_YET = 'Not yet'
 export const ASK_HEADER = 'Grill gate'
-const ASK_TAIL = 'waits on the grill gate. Do you agree with the Alignment Summary?'
+const ASK_START = 'Is the grill finished, and do we start the task as the Alignment Summary says?'
+const ASK_STATUS = 'The Teams status goes out right after, with no other question.'
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const WORKTREE = /\/\.worktrees\/(?!_env\/)[A-Za-z0-9][A-Za-z0-9._-]*\//
@@ -782,7 +784,11 @@ export function devRefusal(run: Run, what: string, asked = ''): string {
   const names = closedForDev(run).map(name => GATE_LABELS[name])
   const closed = `${names.join(' and ')} ${names.length > 1 ? 'gates are' : 'gate is'}`
   const how = [
-    !isOpen(run.status) ? 'the status opens on a successful Teams send (my-status send)' : '',
+    !isOpen(run.status)
+      ? isOpen(run.grill)
+        ? 'the user agreed to start the task, so send the Teams status now (my-status send, no draft and no question to them), then call again'
+        : 'the status opens on a successful Teams send (my-status send), which follows the grill press with no question of its own'
+      : '',
     !isOpen(run.grill)
       ? 'the grill gate opens only when the user presses confirm or mechanical, in the pipeline pane or in the dialog the mod opens when a step waits on it'
       : '',
@@ -791,21 +797,22 @@ export function devRefusal(run: Run, what: string, asked = ''): string {
   return asked === '' ? refusal : `${refusal} ${asked}`
 }
 
-// The dialog asks only when the grill gate is the one still shut for dev, and once per message of the
-// person's: after a "not yet" or a dialog nobody answered, a retry is refused without asking again.
+// The dialog asks while the grill gate is shut, the Teams status sent or not (it follows the press), and
+// once per message of the person's: after a "not yet" or a dialog nobody answered, a retry is refused
+// without asking again.
 export function mayAskGrill(run: Run): boolean {
-  const closed = closedForDev(run)
-  return closed.length === 1 && closed[0] === 'grill' && run.isAskMuted !== true
+  return !isOpen(run.grill) && run.isAskMuted !== true
 }
 
-export function grillQuestion(task: string, what: string): string {
-  return `${task || 'pipeline'}: ${what} ${ASK_TAIL}`
+export function grillQuestion(run: Run, what: string): string {
+  const question = `${run.task || 'pipeline'}: ${what} waits on you. ${ASK_START}`
+  return isOpen(run.status) ? question : `${question} ${ASK_STATUS}`
 }
 
 // An AskUserQuestion that resolved itself while the person was away (afkTimeoutMs) carries no press of
 // theirs: when it is the grill dialog, its answers are dropped.
 export function isAwayGrillAnswer(questions: readonly { header?: string; question: string }[], result: unknown): boolean {
-  const isGrill = questions.some(asked => asked.header === ASK_HEADER && asked.question.endsWith(ASK_TAIL))
+  const isGrill = questions.some(asked => asked.header === ASK_HEADER && asked.question.includes(ASK_START))
   return isGrill && (result as { afkTimeoutMs?: unknown } | null)?.afkTimeoutMs !== undefined
 }
 
@@ -876,16 +883,10 @@ export function recordVerdict(run: Run, verdict: string, summary: string, now: n
   return { ...next, qc: { isOpen: true, how: `pass: ${summary}`, at: now }, qcSeq: seq }
 }
 
-export const MAX_FIX_ROUNDS = 3
-
 // A fix round: dev work handed out in Phases 2-3 after a review or a judge finished since the last
-// round began: one budget for both. Several dev agents spawned for one round count once.
+// round began: one count for both, and no limit on it. Several dev agents spawned for one round count once.
 export function isNewRound(run: Run): boolean {
   return run.phase >= 2 && run.phase <= 3 && Math.max(run.lastReview, run.lastJudge ?? 0) > (run.roundSeq ?? 0)
-}
-
-export function roundsLeft(run: Run): number {
-  return MAX_FIX_ROUNDS + (run.extraRounds ?? 0) - (run.fixRounds ?? 0)
 }
 
 export function startRound(run: Run): Run {
@@ -893,16 +894,8 @@ export function startRound(run: Run): Run {
   return { ...next, fixRounds: (run.fixRounds ?? 0) + 1, roundSeq: seq }
 }
 
-export function grantRounds(run: Run): Run {
-  return { ...run, extraRounds: (run.extraRounds ?? 0) + MAX_FIX_ROUNDS }
-}
-
 export function roundsLine(run: Run): string {
-  return `fix rounds: ${run.fixRounds ?? 0} of ${MAX_FIX_ROUNDS + (run.extraRounds ?? 0)}`
-}
-
-export function roundsRefusal(run: Run): string {
-  return `pipeline-gates: fix round ${(run.fixRounds ?? 0) + 1} is refused, the QC gate still blocks after ${run.fixRounds ?? 0} rounds. Stop and report to the user what still blocks, what keeps coming back, and the choice: narrow the design, split the rest into a follow-up task, or more rounds. Only the user grants more: /pipeline-gate open rounds <reason> (three more).`
+  return `fix rounds: ${run.fixRounds ?? 0}`
 }
 
 // A finished agent re-reads its whole context on every call, and writes it to the cache again after a pause.
@@ -999,7 +992,7 @@ export function enterPhase(run: Run, phase: number, task: string, now: number): 
   const isNewCycle = phase === 2 && qcHolds(run) && run.qcSeq > (run.roundSeq ?? 0)
   return {
     ...run,
-    ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq, extraRounds: 0 } : {}),
+    ...(isNewCycle ? { fixRounds: 0, roundSeq: run.seq } : {}),
     task: task !== '' ? task : run.task,
     phase,
     phaseAt: run.phaseAt.map((at, i) => (i === phase && at === 0 ? now : at)),
@@ -1241,6 +1234,21 @@ export function caseRefusal(role: CaseRole, ops: readonly CaseOp[]): string {
     if (why !== '') return `pipeline-gates: this test case ${op.kind === 'other' ? 'call' : op.kind} is refused: ${why}`
   }
   return ''
+}
+
+// The judge files the ticket of a fault that is not the task's: its writes on a task are a new ticket at
+// High priority or above, an open one raised to that, and a note that says why.
+const HIGH_LEVELS = new Set(['3', '4'])
+
+export function judgeTaskRefusal(tool: string, input: Record<string, unknown>): string {
+  if (connectorModel(tool, input) !== TASK_MODEL) return ''
+  const ops = modelOps(tool.slice(tool.lastIndexOf('__') + 2), input)
+  if (ops === null || (ops.kind === 'other' && ops.method === 'message_post')) return ''
+  const values = ops.values.length === 0 ? [{}] : ops.values
+  const isHigh = values.every(each => HIGH_LEVELS.has(String((each as Record<string, unknown>).priority_level)))
+  if (ops.kind === 'create' && ops.method === 'create' && isHigh) return ''
+  if (ops.kind === 'write' && isHigh && values.every(each => Object.keys(each).length === 1)) return ''
+  return 'pipeline-gates: this task change is refused: on a task the judge only files the ticket of a fault that is not the task\'s (a create with priority_level "3"), raises an open one (a write of priority_level "3" alone), and says why in a note (message_post).'
 }
 
 // The judge's prompt is a fixed template: the env, its URL, the tasks and the modules the change

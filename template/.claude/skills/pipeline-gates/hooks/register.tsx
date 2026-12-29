@@ -35,7 +35,6 @@ import {
   devRefusal,
   enterPhase,
   filePathOf,
-  grantRounds,
   grillQuestion,
   handOff,
   handOffBar,
@@ -67,6 +66,7 @@ import {
   judgePromptProblem,
   judgePromptRefusal,
   judgeToolProblem,
+  judgeTaskRefusal,
   judgeToolRefusal,
   judgeWaitsFor,
   markJudgeSpawn,
@@ -84,9 +84,7 @@ import {
   qcHolds,
   recordJudge,
   recordVerdict,
-  roundsLeft,
   roundsLine,
-  roundsRefusal,
   startRound,
   takeGates,
   taskCounts,
@@ -110,7 +108,7 @@ const RUNS_KEPT = 20
 const GATES: readonly GateName[] = ['status', 'grill', 'qc']
 // the person's own input: the prompt box, the desktop bridge, an SDK host; never a plugin or another agent
 const PERSON_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
-const USAGE = 'usage: /pipeline-gate [status] | open <status|grill|qc|rounds> <reason> | start [TASK-KEY ...] | end'
+const USAGE = 'usage: /pipeline-gate [status] | open <status|grill|qc> <reason> | start [TASK-KEY ...] | end'
 const TASK_STATES: readonly TaskState[] = ['pending', 'active', 'done']
 // a task key as the model is shown one, in this project's first ticket prefix
 const SAMPLE_KEY = `${TICKET_PREFIXES[0] ?? 'PROJ'}-1234`
@@ -405,14 +403,14 @@ let asking: Promise<string> | null = null
 async function askGrill($: EngineInterface, current: Run, what: string): Promise<string> {
   const task = current.task || 'pipeline'
   try {
-    await $.tool.call({ tool: 'PushNotification', message: `${task}: ${what} waits on your grill confirm`, status: 'proactive' })
+    await $.tool.call({ tool: 'PushNotification', message: `${task}: ${what} waits on your go to start the task`, status: 'proactive' })
   } catch {
     // notifications off or nowhere to send them: the dialog still asks
   }
   let answer = ''
   try {
     const options = [ASK_CONFIRM, ASK_MECHANICAL, ASK_NOT_YET]
-    answer = (await $.ui.ask(grillQuestion(task, what), { header: ASK_HEADER, options })).trim()
+    answer = (await $.ui.ask(grillQuestion(current, what), { header: ASK_HEADER, options })).trim()
   } catch {
     // dismissed, or a run with no one to ask
   }
@@ -429,7 +427,7 @@ function waitForGrill($: EngineInterface, current: Run, what: string): Promise<s
   return asking
 }
 
-// A step of the run the gates may refuse (a phase, the hand-off): refused while the grill gate alone is
+// A step of the run the gates may refuse (a phase, the hand-off): refused while the grill gate is
 // shut, it asks the person (when the step `waitsOnGrill`) and tries again on the run their answer left.
 // A refusal is kept in the run's blocks; a step taken is saved and described.
 async function gatedStep(
@@ -558,11 +556,6 @@ async function runCommand($: EngineInterface, args: string, isPerson: boolean): 
   }
   if (verb === 'open') {
     if (!isActive(current)) return describe(current)
-    if (name === 'rounds' && rest.length > 0) {
-      const granted = grantRounds(current)
-      await save($, granted)
-      return `pipeline-gates: three more fix rounds (${rest.join(' ')}); ${roundsLine(granted)}.`
-    }
     if (!GATES.includes(name as GateName) || rest.length === 0) return USAGE
     await save($, openGate(current, name as GateName, `opened by you: ${rest.join(' ')}`, await $.clock.now()))
     return `pipeline-gates: the ${GATE_LABELS[name as GateName]} gate is open (${rest.join(' ')}).`
@@ -589,7 +582,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'hand_off',
       description:
-        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill alone closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a dev agent, a code change, a phase past 2, or this session developed in an earlier run): that run carries on to its own PR and Phase 7.",
+        "Ends this session's pipeline run at the hand-off: the mother of a split run calls it once its child sessions are started, and only answers their questions from then on. A child (the pipeline skill loaded as `child <TASK-KEYS>`) takes the status and grill gates from a run ended this way and carries the run to its PR and Phase 7. Afterwards this session spawns no dev agent, edits no code, runs no gh pr create and starts no new run, until the person releases it with /pipeline-gate end. Refused while the Teams status or the grill gate is closed (with the grill closed it asks the user, as phase does), and for a run that took its gates from another session or has developed (a dev agent, a code change, a phase past 2, or this session developed in an earlier run): that run carries on to its own PR and Phase 7.",
       inputSchema: { type: 'object', properties: {} },
     })
     await $.tool.register({
@@ -764,6 +757,10 @@ export const register: Register = on => {
       const refusal = caseRefusal(caseRole(caller, current), ops)
       if (refusal !== '') return refuse('a test case change', refusal)
     }
+    if (caller === JUDGE) {
+      const refusal = judgeTaskRefusal(tool, input)
+      if (refusal !== '') return refuse('a task change by the judge', refusal)
+    }
     // the judge starts from the template prompt only, and nothing goes into one afterwards
     if (tool === 'Agent' && input.subagent_type === JUDGE) {
       const prompt = typeof input.prompt === 'string' ? input.prompt : ''
@@ -876,7 +873,7 @@ export const register: Register = on => {
           return { deny: devRefusal(latest, what, answer === null || isOpen(latest.grill) ? '' : askedNote(answer)) }
         }
       }
-      // a fix round: a fresh dev agent, and no more than the rounds the person allows
+      // a fix round goes to a fresh dev agent
       if (isNewRound(current) && closedForDev(current).length === 0) {
         if (tool === 'SendMessage' && (await addresseeType($, input.to)) === 'dev') {
           const at = await $.clock.now()
@@ -884,15 +881,7 @@ export const register: Register = on => {
           $.ui.toast('pipeline-gates: fix round into an old dev agent blocked')
           return { deny: RESUME_REFUSAL }
         }
-        if (isDev) {
-          if (roundsLeft(current) <= 0) {
-            const at = await $.clock.now()
-            await change($, r => withBlock(r, `fix round ${(r.fixRounds ?? 0) + 1}`, at))
-            $.ui.toast('pipeline-gates: fix round blocked, the user decides')
-            return { deny: roundsRefusal(current) }
-          }
-          await change($, r => (isNewRound(r) ? startRound(r) : r))
-        }
+        if (isDev) await change($, r => (isNewRound(r) ? startRound(r) : r))
       }
       if (isPr && !qcHolds(current)) {
         const at = await $.clock.now()
