@@ -46,6 +46,7 @@ import {
   isMotherRunFor,
   isNewRound,
   isPrCreate,
+  prCreateDir,
   isTestRun,
   isWorktreeCode,
   newRun,
@@ -78,15 +79,20 @@ let sessionCwd = '/p'
 // `# mends <repo>` make git fail there and work again, as running them would. History is a line: the
 // remote holds every commit up to gitRemote; `# pulls <path>` takes in a commit of another's file from
 // the remote, `# records <path>` commits a file alone without pushing it, `# merges <repo>` makes a
-// local merge commit, `# pushes <repo>` gives the remote every commit.
+// local merge commit (`# hand-merges <repo>` one with an edit in it), `# pushes <repo>` gives the remote
+// every commit, `# lands <repo>` puts them all on the mainline.
 let gitFiles: Record<string, { content: number; commit: number | null; isTracked: boolean }> = {}
 let gitHeads: Record<string, number> = {}
 let gitRemote: Record<string, number> = {}
 let gitMerges = new Set<string>()
+let gitHandMerges = new Set<string>()
+let gitMainline: Record<string, number> = {}
 let gitBroken = new Set<string>()
 let gitNested = new Set<string>()
 let gitWrites = 0
-const REPOS = [WT, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p/scripts', '/p']
+// a second session worktree of the run: the pull request's branch and the mainline tried together there
+const CHECK = '/p/.worktrees/proj-9-check'
+const REPOS = [WT, CHECK, '/home/u/addons-wt/20.0-x', '/p/.claude/worktrees/t', '/p/scripts', '/p']
 const repoOf = (path: string) => REPOS.find(repo => path === repo || path.startsWith(`${repo}/`))
 let gitCalls: string[] = []
 function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; stderr?: string } {
@@ -96,6 +102,13 @@ function fakeGit(argv: readonly string[]): { exitCode: number; stdout: string; s
   const top = repoOf(argv[3] ?? '')
   if (top === undefined) return { exitCode: 128, stdout: '', stderr: `fatal: not a git repository: ${argv[3]}` }
   const verb = argv[4]
+  // what git makes of a merge's two parents, and what the merge commit holds
+  if (verb === 'merge-tree') return { exitCode: 0, stdout: `tree of ${(argv[6] ?? '').replace('^1', '')}\n` }
+  if (verb === 'rev-parse' && (argv[5] ?? '').endsWith('^{tree}')) {
+    const sha = (argv[5] ?? '').replace('^{tree}', '')
+    return { exitCode: 0, stdout: `${gitHandMerges.has(sha) ? 'edited ' : ''}tree of ${sha}\n` }
+  }
+  if (verb === 'merge-base') return { exitCode: Number((argv[6] ?? '').split('@')[1] ?? 0) <= (gitMainline[top] ?? -1) ? 0 : 1, stdout: '' }
   if (verb === 'rev-parse') return { exitCode: 0, stdout: argv[5] === 'HEAD' ? `${top}@${gitHeads[top] ?? 0}\n` : `${top}\n` }
   if (gitBroken.has(top)) return { exitCode: 128, stdout: '' }
   const files = Object.entries(gitFiles).filter(([file]) => repoOf(file) === top)
@@ -184,7 +197,7 @@ type Person = { answer?: string; isAway?: boolean; questions: string[]; pushes: 
 
 function engine(
   on: On,
-  agents: { id: string; type: string; name?: string }[] = [],
+  agents: { id: string; type: string; name?: string; status?: string }[] = [],
   person?: Person,
   stored: Readonly<Record<string, unknown>> = {},
 ): void {
@@ -200,6 +213,8 @@ function engine(
   gitHeads = {}
   gitRemote = {}
   gitMerges = new Set()
+  gitHandMerges = new Set()
+  gitMainline = {}
   gitBroken = new Set()
   gitNested = new Set()
   on('process.run', (_$, e) => {
@@ -222,7 +237,7 @@ function engine(
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('agent.list', () => ({
-    value: agents.map(agent => ({ ...agent, description: '', status: 'completed' })),
+    value: agents.map(agent => ({ status: 'completed', ...agent, description: '' })),
   }))
   on('turn.complete', () => ({ text: '' }))
   on('prompt.submit', (_$, e) => ({ text: e.text }))
@@ -233,11 +248,13 @@ function engine(
       for (const match of e.command.matchAll(/# commits (\S+)/g)) gitCommit(match[1] ?? '')
       for (const match of e.command.matchAll(/# pulls (\S+)/g)) gitCommitOne(match[1] ?? '', true)
       for (const match of e.command.matchAll(/# records (\S+)/g)) gitCommitOne(match[1] ?? '', false)
-      for (const match of e.command.matchAll(/# merges (\S+)/g)) {
-        const top = match[1] ?? ''
+      for (const match of e.command.matchAll(/# (hand-)?merges (\S+)/g)) {
+        const top = match[2] ?? ''
         gitHeads[top] = (gitHeads[top] ?? 0) + 1
         gitMerges.add(`${top}@${gitHeads[top]}`)
+        if (match[1] !== undefined) gitHandMerges.add(`${top}@${gitHeads[top]}`)
       }
+      for (const match of e.command.matchAll(/# lands (\S+)/g)) gitMainline[match[1] ?? ''] = gitHeads[match[1] ?? ''] ?? 0
       for (const match of e.command.matchAll(/# pushes (\S+)/g)) gitRemote[match[1] ?? ''] = gitHeads[match[1] ?? ''] ?? 0
       for (const match of e.command.matchAll(/# breaks (\S+)/g)) gitBroken.add(match[1] ?? '')
       for (const match of e.command.matchAll(/# mends (\S+)/g)) gitBroken.delete(match[1] ?? '')
@@ -545,6 +562,17 @@ describe('rules', () => {
     expect(runs.filter(command => !isPrCreate(command))).toEqual([])
   })
 
+  test('the folder a gh pr create runs in: the last cd before it, else where the shell stands', () => {
+    for (const [command, dir] of [
+      ['gh pr create --fill', '/p'],
+      [`cd ${WT} && git push && gh pr create --fill`, WT],
+      [`W=${WT}; cd $W; gh -R acme/addons pr new --fill; cd /tmp`, WT],
+      [`cd ${WT}/m; URL=$(gh pr create --fill)`, `${WT}/m`],
+    ] as const) {
+      expect([command, prCreateDir(command, '/p')]).toEqual([command, dir])
+    }
+  })
+
   test('a stray key a run was saved with leaves its block', () => {
     const stray: BlockTask = { key: 'JAN-2026', title: '', state: 'pending', at: 0, url: '' }
     const task: BlockTask = { key: `${K}-1909`, title: 'forecast', state: 'active', at: 1, url: '' }
@@ -791,6 +819,16 @@ describe('rules', () => {
       ['Bash', { command: 'cd /p && gh pr diff 77' }],
       ['Bash', { command: 'bash -c "git show HEAD"' }],
       ['Bash', { command: `cat ${wt}/acme_sale/models/sale.py` }],
+      // an env's folder in a variable names its files only: not the farm, a listing, a glob, a test log
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; cat $E/data/addons/16.0/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; ls $E' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; tail ${E}/test.log' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; cat "$E"/*.log' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; cat ${E%/_env*}/proj-9-x/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x; bash -c "cat $E/init.log"' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x python3 /tmp/read.py' }],
+      ['Bash', { command: 'E=/p/.worktrees/proj-9-x; cat $E/acme_sale/models/sale.py' }],
+      ['Bash', { command: 'cd /p/.worktrees/_env/proj-9-x && cat odoo.conf' }],
       ['Bash', { command: `odoo shell -c conf <<'PY'\nprint(open('${wt}/acme_sale/models/sale.py').read())\nPY` }],
       ['Write', { file_path: '/tmp/x.py', content: 'x' }],
       ['Edit', { file_path: '/p/docs/a.md', old_string: 'a', new_string: 'b' }],
@@ -800,6 +838,8 @@ describe('rules', () => {
     for (const [tool, input] of [
       ['Bash', { command: 'bash /p/.claude/skills/worktree-env/scripts/wt-browser.sh proj-9-x snapshot' }],
       ['Bash', { command: `odoo shell -c /p/.worktrees/_env/proj-9-x/odoo.conf --no-http <<'PY'\nprint(env['sale.order'].search_count([]))\nPY` }],
+      ['Bash', { command: 'E=$PROJ_DIR/.worktrees/_env/proj-9-x; cat $E/port $E/db; grep -v passw "${E}/odoo.conf"; tail -5 $E/odoo.log' }],
+      ['Bash', { command: 'E=/p/.worktrees/_env/proj-9-x/\nDB=$(cat $E/db)\nodoo shell -c $E/odoo.conf -d $DB <<PY\nprint(1)\nPY' }],
       ['Read', { file_path: '/p/.worktrees/_env/proj-9-x/browser/step-2.png' }],
       ['mcp__odoo__search_read', { model: 'project.task.testcase', domain: '[]' }],
       ['ToolSearch', { query: 'select:mcp__odoo__write' }],
@@ -1048,6 +1088,98 @@ test('the dev agent and worktree edits wait for the Teams status and your grill 
   expect((await $.tool.call(dev)).deny).toBeUndefined()
 })
 
+test('the judge goes last: after the review and green tests of the last code change, with no review at work', async ($, on) => {
+  const agents = [
+    { id: 'a-review', type: 'review', status: 'completed' },
+    { id: 'a-verify', type: 'verify', status: 'completed' },
+    { id: 'a-judge', type: 'judge' },
+  ]
+  engine(on, agents)
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  // a run that changed no code has nothing to review: the judge starts
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
+  const early = String((await $.tool.call(JUDGE_SPAWN)).deny)
+  expect(early).toContain('it goes last in the QC gate')
+  expect(early).toContain('a review agent that finished')
+  expect(early).toContain('a green Odoo test run')
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+  const untested = String((await $.tool.call(JUDGE_SPAWN)).deny)
+  expect(untested).toContain('a review agent that finished')
+  expect(untested).not.toContain('green Odoo test run')
+  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  // one of two reviews is done, the other and a verifier are still at work
+  Object.assign(agents[0] ?? {}, { status: 'running' })
+  Object.assign(agents[1] ?? {}, { status: 'pending' })
+  const beside = String((await $.tool.call(JUDGE_SPAWN)).deny)
+  expect(beside).toContain('the review agent still at work, the verify agent still at work')
+  Object.assign(agents[0] ?? {}, { status: 'completed' })
+  Object.assign(agents[1] ?? {}, { status: 'failed' })
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toBeUndefined()
+  // the next change sends it back behind both; a gate the person opens lets it through
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'b', new_string: 'c' })
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toContain('it goes last in the QC gate')
+  await $.command.run({ command: 'pipeline-gate', args: 'open qc tests are red on the mainline too', ...TYPED })
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toBeUndefined()
+})
+
+test('with the pull request open on a pass, a worktree that only follows the mainline leaves the pass standing', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'pipeline-gate', args: `start ${K}-9`, ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
+  await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
+  let turn = 0
+  const pass = async () => {
+    await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
+    expect((await $.tool.call(JUDGE_SPAWN)).deny).toBeUndefined()
+    await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
+    expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
+  }
+  const isStanding = async () => String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result).includes('PR allowed: yes')
+  const bash = (command: string) => $.tool.call({ tool: 'Bash', command })
+  await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
+  await bash(`git -C ${WT} commit -am x && git -C ${WT} push # commits ${WT} # pushes ${WT}`)
+  await pass()
+  // before the pull request a merge anywhere is a change
+  await bash(`git -C ${CHECK} merge --no-edit origin/mainline # pulls ${CHECK}/m/theirs.py # merges ${CHECK}`)
+  expect(await isStanding()).toBe(false)
+  await pass()
+  expect((await bash(`cd ${WT} && gh pr create --fill`)).deny).toBeUndefined()
+
+  // the mainline merged into another worktree, to try it with the pull request's code
+  await bash(`git -C ${CHECK} merge --no-edit origin/mainline # pulls ${CHECK}/m/theirs2.py # merges ${CHECK}`)
+  expect(await isStanding()).toBe(true)
+  // a merge with an edit in it, and code written there, are the run's own
+  await bash(`git -C ${CHECK} merge origin/mainline # pulls ${CHECK}/m/theirs3.py # hand-merges ${CHECK}`)
+  expect(await isStanding()).toBe(false)
+  await pass()
+  await bash(`sed -i s/a/b/ ${CHECK}/m/theirs.py # changes ${CHECK}/m/theirs.py`)
+  expect(await isStanding()).toBe(false)
+  await pass()
+  // in the pull request's own worktree a merge changes what it carries
+  await bash(`git -C ${WT} merge --no-edit origin/mainline # pulls ${WT}/m/theirs.py # merges ${WT}`)
+  expect(await isStanding()).toBe(false)
+  await pass()
+  // once merged, the mainline brought down into it holds the accepted code
+  await bash(`git -C ${WT} merge --ff-only origin/mainline # pulls ${WT}/m/theirs4.py # lands ${WT}`)
+  expect(await isStanding()).toBe(true)
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__phase', phase: 7, task: `${K}-9` })).result)).toContain('ended at Phase 7')
+})
+
+test('a pull request created outside a session worktree leaves none free to merge into', async ($, on) => {
+  engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await toPr($)
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create -R acme/addons --head x --fill' })).deny).toBeUndefined()
+  await $.tool.call({ tool: 'Bash', command: `git -C ${CHECK} merge --no-edit origin/mainline # pulls ${CHECK}/m/theirs.py # merges ${CHECK}` })
+  expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__gates' })).result)).toContain('PR allowed: no')
+})
+
 test('gh pr create waits for a QC pass that rests on a review, green tests and a clean judge after the last change', async ($, on) => {
   engine(on, [{ id: 'a-review', type: 'review' }, { id: 'a-judge', type: 'judge' }])
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -1086,9 +1218,9 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   const other = '/home/u/addons-wt/20.0-x/m/models/a.py'
 
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'PR allowed: yes',
   )
@@ -1096,13 +1228,14 @@ test('an edit in a worktree of another repository voids the pass; a wrapper run 
   await $.tool.call({ tool: 'Edit', file_path: other, old_string: 'a', new_string: 'b' })
   expect((await $.tool.call(pr)).deny).toContain('QC gate passes')
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'a-review', reason: 'answer' })
-  await $.tool.call(JUDGE_SPAWN)
-  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj2', agentId: 'a-judge', reason: 'answer' })
   await $.tool.call({ tool: 'Bash', command: 'cat /tmp/an-earlier-run.log' })
+  expect((await $.tool.call(JUDGE_SPAWN)).deny).toContain('after a green Odoo test run')
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'the pass is refused',
   )
   await $.tool.call({ tool: 'Bash', command: 'T20_LOG=/tmp/x.log bash run-tests.sh db /m:TestX' })
+  await $.tool.call(JUDGE_SPAWN)
+  await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj2', agentId: 'a-judge', reason: 'answer' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'PR allowed: yes',
   )
@@ -1120,9 +1253,9 @@ test('code a Bash command writes waits for the gates and voids the pass, as an e
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
 
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 't1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tj1', agentId: 'a-judge', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain(
     'PR allowed: yes',
   )
@@ -1142,9 +1275,9 @@ test("code a shell command changes voids the pass, whatever its text says; reads
   let turn = 0
   const pass = async () => {
     await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
     await $.tool.call(JUDGE_SPAWN)
     await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
-    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
     expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   }
   const prRefusal = async () => (await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny
@@ -1217,9 +1350,9 @@ test("a repository outside the session worktrees that only takes others' commits
   let turn = 0
   const pass = async () => {
     await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: `r${++turn}`, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
     await $.tool.call(JUDGE_SPAWN)
     await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: `j${turn}`, agentId: 'a-judge', reason: 'answer' })
-    await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
     expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   }
   const prRefusal = async () => (await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny
@@ -1263,9 +1396,9 @@ test('a write in the background counts before the next call is decided, gh pr cr
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.tool.call({ tool: 'Edit', file_path: `${WT}/m/a.py`, old_string: 'a', new_string: 'b' })
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   gitWrite(`${WT}/m/late.py`)
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
@@ -1282,9 +1415,9 @@ test("a command left in the background makes the session worktrees it names and 
   await $.command.run({ command: 'pipeline-gate', args: 'open status teams is down', ...TYPED })
   await $.command.run({ command: 'pipeline-gate', args: 'open grill agreed in chat', ...TYPED })
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r1', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   await $.tool.call(JUDGE_SPAWN)
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j1', agentId: 'a-judge', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   // one that runs from the project, entering nothing or only it, leaves the project's repository another's
   for (const command of ['bash .claude/skills/worktree-env/scripts/wt-test.sh x --test-enable', 'cd /p && bash wt-test.sh x --test-enable']) {
@@ -1297,9 +1430,9 @@ test("a command left in the background makes the session worktrees it names and 
   expect((await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })).deny).toContain('QC gate passes')
   // a session worktree it names
   await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'r2', agentId: 'a-review', reason: 'answer' })
+  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   await $.tool.call({ ...JUDGE_SPAWN, description: 'a-judge-2' })
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'j2', agentId: 'a-judge-2', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'bash run-tests.sh db /m:TestX' })
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'QC' })).result)).toContain('PR allowed: yes')
   await $.tool.call({ tool: 'Bash', command: `ruff format ${WT}/m`, run_in_background: true })
   gitWrite(`${WT}/m/fmt.py`)
@@ -2034,7 +2167,9 @@ test("a judge's blocking verdict holds the pass until a clean judge after the la
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
   expect(await gates()).toContain('fix rounds: 1 of 3')
   await finished('a-dev', 'fixed')
-  // a judge's fail alone, with no review after the fix, starts the next round out of the same three
+  // the fix reviewed and tested, the judge's fail after it starts the next round out of the same three
+  await finished('a-review', 'review done')
+  await $.tool.call(tests)
   await finished('a-judge-2', failing)
   expect((await $.tool.call(DEV)).deny).toBeUndefined()
   expect(await gates()).toContain('fix rounds: 2 of 3')
@@ -2165,15 +2300,19 @@ test('judges that finish out of order, a refused judge spawn, and a blocking gat
   // judge A spawned, then a code change, then judge B; B blocks first, A finishes clean: no verdict for the change
   await $.tool.call({ ...JUDGE_SPAWN, run_in_background: true })
   await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'a', new_string: 'b' })
+  const reviewed = async (turnId: string) => {
+    await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId, agentId: 'a-review', reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
+  }
+  await reviewed('tr')
   await $.tool.call({ ...JUDGE_SPAWN, description: 'a-judge-2', run_in_background: true })
-  await $.turn.complete({ answer: 'review done', durationMs: 1, isAborted: false, turnId: 'tr', agentId: 'a-review', reason: 'answer' })
-  await $.tool.call({ tool: 'Bash', command: 'odoo -c x -u m --test-enable --test-tags /m --stop-after-init' })
   await $.turn.complete({ answer: failing, durationMs: 1, isAborted: false, turnId: 'tb', agentId: 'a-judge-2', reason: 'answer' })
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'ta', agentId: 'a-judge', reason: 'answer' })
   expect(await gates()).toContain('judge no')
   expect(String((await $.tool.call({ tool: 'mcp__pipeline-gates__qc_verdict', verdict: 'pass', summary: 'x' })).result)).toContain('the pass is refused')
   // a judge spawn that fails to start, or that the engine refuses, joins no agent
   await $.tool.call({ tool: 'Edit', file_path: `${WT}/models/a.py`, old_string: 'b', new_string: 'c' })
+  await reviewed('tr2')
   expect((await $.tool.call({ ...JUDGE_SPAWN, description: 'fails to start' })).deny).toBeUndefined()
   expect((await $.tool.call({ ...JUDGE_SPAWN, description: 'denied' })).deny).toContain('refused by the engine')
   await $.turn.complete({ answer: JUDGE_CLEAN, durationMs: 1, isAborted: false, turnId: 'tg', agentId: 'a-ghost', reason: 'answer' })

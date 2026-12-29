@@ -136,6 +136,15 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/skills/style/scripts/ste-lint.py --hook"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ste-lint-bash.sh"
+          }
+        ]
       }{% if use_entire %},
       {
         "matcher": "Agent",

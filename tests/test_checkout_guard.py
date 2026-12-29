@@ -4,10 +4,10 @@
 Run from the repo root: python3 tests/test_checkout_guard.py
 
 A flake app runs from a store copy and takes its checkout from the directory it is run in, so
-`nix run <kaertech checkout>#setup-ssh-access` run from the ariel checkout wrote Kaertech's ssh
-hosts and a key pair into ariel (2026-12-03). kb-setup, the setup-dev chain and the other apps that
-write into that directory trusted it the same way: `nix run <kaertech checkout>#kb-setup` run from
-the ariel checkout registered the kaertech kb scope at ariel's path. Each of them now refuses,
+`nix run <acme checkout>#setup-ssh-access` run from the shop checkout wrote Acme's ssh
+hosts and a key pair into shop (2026-12-03). kb-setup, the setup-dev chain and the other apps that
+write into that directory trusted it the same way: `nix run <acme checkout>#kb-setup` run from
+the shop checkout registered the acme kb scope at shop's path. Each of them now refuses,
 before it writes or calls anything, unless the directory's .copier-answers.yml names its own
 project. Each case renders the scripts with an answer set that turns every one of them on and runs
 them with every command they call stubbed, in a scratch HOME. CI runs this file once per push (the
@@ -24,7 +24,7 @@ import tempfile
 import jinja2
 
 SCRIPTS = pathlib.Path("template/nix/scripts")
-OURS, THEIRS = "kaertech-odoo-16", "ariel-odoo-20"
+OURS, THEIRS = "acme-odoo-16", "shop-odoo-20"
 ANSWERS = dict(
     project_name=OURS, kb_scope=OURS, odoo_version="16.0", odoo_major="16", python_version="3.10", postgres_port="16432",
     db_user="odoo", db_password="odoo", db_name="develop", odoo_http_port="1669", odoo_gevent_port="1672",
@@ -145,7 +145,7 @@ def another_projects_checkout_is_left_alone():
     # directory. Nothing in it or in HOME may change, and no command may be called.
     with tempfile.TemporaryDirectory() as tmp:
         s = Scratch(tmp)
-        theirs = s.checkout("ariel", THEIRS)
+        theirs = s.checkout("theirs", THEIRS)
         before = tree(theirs, s.home)
         for app in GUARDED:
             proc = s.run(app, theirs)
@@ -191,7 +191,7 @@ def kb_setup_registers_the_scope_only_at_its_own_checkouts_root():
     # root of another project's checkout instead of registering its own scope there.
     with tempfile.TemporaryDirectory() as tmp:
         s = Scratch(tmp)
-        ours, theirs = s.checkout("ours", OURS), s.checkout("ariel", THEIRS)
+        ours, theirs = s.checkout("ours", OURS), s.checkout("theirs", THEIRS)
         for root in (ours, theirs):
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             (root / "src").mkdir()

@@ -58,11 +58,13 @@ import {
   isOpen,
   isPrCreate,
   isTestRun,
+  judgeOrderRefusal,
   judgePromptFields,
   judgePromptProblem,
   judgePromptRefusal,
   judgeToolProblem,
   judgeToolRefusal,
+  judgeWaitsFor,
   markJudgeSpawn,
   mayAskGrill,
   mayReachHoldout,
@@ -71,6 +73,7 @@ import {
   newRun,
   openGate,
   phaseFileLine,
+  prCreateDir,
   prRefusal,
   prUrlIn,
   qcEvidence,
@@ -189,6 +192,32 @@ async function takesNoRunCode($: EngineInterface, top: string, from: string, to:
     timeoutMs: 10_000,
   })
   return files.exitCode === 0 && !localCommitsCarryCode(top, merges.stdout, files.stdout)
+}
+
+// Whether a merge commit is the one git makes of its two parents by itself, with nothing edited in it.
+async function isAutomaticMerge($: EngineInterface, top: string, sha: string): Promise<boolean> {
+  const made = await $.process.run([...GIT, top, 'merge-tree', '--write-tree', `${sha}^1`, `${sha}^2`], { timeoutMs: 30_000 })
+  const kept = await $.process.run([...GIT, top, 'rev-parse', `${sha}^{tree}`], { timeoutMs: 5000 })
+  return made.exitCode === 0 && kept.exitCode === 0 && made.stdout.trim() === kept.stdout.trim()
+}
+
+// Once the run's pull request is open on a pass that stands, a session worktree may follow the mainline
+// with no code of the run in it. Whether going from `from` to `to` did that: `to` is on the mainline (the
+// merged work brought down), or, in a worktree no pull request of the run was created in, every commit it
+// took is one a remote has, or git's own merge of such commits (the mainline merged in to try the two
+// together). In the pull request's own worktree a merge changes what the pull request carries, and counts.
+async function followsMainline($: EngineInterface, top: string, from: string, to: string, isPrTop: boolean): Promise<boolean> {
+  const landed = await $.process.run([...GIT, top, 'merge-base', '--is-ancestor', to, `refs/remotes/origin/${ODOO_VERSION}`], { timeoutMs: 10_000 })
+  if (landed.exitCode === 0) return true
+  if (isPrTop) return false
+  const range = [to, '--not', from, '--remotes']
+  const merges = await $.process.run([...GIT, top, 'rev-list', '--merges', ...range], { timeoutMs: 10_000 })
+  const files = await $.process.run([...GIT, top, 'log', '--no-merges', '--format=', '--name-only', '-z', ...range], { timeoutMs: 10_000 })
+  if (merges.exitCode !== 0 || files.exitCode !== 0 || localCommitsCarryCode(top, '', files.stdout)) return false
+  for (const sha of merges.stdout.split('\n').filter(line => line !== '')) {
+    if (!(await isAutomaticMerge($, top, sha))) return false
+  }
+  return true
 }
 
 async function codeStatesOf($: EngineInterface, bases: Record<string, string>): Promise<Record<string, string>> {
@@ -732,6 +761,11 @@ export const register: Register = on => {
       const prompt = typeof input.prompt === 'string' ? input.prompt : ''
       const problem = judgePromptProblem(prompt, current) || (await judgeEnvProblem($, prompt))
       if (problem !== '') return refuse('a judge spawn off the template', judgePromptRefusal(problem))
+      if (isActive(current)) {
+        const atWork = (await $.agent.list()).filter(agent => agent.status === 'running' || agent.status === 'pending')
+        const waitsFor = judgeWaitsFor(current, atWork.map(agent => agent.type))
+        if (waitsFor !== '') return refuse('a judge spawn ahead of the review or the tests', judgeOrderRefusal(waitsFor))
+      }
       await change($, r => {
         const [marked, seq] = markJudgeSpawn(r)
         judgeSpawn = seq
@@ -760,7 +794,8 @@ export const register: Register = on => {
     // and the ones a command that writes names, before and after it runs.
     let bases: Record<string, string> = {}
     let before: Record<string, string> = {}
-    // a repository outside the session worktrees: its HEAD and its code against that HEAD, before the command
+    // a repository outside the session worktrees, and with the pull request open on a pass that stands a
+    // session worktree too: its HEAD and its code against that HEAD, before the command
     const beforeHeads: Record<string, string> = {}
     const beforeOwn: Record<string, string> = {}
     if (shell !== '' && isActive(current)) {
@@ -796,8 +831,9 @@ export const register: Register = on => {
           }
         }
       }
+      const isLanding = isActive(current) && current.pr !== undefined && qcHolds(current)
       for (const top of Object.keys(before)) {
-        if (isWorktreeCode(`${top}/`)) continue
+        if (isWorktreeCode(`${top}/`) && !isLanding) continue
         const head = await headOf($, top)
         const own = head === null ? null : head === bases[top] ? (before[top] ?? null) : await codeStateOf($, top, head)
         if (head === null || own === null) continue
@@ -868,13 +904,17 @@ export const register: Register = on => {
       // A repository outside the session worktrees (the scripts repository, the base checkout) whose HEAD
       // took only commits that carry no code of the run, its own uncommitted code unchanged, is no code
       // change: a pull, prod-run-odoo-script.sh's rebase of a run record onto the remote, the base checkout
-      // brought up to the merged PR. Its base moves to that HEAD. A session worktree counts every move.
+      // brought up to the merged PR. Its base moves to that HEAD. A session worktree counts every move, but
+      // for one that follows the mainline once the pull request is open on a pass (followsMainline).
       const rebased: Record<string, string> = {}
       for (const top of movedTops) {
         const from = beforeHeads[top]
         if (from === undefined) continue
         const to = await headOf($, top)
-        if (to === null || to === from || !(await takesNoRunCode($, top, from, to))) continue
+        if (to === null || to === from) continue
+        const prTops = current?.prTops ?? ['*']
+        const isPrTop = prTops.includes('*') || prTops.includes(top)
+        if (!(await (isWorktreeCode(`${top}/`) ? followsMainline($, top, from, to, isPrTop) : takesNoRunCode($, top, from, to)))) continue
         const own = await codeStateOf($, top, to)
         if (own === null || own !== beforeOwn[top]) continue
         rebased[top] = to
@@ -939,7 +979,11 @@ export const register: Register = on => {
     }
     if (isPr) {
       const url = prUrlIn(await bashOutput($, ran.result, ran.text))
-      if (url !== '') await change($, r => ({ ...r, pr: url }))
+      if (url !== '') {
+        const top = await codeRepoOf($, prCreateDir(command, start))
+        const created = top !== null && isWorktreeCode(`${top}/`) ? top : '*'
+        await change($, r => ({ ...r, pr: url, prTops: [...new Set([...(r.prTops ?? (r.pr === undefined ? [] : ['*'])), created])] }))
+      }
     }
     if (tool.endsWith('__teams_send_chat_message')) {
       const chat = typeof input.chatId === 'string' ? input.chatId : 'a chat'
