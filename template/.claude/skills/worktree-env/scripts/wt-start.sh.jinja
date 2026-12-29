@@ -170,7 +170,7 @@ HOST="$(session_host "$DB")"
 # the branch deleted there. Commits only origin has are named, never merged in: the branch may be
 # someone's work in progress.
 add_worktree() {
-    local repo="$1" path="$2" base="$3" on_origin="" rc=0 behind
+    local repo="$1" path="$2" base="$3" on_origin="" rc=0 behind trees
     local origin_ref="refs/remotes/origin/$SLUG"
     git -C "$repo" ls-remote -q --exit-code origin "refs/heads/$SLUG" >/dev/null || rc=$?
     case "$rc" in
@@ -178,7 +178,10 @@ add_worktree() {
         2) ;;                                                                # no such branch
         *) echo "ERROR: cannot ask origin of $(basename "$repo") for branch $SLUG" >&2; exit 1 ;;
     esac
-    if git -C "$repo" worktree list --porcelain | grep -qx "worktree $path"; then
+    # read whole first: a grep -q that stops at its match would kill git under pipefail, and the
+    # worktree that is there would read as missing
+    trees="$(git -C "$repo" worktree list --porcelain)"
+    if grep -Fqx "worktree $path" <<< "$trees"; then
         :                                                                   # reuse
     elif git -C "$repo" show-ref --verify -q "refs/heads/$SLUG"; then
         git -C "$repo" worktree add -q "$path" "$SLUG"                      # branch exists

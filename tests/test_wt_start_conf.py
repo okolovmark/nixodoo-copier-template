@@ -2000,6 +2000,29 @@ def an_env_repo_worktree_is_kept_and_reported_by_every_later_run():
 
 
 @case
+def a_worktree_at_the_top_of_a_long_list_is_found_there():
+    """git lists the worktrees by path; past a pipe's buffer it is still writing when the env's own
+    line, near the top, has matched."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, _origin, _seed = env_repo_project(pathlib.Path(tmp))
+        tree = root / ".worktrees/_envrepo/x"
+        rc, out, _conf = run_wt_start(root, argv=("x", "--env-repo"))
+        assert rc == 0 and tree.is_dir(), out
+        ask = lambda *args: subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+        head = ask("rev-parse", "HEAD")
+        for n in range(2000):
+            admin = root / f".git/worktrees/other{n}"
+            admin.mkdir()
+            (admin / "gitdir").write_text(f"/zz/{'long-' * 20}{n}/.git\n")
+            (admin / "commondir").write_text("../..\n")
+            (admin / "HEAD").write_text(head)
+        listed = ask("worktree", "list", "--porcelain")
+        assert len(listed) > 200_000 and listed.index(f"worktree {tree}\n") < 1000, listed[:500]
+        rc, out, _conf = run_wt_start(root, argv=("x", "--env-repo"))
+        assert rc == 0 and f"ENVREPO: {tree}" in out.splitlines(), out
+
+
+@case
 def an_env_repo_branch_that_exists_is_checked_out_with_its_commits():
     with tempfile.TemporaryDirectory() as tmp:
         root, _origin, _seed = env_repo_project(pathlib.Path(tmp))

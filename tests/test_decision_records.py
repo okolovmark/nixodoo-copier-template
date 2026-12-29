@@ -92,7 +92,8 @@ print("kb-setup: a kb scope shared with the project this one replaces")
 SHARED_STUB = """#!/usr/bin/env bash
 echo "$*" >> "$KB_LOG"
 case "$*" in
-  "scope add --help") echo "Usage: kb scope add [OPTIONS] NAME [PATH]"; [ -n "$KB_OLD" ] || echo "  --primary  Make PATH primary" ;;
+  "scope add --help") echo "Usage: kb scope add [OPTIONS] NAME [PATH]"; [ -n "$KB_OLD" ] || echo "  --primary  Make PATH primary"
+    [ -z "$KB_LONG_HELP" ] || printf '  --option%s  An option after it\n' $(seq 9000) ;;
   "scope which "*) if [ -n "$KB_WHICH" ]; then echo "$KB_WHICH"; else exit 3; fi ;;
 esac
 exit 0
@@ -129,6 +130,9 @@ with tempfile.TemporaryDirectory() as tmp:
               (proc.stderr, calls))
         check(f"shared, checkout {'new' if not which else 'there already'}: its glossary, then status",
               "scope glossary acme-odoo-16" in calls and calls[-1] == "status", calls)
+    proc, calls = setup(KB_LONG_HELP="1")
+    check("shared, --primary at the top of a help longer than a pipe's buffer: found", proc.returncode == 0,
+          proc.stderr)
     proc, calls = setup(KB_OLD="1")
     check("shared, kb without several directories: stops before any scope add, naming --upgrade",
           proc.returncode == 1 and "nix run .#kb-setup -- --upgrade" in proc.stderr
