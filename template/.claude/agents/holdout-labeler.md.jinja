@@ -36,7 +36,9 @@ Over the {{ odoo_channel }}{% if odoo_mcp_server %} ({{ odoo_mcp_first_call }}){
 
 Then what decides the case: decision records (`kb search --kind adr <words>`, `kb show <KEY>`),
 the code (find-code, `grep`, `git log`; your shell only reads), and later tasks that repaired the same
-thing, which are good evidence of a defect.
+thing, which are good evidence of a defect. No decision found counts only once `kb adr check` passes:
+with a `decision records unavailable` line or a failing check, label nothing that a decision could
+turn, and add `; decision records unavailable` to your last line.
 
 ## Judge
 
