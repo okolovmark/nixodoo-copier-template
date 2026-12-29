@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 SCRIPT = Path("template/.claude/skills/style/scripts/ste-lint.py").resolve()
+BASH_HOOK = Path("template/.claude/hooks/ste-lint-bash.sh").resolve()
 REAL_VALE = os.environ.get("STE_LINT_VALE", "")
 failures = []
 
@@ -80,6 +81,19 @@ The list opens first. The form opens next.
 {LONG}
 The button saves it.
 """
+
+
+# what each list item holds, by the words it starts with
+for label, suffix, text, want in [
+    ("rst items, one wrapped", ".rst", "* One\n  more\n* Two\n\nNo item\n", ["One more", "Two"]),
+    ("a nested rst item is in both", ".rst", "* One\n\n  * Inner\n\n* Two\n", ["Inner", "One * Inner", "Two"]),
+    ("a wrapped rst line that starts with a dash", ".rst", "A product on it\n- a kit too - counts.\n", []),
+    ("numbered items", ".rst", "1. One\n#. Two\n", ["One", "Two"]),
+    ("a Markdown item goes on unindented", ".md", "- One\nmore\n\nNo item\n", ["One more"]),
+    ("nested HTML items", ".html", "<ul><li>One<ul><li>Inner</li></ul></li></ul><p>No</p>", ["Inner", "One<ul><li>Inner</li></ul>"]),
+]:
+    got = sorted(" ".join(text[a:b].split()) for a, b in ste_lint.item_spans(text, suffix))
+    check(f"item_spans: {label}", got == sorted(want), f"got {got}")
 
 
 def long_alert(line, count=37, match="The"):
@@ -163,6 +177,28 @@ with tempfile.TemporaryDirectory() as tmp:
     lint_after("not found by its count: Vale's own line decides", PARAGRAPH.replace("opens next", "opens after it"), 4, 4, 99)
     git(repo, "checkout", "-q", "--", ".")
 
+    # Vale never counts a sentence of a list item: the script does, beside the alerts it gives
+    items = f"""Title
+=====
+
+* The first item is short. So is this. And this one is short too, and it stays below the limit of the rule.
+* **Orders.** {LONG.replace(chr(10), chr(10) + "  ")}
+"""
+    text.write_text(items)
+    r = run(["--all", str(text)], {**env, "STUB_ALERTS": "{}"})
+    check("list items: the long sentence of an item, on its line, and no item for its length",
+          "DESCRIPTION.rst:5:15 warning STELite.SentenceLength: 37 words" in r.stdout and "1 alert(s)" in r.stdout, r.stdout + r.stderr)
+    text.write_text(items + f"\n{LONG}\n")
+    r = run(["--all", str(text)], {**env, "STUB_ALERTS": json.dumps({"DESCRIPTION.rst": [long_alert(5)]})})
+    check("list items: Vale's alert of a paragraph's sentence is not taken for the same words in an item",
+          ":5:15 " in r.stdout and ":8:1 " in r.stdout and "2 alert(s)" in r.stdout, r.stdout + r.stderr)
+    text.write_text(items)
+    git(repo, "commit", "-qam", "items")
+    text.write_text(items.replace("item is short", "item is brief"))
+    r = run([str(text)], {**env, "STUB_ALERTS": "{}"})
+    check("list items: an untouched one beside a change", r.returncode == 0 and "1 more on lines" in r.stdout, r.stdout + r.stderr)
+    git(repo, "checkout", "-q", "--", ".")
+
     # the hook: the lines just written, as context for the agent
     lines[6] = "line 7 changed"
     doc.write_text("\n".join(lines) + "\n")
@@ -179,6 +215,29 @@ with tempfile.TemporaryDirectory() as tmp:
     code = {**event, "tool_input": {"file_path": str(repo / "mod" / "models" / "x.py")}}
     r = run(["--hook"], env, json.dumps(code))
     check("hook: quiet on a code file", r.returncode == 0 and r.stdout == "", r.stdout)
+
+    # the hook on a Bash command: the docs it names and wrote, from whatever folder it names them in
+    def bash_context(command, cwd=repo, **event_fields):
+        payload = {"tool_name": "Bash", "session_id": "s1", "cwd": str(cwd), "tool_input": {"command": command}, "duration_ms": 1000}
+        got = subprocess.run(["bash", str(BASH_HOOK)], capture_output=True, text=True, env=env, input=json.dumps({**payload, **event_fields}))
+        return got.stdout if got.returncode == 0 else f"exit {got.returncode}: {got.stderr}"
+
+    for label, command, cwd in [
+        ("an absolute path in a script", f"python3 - <<'E'\nimport pathlib\nf = pathlib.Path('{doc}')\nE", tmp),
+        ("a relative path after cd", f"cd {repo}/mod && sed -i s/a/b/ readme/USAGE.rst", tmp),
+        ("a path below a folder in a variable", f"R={repo}; W=$R/mod; sed -i s/a/b/ $W/readme/USAGE.rst", tmp),
+        ("a path joined to a folder in a script", f"python3 - <<'E'\nw = Path(\"{repo}\")\nf = w / \"mod/readme/USAGE.rst\"\nE", tmp),
+        ("a path from where the shell stands", "cat > mod/readme/USAGE.rst <<'E'\nx\nE", repo),
+    ]:
+        out = bash_context(command, cwd)
+        check(f"hook on Bash: {label}", ":7:" in out and "additionalContext" in out, out)
+    check("hook on Bash: quiet without a doc in the command", bash_context("ls mod") == "", bash_context("ls mod"))
+    os.utime(doc, (os.stat(doc).st_atime, os.stat(doc).st_mtime - 60))
+    read = bash_context(f"cat {doc}")
+    check("hook on Bash: quiet on a doc the command only read", read == "", read)
+    slow = bash_context(f"sed -i s/a/b/ {doc} && sleep 90", duration_ms=90_000)
+    check("hook on Bash: a doc written early in a long command", ":7:" in slow, slow)
+    os.utime(doc)
 
     # the hook never builds Vale: it says so once per session, then stays quiet
     unbuilt = {k: v for k, v in env.items() if k != "STE_LINT_VALE"}

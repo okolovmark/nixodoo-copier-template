@@ -49,8 +49,9 @@ python3 "${{ project_dir_var }}/.claude/skills/style/scripts/ste-lint.py" [--bas
   not track whole. A change that touches old text rewrites it to these rules; a long sentence
   whose own words did not change stays, even where it shares a line with the change.
 - Fix every warning. Judge each suggestion (`--min suggestion`) on its own.
-- After an Edit or Write of a readme fragment or a release note, a PostToolUse hook runs it
-  on the lines written and returns the alerts.
+- After an Edit or Write of a readme fragment or a release note, or a Bash command that names
+  one and wrote it, a PostToolUse hook runs it on the lines written and returns the alerts.
+- The sentences of a list item count as those of a paragraph do.
 - Vale comes from the template's `vale` package, built on the first run (`--setup` builds it
   now). Exit 3: Vale cannot run, and the message says why.
 - The glossary is not linted: its `_Avoid_` entries depend on context.

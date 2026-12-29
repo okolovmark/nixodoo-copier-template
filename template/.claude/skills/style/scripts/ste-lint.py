@@ -2,7 +2,7 @@
 """Vale with the STE-lite style (references/ste-lite.md), on the lines a change touched.
 
     python3 ste-lint.py [--base REF | --all] [--min warning|suggestion] FILE...
-    python3 ste-lint.py --hook          (PostToolUse: the tool call's JSON on stdin)
+    python3 ste-lint.py --hook          (PostToolUse of Edit, Write and Bash: the call's JSON on stdin)
     python3 ste-lint.py --setup         (build Vale now)
 
 Lines checked: by default those the working tree changed against HEAD; with --base REF, those
@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +47,12 @@ UNCOUNTED = {
     ".html": r"<(code|tt|pre)\b.*?</\1\s*>",
 }
 MARKUP = r"<[^<>]*>|&#?\w+;|[`*]"
+# Vale reads the words of a list item as one block, never its sentences: this script counts those, by
+# the limit and in the words of the same rule. An item starts at its marker and ends before the first
+# line indented no further; in HTML it is what <li> holds.
+SENTENCE_RULE = CONFIG.parent / "styles" / "STELite" / "SentenceLength.yml"
+ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)]|#\.)[ \t]+(?=\S)")
+SENTENCE_STOP = re.compile(r"[.!?][\"')\]]*(?=\s|$)|\n[ \t]*\n")
 BLOCK_TAG = re.compile(r"</?(?:p|li|ul|ol|div|h\d|t[dhr]|table|section|br|dt|dd|blockquote)\b", re.I)
 SENTENCE_END = re.compile(r"[.!?]|\n\s*\n")
 
@@ -155,6 +162,63 @@ def sentence_at(alert, plain, words, places, taken):
     return min(found)[2:]
 
 
+def item_spans(text, suffix):
+    """(start, end) of what each list item holds; a nested item is in its parent's span and in one of its own."""
+    if suffix == ".html":
+        opened, spans = [], []
+        for tag in re.finditer(r"<(/?)li\b[^>]*>", text, re.I):
+            if not tag.group(1):
+                opened.append(tag.end())
+            elif opened:
+                spans.append((opened.pop(), tag.start()))
+        return spans
+    opened, spans, at, after_blank = [], [], 0, True
+    for line in text.splitlines(keepends=True):
+        if line.strip():
+            indent = len(line) - len(line.lstrip())
+            mark = ITEM.match(line)
+            # in rst a line inside a paragraph that starts with a dash is no item
+            if mark and suffix == ".rst" and not after_blank and indent not in [i for i, _ in opened]:
+                mark = None
+            # in Markdown an item's paragraph may go on unindented
+            if mark or after_blank or suffix != ".md":
+                while opened and opened[-1][0] >= indent:
+                    spans.append((opened.pop()[1], at))
+            if mark:
+                opened.append((indent, at + mark.end()))
+        after_blank = not line.strip()
+        at += len(line)
+    return spans + [(start, at) for _, start in opened]
+
+
+def item_alerts(text, plain, suffix):
+    """The long sentences of the list items, as Vale's rule would report them."""
+    rule = SENTENCE_RULE.read_text()
+    most = int(re.search(r"^max:\s*(\d+)", rule, re.M).group(1))
+    message = re.search(r'^message:\s*"(.*)"', rule, re.M).group(1)
+    spans, found = item_spans(text, suffix), {}
+    # a nested item starts a sentence of its own; in HTML its tag is a stop already
+    starts = [] if suffix == ".html" else [text.rfind("\n", 0, start) + 1 for start, _ in spans]
+    for start, end in spans:
+        stops = {stop.end() for stop in SENTENCE_STOP.finditer(plain, start, end)}
+        cuts = sorted({start, end, *stops, *(at for at in starts if start < at < end)})
+        for a, b in zip(cuts, cuts[1:]):
+            words = list(WORD.finditer(plain, a, b))
+            if len(words) > most:
+                first = words[0]
+                column = first.start() - text.rfind("\n", 0, first.start())
+                found[first.start()] = {
+                    "Check": SENTENCE_CHECK,
+                    "Severity": "warning",
+                    "Match": first.group(),
+                    "Line": text.count("\n", 0, first.start()) + 1,
+                    "Span": [column, column + len(first.group()) - 1],
+                    "Message": message.replace("%s", str(len(words))),
+                    "Sentence": (first.start(), b),
+                }
+    return [found[at] for at in sorted(found)]
+
+
 def flat(text):
     return " ".join(text.split())
 
@@ -184,13 +248,17 @@ def lint(files, base=None, every=False, minimum="warning", build=True):
         change = None if every else change_of(path, base)
         text = path.read_text(errors="replace")
         plain = counted(text, path.suffix)
-        words, places, taken = list(WORD.finditer(plain)), {}, set()
+        listed = item_alerts(text, plain, path.suffix) if LEVELS[minimum] <= LEVELS["warning"] else []
+        # Vale's own alerts are of no list item
+        words, places, taken = list(WORD.finditer(plain)), {}, {alert["Sentence"][0] for alert in listed}
         for i, word in enumerate(words):
             places.setdefault(word.group(), []).append(i)
         lines, before = change or (set(), "")
         before = flat(before)
-        for alert in alerts:
-            sentence = sentence_at(alert, plain, words, places, taken) if alert.get("Check") == SENTENCE_CHECK else None
+        for alert in [*alerts, *listed]:
+            sentence = alert.get("Sentence")
+            if sentence is None and alert.get("Check") == SENTENCE_CHECK:
+                sentence = sentence_at(alert, plain, words, places, taken)
             if sentence:
                 start, end = sentence
                 column = start - (plain.rfind("\n", 0, start) + 1) + 1
@@ -208,6 +276,7 @@ def lint(files, base=None, every=False, minimum="warning", build=True):
                 keep.append((path, alert))
             else:
                 other += 1
+    keep.sort(key=lambda each: (paths.index(each[0]), each[1].get("Line", 0)))
     return keep, other
 
 
@@ -221,13 +290,41 @@ def render(alerts, other):
     return out
 
 
+def written_docs(event):
+    """The readme fragments and release notes a Bash command names and wrote: those that changed while
+    it ran. A name counts from every folder the command stands in, enters or names."""
+    command = (event.get("tool_input") or {}).get("command") or ""
+    values = {}
+    for name, value in re.findall(r"""(?:^|[\s;&|(])([A-Za-z_]\w*)=["']?([^\s"';&|]+)""", command):
+        values[name] = re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m.group(1), m.group()), value)
+    command = re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m.group(1), m.group()), command)
+    cwd = Path(event.get("cwd") or os.getcwd())
+    folders, here = [cwd], cwd
+    for folder in re.findall(r"""\bcd\s+["']?([^\s"';&|]+)""", command):
+        here = here / Path(folder).expanduser()
+        folders.append(here)
+    folders += [Path(name) for name in re.findall(r"""(?<![\w.$~/])/[^\s"'`;&|()<>:,=]+""", command)]
+    since = time.time() - (event.get("duration_ms") or 120_000) / 1000 - 5
+    docs = []
+    for name in re.findall(r"""[^\s"'`;&|()<>=,]+\.(?:rst|md|html)\b""", command):
+        for folder in folders:
+            path = Path(os.path.normpath(folder / Path(name).expanduser()))
+            if path not in docs and DOC_FILE.search(str(path)) and path.is_file() and path.stat().st_mtime >= since:
+                docs.append(path)
+    return docs
+
+
 def hook():
     event = json.load(sys.stdin)
-    path = (event.get("tool_input") or {}).get("file_path") or ""
-    if not DOC_FILE.search(path) or not Path(path).is_file():
+    if event.get("tool_name") == "Bash":
+        docs = written_docs(event)
+    else:
+        path = (event.get("tool_input") or {}).get("file_path") or ""
+        docs = [Path(path)] if DOC_FILE.search(path) and Path(path).is_file() else []
+    if not docs:
         return 0
     try:
-        alerts, _ = lint([path], build=False)
+        alerts, _ = lint(docs, build=False)
     except Unavailable as error:
         marker = Path("/tmp") / f".ste-lint-unavailable-{re.sub(r'[^A-Za-z0-9-]', '', str(event.get('session_id')))}"
         if marker.exists():
