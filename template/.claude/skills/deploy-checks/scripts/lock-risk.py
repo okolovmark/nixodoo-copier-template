@@ -4,7 +4,7 @@
 A live service holds locks on the tables it reads; a statement that needs an
 AccessExclusiveLock waits behind them and ends in a lock timeout or a deadlock,
 and the update fails half-way. The deploy runs such an update with the service
-stopped (deploy skill, Step 2b). This lists what calls for that:
+stopped. This lists what calls for that:
 
   DDL             a line a range adds to a migration (migrations/ or upgrades/),
                   a hook (hooks.py, hooks/, the module's __init__.py) that runs

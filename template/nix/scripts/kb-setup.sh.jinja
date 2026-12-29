@@ -68,7 +68,9 @@ echo "kb: $(readlink -f "$KB")"
 {% if kb_scope != project_name %}
 # One more directory of a scope that exists, or a new scope: kb 1.1.0 and later. An older kb
 # refuses a second directory, and cannot read a config that holds one.
-if ! "$KB" scope add --help 2>/dev/null | grep -q -- '--primary'; then
+# read whole first: a grep -q that stops early would kill the pipe under pipefail
+ADD_HELP="$("$KB" scope add --help 2>/dev/null || true)"
+if ! grep -q -- '--primary' <<< "$ADD_HELP"; then
     echo "kb-setup: this kb cannot add a directory to the scope $SCOPE, which this project shares: nix run .#kb-setup -- --upgrade" >&2
     exit 1
 fi

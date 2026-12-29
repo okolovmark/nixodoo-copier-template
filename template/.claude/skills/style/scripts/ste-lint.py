@@ -7,8 +7,10 @@
 
 Lines checked: by default those the working tree changed against HEAD; with --base REF, those
 changed since the merge base of REF and HEAD, committed or not; with --all, every line. A file git
-does not track is checked whole. Exit 1 when an alert at or above --min (default warning) is on a
-checked line, 0 when none is, 3 when Vale cannot run.
+does not track is checked whole. A long sentence counts as changed when its text is not in the
+version compared with: one that only shares a line with a change keeps its words. Exit 1 when an
+alert at or above --min (default warning) is on a checked line, 0 when none is, 3 when Vale
+cannot run.
 
 Vale is the template's `vale` package (Vale with docutils' rst2html on its PATH), built the first
 time from the template version the project is on and kept at ~/.local/state/ste-lint/vale.
@@ -32,6 +34,20 @@ LEVELS = {"suggestion": 0, "warning": 1, "error": 2}
 # what the hook checks: readme fragments and release notes
 DOC_FILE = re.compile(r"/readme/[^/]+\.(?:rst|md)$|_release_notes/notes/[^/]+\.html$")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
+# Vale names a long sentence by its first word alone and looks that word up in the source: past
+# inline markup it takes another sentence's. The rule's message starts with the count of words,
+# which with the first word tells the sentence (sentence_at).
+SENTENCE_CHECK = "STELite.SentenceLength"
+WORD = re.compile(r"\w+")
+# what Vale counts no word of, per format, then the marks around words in any of them
+UNCOUNTED = {
+    ".rst": r"``.+?``|:\w+:(?=`)",
+    ".md": r"`[^`]+`|\]\([^)\s]*\)",
+    ".html": r"<(code|tt|pre)\b.*?</\1\s*>",
+}
+MARKUP = r"<[^<>]*>|&#?\w+;|[`*]"
+BLOCK_TAG = re.compile(r"</?(?:p|li|ul|ol|div|h\d|t[dhr]|table|section|br|dt|dd|blockquote)\b", re.I)
+SENTENCE_END = re.compile(r"[.!?]|\n\s*\n")
 
 
 class Unavailable(Exception):
@@ -70,8 +86,8 @@ def git(folder, *args):
     return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True)
 
 
-def changed_lines(path, base):
-    """The lines of `path` to check: a set, or None for the whole file."""
+def change_of(path, base):
+    """What to check of `path`: (the lines changed, the text before the change), or None for the whole file."""
     folder = path.parent
     if git(folder, "ls-files", "--error-unmatch", "--", path.name).returncode != 0:
         return None
@@ -85,7 +101,7 @@ def changed_lines(path, base):
     diff = git(folder, "diff", "-U0", "--no-ext-diff", since, "--", path.name)
     if diff.returncode != 0:
         raise Unavailable(diff.stderr.strip() or f"git diff failed in {folder}")
-    return lines_of(diff.stdout)
+    return lines_of(diff.stdout), git(folder, "show", f"{since}:./{path.name}").stdout
 
 
 def lines_of(diff):
@@ -95,6 +111,52 @@ def lines_of(diff):
         start, count = int(match.group(1)), int(match.group(2) or 1)
         lines.update(range(start, start + count))
     return lines
+
+
+def counted(text, suffix):
+    """`text` with what Vale counts no word of blanked, every other character where it was."""
+
+    def blank(match):
+        spaces = re.sub(r"[^\n]", " ", match.group())
+        return "." + spaces[1:] if BLOCK_TAG.match(match.group()) else spaces
+
+    uncounted = UNCOUNTED.get(suffix)
+    if uncounted:
+        text = re.sub(uncounted, blank, text, flags=re.S | re.I)
+    return re.sub(MARKUP, blank, text)
+
+
+def sentence_at(alert, plain, words, places, taken):
+    """(start, end) of a long-sentence alert's sentence in the source, or None: the one of as many
+    words that starts with the word Vale matched, the nearest to Vale's line. `places` holds
+    the indexes of each word in `words`, `taken` the starts already given to an alert."""
+    count = re.match(r"\d+", alert.get("Message", ""))
+    if not count:
+        return None
+    count, found = int(count.group()), []
+    for i in places.get(alert.get("Match"), ()):
+        word = words[i]
+        if word.start() in taken or i + count > len(words):
+            continue
+        end = words[i + count - 1].end()
+        after = words[i + count].start() if i + count < len(words) else len(plain)
+        stop = SENTENCE_END.search(plain, end, after)
+        if stop:
+            end = stop.end()
+        elif after < len(plain):
+            continue
+        before = words[i - 1].end() if i else 0
+        starts = i == 0 or bool(SENTENCE_END.search(plain, before, word.start()))
+        line = plain.count("\n", 0, word.start()) + 1
+        found.append((not starts, abs(line - alert.get("Line", 0)), word.start(), end))
+    if not found:
+        return None
+    taken.add(min(found)[2])
+    return min(found)[2:]
+
+
+def flat(text):
+    return " ".join(text.split())
 
 
 def run_vale(binary, files, minimum):
@@ -119,11 +181,30 @@ def lint(files, base=None, every=False, minimum="warning", build=True):
     keep, other = [], 0
     for path in paths:
         alerts = report.get(str(path), [])
-        wanted = None if every else changed_lines(path, base)
+        change = None if every else change_of(path, base)
+        text = path.read_text(errors="replace")
+        plain = counted(text, path.suffix)
+        words, places, taken = list(WORD.finditer(plain)), {}, set()
+        for i, word in enumerate(words):
+            places.setdefault(word.group(), []).append(i)
+        lines, before = change or (set(), "")
+        before = flat(before)
         for alert in alerts:
+            sentence = sentence_at(alert, plain, words, places, taken) if alert.get("Check") == SENTENCE_CHECK else None
+            if sentence:
+                start, end = sentence
+                column = start - (plain.rfind("\n", 0, start) + 1) + 1
+                alert["Line"] = plain.count("\n", 0, start) + 1
+                alert["Span"] = [column, column + len(alert["Match"]) - 1]
             first = alert.get("Line", 0)
             last = first + alert.get("Match", "").count("\n")
-            if wanted is None or wanted.intersection(range(first, last + 1)):
+            if change is None:
+                touched = True
+            elif sentence:
+                touched = flat(text[start:end]) not in before
+            else:
+                touched = bool(lines.intersection(range(first, last + 1)))
+            if touched:
                 keep.append((path, alert))
             else:
                 other += 1

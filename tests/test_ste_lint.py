@@ -66,8 +66,24 @@ print(json.dumps(out))
 """
 
 
-def alert(line, match="word", check_name="STELite.SentenceLength", level="warning"):
-    return {"Line": line, "Span": [1, 4], "Match": match, "Check": check_name, "Severity": level, "Message": "m"}
+def alert(line, match="word", check_name="STELite.Wordy", level="warning", message="m"):
+    return {"Line": line, "Span": [1, 4], "Match": match, "Check": check_name, "Severity": level, "Message": message}
+
+
+# 37 words, past inline markup, with short sentences of the same first word before it
+LONG = """The order that the user opens from the *lead form* shows the ``date_planned`` of the delivery and the
+expected date of the receipt next to each other at the top of the form so that nobody misses them."""
+PARAGRAPH = f"""Title
+=====
+
+The list opens first. The form opens next.
+{LONG}
+The button saves it.
+"""
+
+
+def long_alert(line, count=37, match="The"):
+    return alert(line, match, "STELite.SentenceLength", message=f"{count} words in this sentence, 25 at most.")
 
 
 def run(args, env, stdin=None, cwd=None):
@@ -124,6 +140,29 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run([str(doc)], {**env, "STE_LINT_VALE": str(tmp / "missing")})
     check("a Vale that does not start: exit 3", r.returncode == 3 and "did not start" in r.stderr, r.stdout + r.stderr)
 
+    # a long sentence Vale put on another sentence's line: its first word is all Vale looks up
+    text = repo / "mod" / "readme" / "DESCRIPTION.rst"
+    text.write_text(PARAGRAPH)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "description")
+
+    def lint_after(label, new, vale_line, want, count=37):
+        text.write_text(new)
+        got = run([str(text)], {**env, "STUB_ALERTS": json.dumps({"DESCRIPTION.rst": [long_alert(vale_line, count)]})})
+        where = f"DESCRIPTION.rst:{want}:" if want else "0 alert(s)"
+        check(f"long sentence: {label}", got.returncode == (1 if want else 0) and where in got.stdout, got.stdout + got.stderr)
+        return got
+
+    lint_after("untouched, put on the changed line: no alert", PARAGRAPH.replace("opens next", "opens after it"), 4, None)
+    r = lint_after("its second line changed, put on an untouched line: the alert, where it starts",
+                   PARAGRAPH.replace("the receipt next", "the receipt right"), 4, 5)
+    check("long sentence: an alert left out by another line is a count of none", "more on lines" not in r.stdout, r.stdout)
+    lint_after("cut at the end and still long: the alert", PARAGRAPH.replace(" so that nobody misses them.", "."), 4, 5, 32)
+    lint_after("untouched, its lines wrapped anew by a change before it: no alert",
+               PARAGRAPH.replace("opens next.\n", "opens after it. ").replace("and the\nexpected", "and\nthe expected"), 4, None)
+    lint_after("not found by its count: Vale's own line decides", PARAGRAPH.replace("opens next", "opens after it"), 4, 4, 99)
+    git(repo, "checkout", "-q", "--", ".")
+
     # the hook: the lines just written, as context for the agent
     lines[6] = "line 7 changed"
     doc.write_text("\n".join(lines) + "\n")
@@ -171,6 +210,20 @@ else:
                 f.write_text(body)
                 r = run(["--all", "--min", "suggestion", str(f)], env)
                 check(f"rule {name} fires in {suffix}", r.returncode == 1 and want in r.stdout, r.stdout + r.stderr)
+        # Vale's own lines and counts on a long sentence past markup, in each format
+        body = LONG.replace("*lead form*", "<b>lead form</b>").replace("``date_planned``", "<code>date_planned</code>")
+        page = f"<h2>Title</h2>\n<p>The list opens first. The form opens next.\n{body}\nThe button saves it.</p>\n"
+        for name, doc_text, line in (
+            ("long.rst", PARAGRAPH, 5),
+            ("long.md", PARAGRAPH.replace("``", "`").replace("Title\n=====", "# Title\n"), 5),
+            ("long.html", page, 3),
+        ):
+            f = tmp / name
+            f.write_text(doc_text)
+            r = run(["--all", str(f)], env)
+            check(f"long sentence past markup in {name}: its own line and word count",
+                  f"{name}:{line}:1 warning STELite.SentenceLength: 37 words" in r.stdout and "1 alert(s)" in r.stdout,
+                  r.stdout + r.stderr)
         clean = tmp / "clean.rst"
         clean.write_text("Title\n=====\n\nOpen the order. The scheduler sends the reminder at midnight.\n")
         r = run(["--all", "--min", "suggestion", str(clean)], env)
