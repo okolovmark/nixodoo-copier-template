@@ -298,20 +298,22 @@ def written_docs(event):
     for name, value in re.findall(r"""(?:^|[\s;&|(])([A-Za-z_]\w*)=["']?([^\s"';&|]+)""", command):
         values[name] = re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m.group(1), m.group()), value)
     command = re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m.group(1), m.group()), command)
-    cwd = Path(event.get("cwd") or os.getcwd())
-    folders, here = [cwd], cwd
+    # os.path, not Path: any text of a command may come through here, and these raise on none of it
+    here = event.get("cwd") or os.getcwd()
+    folders = [here]
     for folder in re.findall(r"""\bcd\s+["']?([^\s"';&|]+)""", command):
-        here = here / Path(folder).expanduser()
+        here = os.path.join(here, os.path.expanduser(folder))
         folders.append(here)
-    folders += [Path(name) for name in re.findall(r"""(?<![\w.$~/])/[^\s"'`;&|()<>:,=]+""", command)]
+    folders += re.findall(r"""(?<![\w.$~/])/[^\s"'`;&|()<>:,=]+""", command)
+    names = re.findall(r"""[^\s"'`;&|()<>=,]+\.(?:rst|md|html)\b""", command)
     since = time.time() - (event.get("duration_ms") or 120_000) / 1000 - 5
-    docs = []
-    for name in re.findall(r"""[^\s"'`;&|()<>=,]+\.(?:rst|md|html)\b""", command):
-        for folder in folders:
-            path = Path(os.path.normpath(folder / Path(name).expanduser()))
-            if path not in docs and DOC_FILE.search(str(path)) and path.is_file() and path.stat().st_mtime >= since:
-                docs.append(path)
-    return docs
+    docs = {}
+    for name in dict.fromkeys(names):
+        for folder in dict.fromkeys(folders):
+            path = os.path.normpath(os.path.join(folder, os.path.expanduser(name)))
+            if DOC_FILE.search(path) and os.path.isfile(path) and os.path.getmtime(path) >= since:
+                docs[path] = None
+    return [Path(path) for path in docs]
 
 
 def hook():

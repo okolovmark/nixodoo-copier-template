@@ -232,6 +232,8 @@ with tempfile.TemporaryDirectory() as tmp:
         out = bash_context(command, cwd)
         check(f"hook on Bash: {label}", ":7:" in out and "additionalContext" in out, out)
     check("hook on Bash: quiet without a doc in the command", bash_context("ls mod") == "", bash_context("ls mod"))
+    odd = f"cd ~nobody-here; cat ~nobody-here/readme/USAGE.rst /{'x' * 5000}/readme/USAGE.rst; sed -i s/a/b/ {doc}"
+    check("hook on Bash: odd names beside the doc", ":7:" in bash_context(odd), bash_context(odd))
     os.utime(doc, (os.stat(doc).st_atime, os.stat(doc).st_mtime - 60))
     read = bash_context(f"cat {doc}")
     check("hook on Bash: quiet on a doc the command only read", read == "", read)
