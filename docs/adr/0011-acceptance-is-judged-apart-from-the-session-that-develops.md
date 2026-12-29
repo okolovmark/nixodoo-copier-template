@@ -7,7 +7,8 @@ areas: [workflow]
 
 Status: accepted (the maintainer, 2026-12-14). **Amended by
 [0012](0012-the-judge-runs-last-and-the-ui-scenarios-are-its-own.md)**: the judge runs last in the QC
-gate, not in every round.
+gate, not in every round; and by [0013](0013-an-agent-apart-labels-the-failed-scenarios.md): an
+agent labels the failed scenarios, the maintainer only those it is unsure of.
 
 The session that steers `dev` used to run a task's test cases and mark them passed, and no gate
 read their states: nearly every case came out passed, graded by the session that wrote the code.

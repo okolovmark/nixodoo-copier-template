@@ -585,35 +585,42 @@ const WRITING_OPTIONS: Record<string, RegExp> = {
 // A command line that only reads: every program a reader, sed without -i, git only reading, and no
 // file written by the shell. The effect check skips the repositories such a line names.
 export function isReadOnlyCommand(command: string): boolean {
-  return scanShell(command).commands.every(({ words, heredocs }) => {
-    if (words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word))) return false
-    const [program = '', ...rest] = programOf(words)
-    const name = program.slice(program.lastIndexOf('/') + 1)
-    if (name === '' && heredocs.length === 0) return true
-    if (rest.some(arg => WRITING_OPTIONS[name]?.test(arg) === true)) return false
-    // a sed script with a w, W or e command writes or runs: any of those letters in a script counts; a
-    // script file is unknown
-    if (name === 'sed') {
-      if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f|^--fi/.test(arg))) return false
-      // a script after -e or --expression, as its own word or attached
-      const scripts = rest.flatMap((arg, i) =>
-        // a long option by any prefix of its name, as getopt takes it; a short cluster ends at its first e
-        /^(?:-[A-Za-z]*?e|--e[a-z]*)$/.test(rest[i - 1] ?? '')
-          ? [arg]
-          : (/^--e[a-z]*=(.*)$|^-[A-Za-z]*?e(.+)$/.exec(arg) ?? []).slice(1).filter((part): part is string => part !== undefined),
-      )
-      const operands = rest.filter((arg, i) => !arg.startsWith('-') && !/^(?:-l|--line-length)$/.test(rest[i - 1] ?? ''))
-      return !(scripts.length > 0 ? scripts : operands.slice(0, 1)).some(arg => /[wWe]/.test(arg))
-    }
-    // uniq IN OUT writes OUT
-    if (name === 'uniq') return rest.filter(arg => !arg.startsWith('-')).length < 2
-    if (name === 'git') {
-      let i = 0
-      while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
-      return GIT_READS.has(rest[i] ?? '')
-    }
-    return READERS.has(name)
-  })
+  return scanShell(command).commands.every(readsOnly)
+}
+
+// a file the shell itself writes for the command
+function writesFile(words: readonly string[]): boolean {
+  return words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^(?:\d+|-)$/.test(word))
+}
+
+function readsOnly({ words, heredocs }: ShellCommand): boolean {
+  if (writesFile(words)) return false
+  const [program = '', ...rest] = programOf(words)
+  const name = program.slice(program.lastIndexOf('/') + 1)
+  if (name === '' && heredocs.length === 0) return true
+  if (rest.some(arg => WRITING_OPTIONS[name]?.test(arg) === true)) return false
+  // a sed script with a w, W or e command writes or runs: any of those letters in a script counts; a
+  // script file is unknown
+  if (name === 'sed') {
+    if (rest.some(arg => IN_PLACE.test(arg) || /^-[A-Za-z]*f|^--fi/.test(arg))) return false
+    // a script after -e or --expression, as its own word or attached
+    const scripts = rest.flatMap((arg, i) =>
+      // a long option by any prefix of its name, as getopt takes it; a short cluster ends at its first e
+      /^(?:-[A-Za-z]*?e|--e[a-z]*)$/.test(rest[i - 1] ?? '')
+        ? [arg]
+        : (/^--e[a-z]*=(.*)$|^-[A-Za-z]*?e(.+)$/.exec(arg) ?? []).slice(1).filter((part): part is string => part !== undefined),
+    )
+    const operands = rest.filter((arg, i) => !arg.startsWith('-') && !/^(?:-l|--line-length)$/.test(rest[i - 1] ?? ''))
+    return !(scripts.length > 0 ? scripts : operands.slice(0, 1)).some(arg => /[wWe]/.test(arg))
+  }
+  // uniq IN OUT writes OUT
+  if (name === 'uniq') return rest.filter(arg => !arg.startsWith('-')).length < 2
+  if (name === 'git') {
+    let i = 0
+    while (i < rest.length && (rest[i] ?? '').startsWith('-')) i += rest[i] === '-C' || rest[i] === '-c' ? 2 : 1
+    return GIT_READS.has(rest[i] ?? '')
+  }
+  return READERS.has(name)
 }
 
 // a repository whose code the gates watch: not the tooling's
@@ -1012,10 +1019,12 @@ export function openGate(run: Run, name: GateName, how: string, now: number): Ru
 // cases and its hidden holdout scenarios, which a `scenario-writer` agent wrote at the end of task
 // reading. The scenarios live in their own models of the production Odoo (project.holdout.*), which
 // every copy of the database drops; only those two agents reach them, and only the judge records a
-// test case's result.
+// test case's result. A third agent, `holdout-labeler`, later says of each failed scenario whether it
+// caught a defect: it reads the store and writes that label alone.
 export const JUDGE = 'judge'
 export const SCENARIO_WRITER = 'scenario-writer'
-const HOLDOUT_AGENTS = new Set([JUDGE, SCENARIO_WRITER])
+export const LABELER = 'holdout-labeler'
+const HOLDOUT_AGENTS = new Set([JUDGE, SCENARIO_WRITER, LABELER])
 // the store's models (and their tables), and the task's fields that list them
 const HOLDOUT = /project[._]holdout|holdout_(?:scenario|result)_ids/i
 const HOLDOUT_REFUSALS_KEPT = 20
@@ -1038,7 +1047,7 @@ export function mayReachHoldout(agentType: string): boolean {
 }
 
 export function holdoutRefusal(tool: string): string {
-  return `pipeline-gates: ${tool} is refused: it names the holdout scenario store (project.holdout.*), which only the judge and scenario-writer agents read and write. The scenarios are hidden from every other session and agent on purpose: do not look for them, the judge tells you any that fails. This attempt is recorded on the run.`
+  return `pipeline-gates: ${tool} is refused: it names the holdout scenario store (project.holdout.*), which only the judge, scenario-writer and holdout-labeler agents reach. The scenarios are hidden from every other session and agent on purpose: do not look for them, the judge tells you any that fails. This attempt is recorded on the run.`
 }
 
 export function withHoldoutRefusal(run: Run, what: string, at: number): Run {
@@ -1484,22 +1493,74 @@ export function writerStoreProblem(tool: string, input: Record<string, unknown>)
 // the writer's shell is for decision records only: kb search, kb show, kb adr check
 const WRITER_FILTERS = new Set(['head', 'tail', 'grep', 'jq', 'echo', 'true'])
 
+// kb read for its records: search, show, and the check that decision records are there
+function isKbRead(words: readonly string[]): boolean {
+  const [program = '', verb = '', sub = ''] = programOf(words)
+  return program.slice(program.lastIndexOf('/') + 1) === 'kb' && (verb === 'search' || verb === 'show' || (verb === 'adr' && sub === 'check'))
+}
+
 export function writerToolProblem(tool: string, input: Record<string, unknown>): string {
   if (FILE_TOOLS.has(tool)) return 'the scenario-writer edits no file'
   // a shell of any tool (Bash, Monitor)
   if (typeof input.command !== 'string') return ''
   const commands = scanShell(input.command).commands
   const isAllowed = ({ words }: ShellCommand) => {
-    const [program = '', verb = '', sub = ''] = programOf(words)
-    const name = program.slice(program.lastIndexOf('/') + 1)
-    const writesFile = words.some((word, i) => words[i - 1] === REDIRECT && word !== '/dev/null' && !/^\d$/.test(word))
-    const isKbRead = name === 'kb' && (verb === 'search' || verb === 'show' || (verb === 'adr' && sub === 'check'))
-    return !writesFile && (isKbRead || WRITER_FILTERS.has(name))
+    const [program = ''] = programOf(words)
+    return !writesFile(words) && (isKbRead(words) || WRITER_FILTERS.has(program.slice(program.lastIndexOf('/') + 1)))
   }
   const hasKbRead = commands.some(({ words }) => (programOf(words)[0] ?? '').endsWith('kb'))
   return hasKbRead && commands.every(isAllowed)
     ? ''
     : "the scenario-writer's shell runs kb search, kb show and kb adr check only (filters after them, no file written): a scenario goes nowhere but the store"
+}
+
+// The labeler's prompt is a fixed template, as the judge's is: nobody's opinion of a result goes in with
+// it, only what the user answered to its questions.
+export const LABELER_PROMPT_HEAD = 'Label the failed holdout results.'
+const LABELS = new Set(['real_bug', 'invented'])
+
+// '' when the labeler may be spawned, else why not
+export function labelerSpawnProblem(run: Run | null, prompt: string): string {
+  if (isHandedOff(run) || isActive(run)) {
+    return "a pipeline run is open in this session, and a label judges such runs: spawn it from a session that runs none"
+  }
+  const [head = '', ...answers] = prompt.trim().split(/\r?\n/).map(line => line.trim())
+  if (head !== LABELER_PROMPT_HEAD || answers.some(line => !/^answer \d+: (?:real_bug|invented)$/.test(line))) {
+    return `its prompt must be the template and nothing else: "${LABELER_PROMPT_HEAD}", then a line "answer <result id>: <real_bug|invented>" for each question the user answered`
+  }
+  return ''
+}
+
+// its Odoo calls: any read, and a write of the label alone on a holdout result
+export function labelerStoreProblem(tool: string, input: Record<string, unknown>): string {
+  const ops = modelOps(tool.slice(tool.lastIndexOf('__') + 2), input)
+  if (ops === null) return ''
+  const isLabel = (values: Record<string, unknown>) => Object.keys(values).join() === 'label' && LABELS.has(String(values.label))
+  const isLabelWrite = ops.kind === 'write' && ops.values.length > 0 && ops.values.every(isLabel)
+  return isLabelWrite && connectorModel(tool, input) === 'project.holdout.result'
+    ? ''
+    : 'the holdout-labeler reads Odoo and writes one thing in it: {"label": "real_bug"} or {"label": "invented"} on project.holdout.result'
+}
+
+const FIND_CODE = /\/find-code\/(?:lsp|dbfields)\.py$/
+// git's reads that have a writing form of the same name (branch -D, tag -d, fetch)
+const GIT_MIXED = new Set(['branch', 'tag', 'remote', 'fetch', 'reflog'])
+const LOOP_WORDS = new Set(['for', 'done', 'fi'])
+
+// its shell reads code and decision records, and writes nothing
+export function labelerToolProblem(tool: string, input: Record<string, unknown>): string {
+  if (FILE_TOOLS.has(tool)) return 'the holdout-labeler edits no file'
+  if (typeof input.command !== 'string') return ''
+  const isAllowed = (command: ShellCommand) => {
+    const [program = '', script = '', ...rest] = programOf(command.words)
+    if (LOOP_WORDS.has(program)) return !writesFile(command.words)
+    if (/(?:^|\/)git$/.test(program) && [script, ...rest].some(word => GIT_MIXED.has(word))) return false
+    const isFindCode = /(?:^|\/)python3?$/.test(program) && FIND_CODE.test(script) && !writesFile(command.words)
+    return readsOnly(command) || (isKbRead(command.words) && !writesFile(command.words)) || isFindCode
+  }
+  return scanShell(input.command).commands.every(isAllowed)
+    ? ''
+    : "the holdout-labeler's shell only reads: grep, git log and its kin, find-code, kb search, kb show, with no file written and no other program"
 }
 
 export function writerRefusal(problem: string): string {

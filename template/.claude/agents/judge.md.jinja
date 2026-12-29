@@ -98,7 +98,7 @@ fix can break what passed.
   verification fields, so its comments start with `Judge: not run`.
 - Scenario: one `project.holdout.result` row per scenario and task (`search_read` it, then
   `write`, else `create` `{"scenario_id", "task_id", "state", "comments"}`). Labels are the
-  maintainer's.
+  `holdout-labeler`'s.
 - Failed scenario: `create` a visible copy on that task, `{"task_id", "name": "From holdout:
   <name>", "steps_to_execute", "expected_results", "is_from_holdout": true, "state": "failed",
   "verification_kind": "judge", "comments"}`, and its id in the result's `testcase_id`. A library

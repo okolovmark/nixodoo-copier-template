@@ -10,6 +10,7 @@ import {
   GATE_LABELS,
   JUDGE,
   JUDGE_RESUME_REFUSAL,
+  LABELER,
   SCENARIO_WRITER,
   PHASES,
   RESUME_REFUSAL,
@@ -58,6 +59,9 @@ import {
   isOpen,
   isPrCreate,
   isTestRun,
+  labelerSpawnProblem,
+  labelerStoreProblem,
+  labelerToolProblem,
   judgeOrderRefusal,
   judgePromptFields,
   judgePromptProblem,
@@ -732,7 +736,7 @@ export const register: Register = on => {
       return { deny }
     }
 
-    // the holdout store: only the judge and the scenario-writer reach it, in a run or not; every
+    // the holdout store: only the judge, the scenario-writer and the labeler reach it, in a run or not; every
     // other attempt is refused and kept on the session's run, ended or handed off included
     if (namesHoldout(tool, input) && !mayReachHoldout(caller)) {
       const who = caller === '' ? 'the session' : `a ${caller} agent`
@@ -744,6 +748,10 @@ export const register: Register = on => {
     if (caller === SCENARIO_WRITER) {
       const problem = connectorModel(tool, input) !== null ? writerStoreProblem(tool, input) : writerToolProblem(tool, input)
       if (problem !== '') return refuse(`${tool} by the scenario-writer`, writerRefusal(problem))
+    }
+    if (caller === LABELER) {
+      const problem = connectorModel(tool, input) !== null ? labelerStoreProblem(tool, input) : labelerToolProblem(tool, input)
+      if (problem !== '') return refuse(`${tool} by the holdout-labeler`, writerRefusal(problem))
     }
     // the judge judges the running env as a black box: no source, no diff, no file edit
     if (caller === JUDGE) {
@@ -777,9 +785,15 @@ export const register: Register = on => {
       const problem = writerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
       if (problem !== '') return refuse('a scenario-writer spawn', writerRefusal(`spawning the scenario-writer: ${problem}`))
     }
+    if (tool === 'Agent' && input.subagent_type === LABELER) {
+      const problem = labelerSpawnProblem(current, typeof input.prompt === 'string' ? input.prompt : '')
+      if (problem !== '') return refuse('a holdout-labeler spawn', writerRefusal(`spawning the holdout-labeler: ${problem}`))
+    }
     const addressee = tool === 'SendMessage' ? await addresseeType($, input.to) : ''
     if (addressee === JUDGE) return refuse('a message into a judge', JUDGE_RESUME_REFUSAL)
     if (addressee === SCENARIO_WRITER) return refuse('a message into a scenario-writer', writerRefusal('nothing goes into a scenario-writer: it gets its prompt, writes and returns the counts'))
+
+    if (addressee === LABELER) return refuse('a message into a holdout-labeler', writerRefusal('nothing goes into a holdout-labeler: the answers to its questions go to a fresh one, in its prompt'))
 
     const path = filePathOf(tool, input)
     const command = tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
