@@ -6,7 +6,8 @@ Run from the repo root: python3 tests/test_queue_job_render.py
 OCA queue_job lists openupgradelib in its external_dependencies from 19.0 on, and Odoo refuses to
 install a module whose external dependency is missing: on 20.0 a project could not install
 queue_job. queue_job_cron is not ported to 19.0 and 20.0 (there it is 18.0, installable False),
-yet addons.yaml linked it. What else follows the Odoo version is checked here for all five (ADR
+yet addons.yaml linked it. reportlab needs rlpycairo to draw a barcode as an image from Python 3.12 on,
+and pycairo behind it is built from source. What else follows the Odoo version is checked here for all five (ADR
 0010): the timeline glue and the Timelog timer where their modules exist, the release note's links,
 a task's closing state and its Actual Hours; a task's fields follow the version of the production
 the tickets live in (odoo_prod_version), the code the project's own. The Odoo service had no way to receive
@@ -85,6 +86,16 @@ def openupgradelib_comes_with_queue_job_from_19():
     for major in MAJORS:
         found = "openupgradelib" in dependencies(**version(major))
         assert found == (major >= 19), (major, found)
+
+
+@case
+def reportlab_gets_an_image_renderer_from_python_3_12():
+    """reportlab 3 drew the image of a barcode itself; reportlab 4, pinned from 3.12 on, does not."""
+    for minor in range(10, 15):
+        answers = {"odoo_version": "18.0", "odoo_major": "18", "python_version": f"3.{minor}"}
+        assert ("rlpycairo" in dependencies(**answers)) == (minor >= 12), minor
+        flake = render("flake.nix.jinja", **answers, postgres_version=16)
+        assert ("pycairo = prev.pycairo.overrideAttrs" in flake) == (minor >= 12), minor
 
 
 @case
