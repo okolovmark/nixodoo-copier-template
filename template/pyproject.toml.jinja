@@ -27,6 +27,14 @@ dependencies = [
     # a PDF attachment through it; without it every PDF is stored with no indexed
     # content, so a content search never finds it, and only a start-up warning says so.
     "pdfminer.six",
+{% if python_version in ['3.12', '3.13', '3.14'] %}
+
+    # reportlab 4, Odoo's pin from Python 3.12 on, draws a barcode or a QR code as an image
+    # through it; reportlab 3 had a renderer of its own. Odoo's requirements.txt names one for
+    # Windows only (on Debian it is a package of its own): without it /report/barcode answers
+    # with an error 500, and a label prints an empty frame in place of the code.
+    "rlpycairo",
+{% endif %}
 {% if odoo_version == '16.0' %}
 
     # Odoo {{ odoo_major }}'s odoo/modules/module.py imports pkg_resources, which

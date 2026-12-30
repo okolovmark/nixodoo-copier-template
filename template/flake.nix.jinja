@@ -132,6 +132,18 @@
                             ];
                         });
 
+{% if python_version in ['3.12', '3.13', '3.14'] %}
+                        # pycairo (behind rlpycairo, reportlab's image renderer) ships no Linux
+                        # wheel: meson builds it against cairo.
+                        pycairo = prev.pycairo.overrideAttrs (old: {
+                            nativeBuildInputs = (old.nativeBuildInputs or []) ++ [
+                                pkgs.pkg-config
+                                pkgs.ninja
+                            ] ++ final.resolveBuildSystem { meson-python = [ ]; };
+                            buildInputs = (old.buildInputs or []) ++ [ pkgs.cairo ];
+                        });
+
+{% endif %}
                         # python-ldap needs native LDAP libraries
                         python-ldap = prev.python-ldap.overrideAttrs (old: {
                             # build time dependencies
